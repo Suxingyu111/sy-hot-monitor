@@ -1,0 +1,137 @@
+import type { Collector } from '../collector/types.js';
+import { groupCandidates } from '../analysis/dedupe.js';
+import type {
+  AnalysisInput,
+  AnalysisResult,
+} from '../analysis/openRouterAnalyzer.js';
+import type { RawCandidate } from '../../shared/types.js';
+import type { AppDatabase } from '../storage/database.js';
+import { createEventsRepository } from '../storage/eventsRepository.js';
+import { createKeywordsRepository } from '../storage/keywordsRepository.js';
+import { createRawItemsRepository } from '../storage/rawItemsRepository.js';
+import {
+  createScanRunsRepository,
+  type ScanRunRecord,
+} from '../storage/scanRunsRepository.js';
+import { createTopicsRepository } from '../storage/topicsRepository.js';
+
+export interface AnalyzerLike {
+  analyze(input: AnalysisInput): Promise<AnalysisResult>;
+}
+
+export interface NotifierLike {
+  notifyImmediateEvents(): Promise<number>;
+}
+
+export interface ScanServiceDependencies {
+  db: AppDatabase;
+  collector: Collector;
+  analyzer: AnalyzerLike;
+  notifier: NotifierLike;
+}
+
+function toErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  return String(error);
+}
+
+export function createScanService({
+  db,
+  collector,
+  analyzer,
+  notifier,
+}: ScanServiceDependencies) {
+  const topics = createTopicsRepository(db);
+  const keywords = createKeywordsRepository(db);
+  const rawItems = createRawItemsRepository(db);
+  const events = createEventsRepository(db);
+  const scanRuns = createScanRunsRepository(db);
+
+  return {
+    async runOnce(): Promise<ScanRunRecord> {
+      const scanRun = scanRuns.start();
+
+      try {
+        const enabledTopics = topics.listEnabled();
+        const topicNames = new Map<string, string>();
+        const keywordsByTopic = new Map<string, string[]>();
+        const savedCandidates: RawCandidate[] = [];
+
+        for (const topic of enabledTopics) {
+          const enabledKeywords = keywords.listEnabledByTopic(topic.id);
+          const keywordValues = enabledKeywords.map((keyword) => keyword.value);
+
+          topicNames.set(topic.id, topic.name);
+          keywordsByTopic.set(topic.id, keywordValues);
+
+          const candidates = await collector.collect({
+            topic: {
+              id: topic.id,
+              name: topic.name,
+              keywords: keywordValues,
+            },
+            days: 3,
+          });
+          const candidatesForTopic = candidates.map((candidate) => ({
+            ...candidate,
+            topicId: candidate.topicId ?? topic.id,
+          }));
+
+          savedCandidates.push(...rawItems.saveMany(candidatesForTopic));
+        }
+
+        let eventCount = 0;
+
+        for (const group of groupCandidates(savedCandidates)) {
+          const topicId = group.items[0]?.topicId;
+          const analysis = await analyzer.analyze({
+            topicName: topicId ? topicNames.get(topicId) ?? '' : '',
+            keywords: topicId ? keywordsByTopic.get(topicId) ?? [] : [],
+            groupTitle: group.title,
+            items: group.items,
+          });
+
+          if (analysis.notificationLevel === 'none' && !analysis.isRelevant) {
+            continue;
+          }
+
+          events.createEvent({
+            topicId,
+            title: group.title,
+            summary: analysis.summary,
+            eventType: analysis.eventType,
+            confidence: analysis.confidence,
+            heatScore: analysis.heatScore,
+            spoofRisk: analysis.spoofRisk,
+            notificationLevel: analysis.notificationLevel,
+            status: 'active',
+            evidence: group.items.map((item, index) => ({
+              rawItemId: item.id,
+              url: item.url,
+              title: item.title,
+              reason: analysis.evidence[index] ?? '采集来源',
+            })),
+            analysisJson: {
+              ...analysis,
+              groupKey: group.key,
+            },
+          });
+          eventCount += 1;
+        }
+
+        const notificationCount = await notifier.notifyImmediateEvents();
+
+        return scanRuns.finish(scanRun.id, {
+          candidateCount: savedCandidates.length,
+          eventCount,
+          notificationCount,
+        });
+      } catch (error) {
+        return scanRuns.fail(scanRun.id, toErrorMessage(error));
+      }
+    },
+  };
+}
