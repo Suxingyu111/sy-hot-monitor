@@ -1,14 +1,21 @@
 import { Router } from 'express';
 import type { AppDatabase } from '../storage/database.js';
 import { createConfigRoutes } from './configRoutes.js';
+import { createEmailRoutes } from './emailRoutes.js';
 import { createEventsRoutes } from './eventsRoutes.js';
 import { createKeywordsRoutes } from './keywordsRoutes.js';
 import { createScansRoutes } from './scansRoutes.js';
 import { createSourcesRoutes } from './sourcesRoutes.js';
 import { createTopicsRoutes } from './topicsRoutes.js';
+import type { TransporterLike } from '../notifications/emailNotifier.js';
 
 export interface ApiRouterOptions {
   runScan?: () => Promise<unknown>;
+  email?: {
+    transporter: TransporterLike;
+    mailFrom: string;
+    mailTo: string;
+  };
 }
 
 export function createApiRouter(db: AppDatabase, options: ApiRouterOptions = {}) {
@@ -22,6 +29,18 @@ export function createApiRouter(db: AppDatabase, options: ApiRouterOptions = {})
   router.use('/events', createEventsRoutes(db));
   router.use('/scans', createScansRoutes(db, runScan));
   router.use('/config', createConfigRoutes());
+  if (options.email) {
+    router.use('/test-email', createEmailRoutes(options.email.transporter, {
+      mailFrom: options.email.mailFrom,
+      mailTo: options.email.mailTo,
+    }));
+  } else {
+    router.post('/test-email', (_req, res) => {
+      res.status(503).json({
+        error: { code: 'EMAIL_NOT_CONFIGURED', message: '邮件未配置' },
+      });
+    });
+  }
 
   return router;
 }
