@@ -47,5 +47,9 @@ describe('StatusPanel', () => {
 
     expect(screen.getByText('高可信事件')).toBeInTheDocument();
     expect(screen.getByText('邮件通知')).toBeInTheDocument();
+    expect(screen.getByText('中等信号')).toBeInTheDocument();
+    expect(screen.getByText('信息流/汇总')).toBeInTheDocument();
+    expect(screen.getByText('假冒高风险')).toBeInTheDocument();
+    expect(screen.getByText('静默过滤')).toBeInTheDocument();
   });
 });
