@@ -45,6 +45,10 @@ export interface OpenRouterChatClient {
   };
 }
 
+type StructuredAnalysis = Omit<AnalysisResult, 'notificationLevel'>;
+
+const invalidAnalysisErrorMessage = 'OpenRouter 返回结构不合法';
+
 const analysisResponseSchema = {
   type: 'object',
   properties: {
@@ -72,6 +76,53 @@ const analysisResponseSchema = {
   ],
   additionalProperties: false,
 } as const;
+
+function isConfidence(value: unknown): value is Confidence {
+  return value === 'high' || value === 'medium' || value === 'low';
+}
+
+function isSpoofRisk(value: unknown): value is SpoofRisk {
+  return value === 'high' || value === 'medium' || value === 'low';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isStructuredAnalysis(value: unknown): value is StructuredAnalysis {
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  return (
+    typeof value.isRelevant === 'boolean' &&
+    typeof value.eventType === 'string' &&
+    isConfidence(value.confidence) &&
+    typeof value.heatScore === 'number' &&
+    Number.isFinite(value.heatScore) &&
+    isSpoofRisk(value.spoofRisk) &&
+    typeof value.shouldNotify === 'boolean' &&
+    typeof value.summary === 'string' &&
+    Array.isArray(value.evidence) &&
+    value.evidence.every((item) => typeof item === 'string')
+  );
+}
+
+function parseStructuredAnalysis(content: string): StructuredAnalysis {
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new Error(invalidAnalysisErrorMessage);
+  }
+
+  if (!isStructuredAnalysis(parsed)) {
+    throw new Error(invalidAnalysisErrorMessage);
+  }
+
+  return parsed;
+}
 
 function normalizeHeatScore(value: unknown): number {
   const numericValue = typeof value === 'number' && Number.isFinite(value) ? value : 0;
@@ -142,6 +193,7 @@ export function createOpenRouterAnalyzer(
             schema: analysisResponseSchema,
           },
         },
+        provider: { require_parameters: true },
         plugins: [{ id: 'response-healing' }],
       });
 
@@ -151,7 +203,7 @@ export function createOpenRouterAnalyzer(
         throw new Error('OpenRouter 返回空内容');
       }
 
-      const parsed = JSON.parse(content) as Omit<AnalysisResult, 'notificationLevel'>;
+      const parsed = parseStructuredAnalysis(content);
       const heatScore = normalizeHeatScore(parsed.heatScore);
 
       return {

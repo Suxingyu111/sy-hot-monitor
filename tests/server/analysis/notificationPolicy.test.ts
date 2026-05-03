@@ -37,4 +37,50 @@ describe('notification policy', () => {
       }),
     ).toBe('none');
   });
+
+  it('suppresses events when notification is disabled', () => {
+    expect(
+      decideNotificationLevel({
+        isRelevant: true,
+        confidence: 'high',
+        heatScore: 99,
+        spoofRisk: 'low',
+        shouldNotify: false,
+      }),
+    ).toBe('none');
+  });
+
+  it('suppresses high spoof risk even with strong event signals', () => {
+    expect(
+      decideNotificationLevel({
+        isRelevant: true,
+        confidence: 'high',
+        heatScore: 99,
+        spoofRisk: 'high',
+        shouldNotify: true,
+      }),
+    ).toBe('none');
+  });
+
+  it('treats threshold scores as eligible for immediate and digest notifications', () => {
+    expect(
+      decideNotificationLevel({
+        isRelevant: true,
+        confidence: 'high',
+        heatScore: 70,
+        spoofRisk: 'low',
+        shouldNotify: true,
+      }),
+    ).toBe('immediate');
+
+    expect(
+      decideNotificationLevel({
+        isRelevant: true,
+        confidence: 'medium',
+        heatScore: 50,
+        spoofRisk: 'medium',
+        shouldNotify: true,
+      }),
+    ).toBe('digest');
+  });
 });
