@@ -4,8 +4,25 @@ function isEventsResponse(data: unknown): data is { items: HotEvent[] } {
   return typeof data === 'object' && data !== null && Array.isArray((data as { items?: unknown }).items);
 }
 
+function isTopic(data: unknown): data is Topic {
+  if (typeof data !== 'object' || data === null) return false;
+  const topic = data as Partial<Topic>;
+
+  return (
+    typeof topic.id === 'string' &&
+    typeof topic.name === 'string' &&
+    typeof topic.description === 'string' &&
+    typeof topic.scanIntervalMinutes === 'number' &&
+    Number.isFinite(topic.scanIntervalMinutes) &&
+    topic.scanIntervalMinutes > 0 &&
+    typeof topic.enabled === 'boolean' &&
+    typeof topic.createdAt === 'string' &&
+    typeof topic.updatedAt === 'string'
+  );
+}
+
 function isTopicsResponse(data: unknown): data is Topic[] {
-  return Array.isArray(data);
+  return Array.isArray(data) && data.every(isTopic);
 }
 
 export async function fetchEvents(): Promise<HotEvent[]> {

@@ -1,9 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchEvents, triggerScan } from '../../src/client/api';
+import { createKeyword, createTopic, fetchEvents, fetchTopics, triggerScan } from '../../src/client/api';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+const topic = {
+  id: 'topic_1',
+  name: 'AI 编程',
+  description: '',
+  scanIntervalMinutes: 120,
+  enabled: true,
+  createdAt: '2026-05-03T00:00:00.000Z',
+  updatedAt: '2026-05-03T00:00:00.000Z',
+};
 
 describe('client api', () => {
   it('returns event items from a valid response', async () => {
@@ -104,5 +114,121 @@ describe('client api', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
 
     await expect(triggerScan()).rejects.toThrow('扫描触发失败');
+  });
+
+  it('returns topics from a valid response', async () => {
+    const topics = [topic];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue(topics),
+      }),
+    );
+
+    await expect(fetchTopics()).resolves.toBe(topics);
+  });
+
+  it('rejects malformed topic arrays with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue([{ ...topic, scanIntervalMinutes: '120' }]),
+      }),
+    );
+
+    await expect(fetchTopics()).rejects.toThrow('主题加载失败');
+  });
+
+  it('wraps topic HTTP failures with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+      }),
+    );
+
+    await expect(fetchTopics()).rejects.toThrow('主题加载失败');
+  });
+
+  it('wraps topic network failures with a Chinese error', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
+
+    await expect(fetchTopics()).rejects.toThrow('主题加载失败');
+  });
+
+  it('wraps topic JSON parse failures with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockRejectedValue(new Error('Unexpected token')),
+      }),
+    );
+
+    await expect(fetchTopics()).rejects.toThrow('主题加载失败');
+  });
+
+  it('posts topic creation payload and returns the created topic', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue(topic),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(createTopic('AI 大模型')).resolves.toBe(topic);
+    expect(fetchMock).toHaveBeenCalledWith('/api/topics', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'AI 大模型', description: '', scanIntervalMinutes: 120 }),
+    });
+  });
+
+  it('wraps topic creation failures with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+      }),
+    );
+
+    await expect(createTopic('AI 大模型')).rejects.toThrow('主题创建失败');
+  });
+
+  it('posts keyword creation payload and returns the created keyword', async () => {
+    const keyword = {
+      id: 'keyword_1',
+      topicId: 'topic_1',
+      value: 'Claude Code',
+      matchMode: 'semantic',
+      enabled: true,
+      createdAt: '2026-05-03T00:00:00.000Z',
+      updatedAt: '2026-05-03T00:00:00.000Z',
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue(keyword),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(createKeyword('topic_1', 'Claude Code')).resolves.toBe(keyword);
+    expect(fetchMock).toHaveBeenCalledWith('/api/keywords', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topicId: 'topic_1', value: 'Claude Code', matchMode: 'semantic' }),
+    });
+  });
+
+  it('wraps keyword creation failures with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+      }),
+    );
+
+    await expect(createKeyword('topic_1', 'Claude Code')).rejects.toThrow('关键词创建失败');
   });
 });

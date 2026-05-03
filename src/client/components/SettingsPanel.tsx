@@ -1,5 +1,5 @@
 import { KeyRound, Layers3, Plus, SlidersHorizontal } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 
 interface SettingsTopic {
   id: string;
@@ -16,6 +16,10 @@ export function SettingsPanel({ topics, onCreateTopic, onCreateKeyword }: Settin
   const [topicName, setTopicName] = useState('');
   const [keyword, setKeyword] = useState('');
   const [selectedTopicId, setSelectedTopicId] = useState(topics[0]?.id ?? '');
+  const [creatingTopic, setCreatingTopic] = useState(false);
+  const [creatingKeyword, setCreatingKeyword] = useState(false);
+  const topicSubmitInFlightRef = useRef(false);
+  const keywordSubmitInFlightRef = useRef(false);
   const activeTopicId = topics.some((topic) => topic.id === selectedTopicId)
     ? selectedTopicId
     : topics[0]?.id ?? '';
@@ -23,19 +27,33 @@ export function SettingsPanel({ topics, onCreateTopic, onCreateKeyword }: Settin
   async function handleCreateTopic(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextTopicName = topicName.trim();
-    if (!nextTopicName) return;
+    if (!nextTopicName || topicSubmitInFlightRef.current) return;
 
-    await onCreateTopic(nextTopicName);
-    setTopicName('');
+    topicSubmitInFlightRef.current = true;
+    setCreatingTopic(true);
+    try {
+      await onCreateTopic(nextTopicName);
+      setTopicName('');
+    } finally {
+      topicSubmitInFlightRef.current = false;
+      setCreatingTopic(false);
+    }
   }
 
   async function handleCreateKeyword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextKeyword = keyword.trim();
-    if (!activeTopicId || !nextKeyword) return;
+    if (!activeTopicId || !nextKeyword || keywordSubmitInFlightRef.current) return;
 
-    await onCreateKeyword(activeTopicId, nextKeyword);
-    setKeyword('');
+    keywordSubmitInFlightRef.current = true;
+    setCreatingKeyword(true);
+    try {
+      await onCreateKeyword(activeTopicId, nextKeyword);
+      setKeyword('');
+    } finally {
+      keywordSubmitInFlightRef.current = false;
+      setCreatingKeyword(false);
+    }
   }
 
   return (
@@ -66,7 +84,7 @@ export function SettingsPanel({ topics, onCreateTopic, onCreateKeyword }: Settin
               type="text"
               value={topicName}
             />
-            <button className="console-button" type="submit">
+            <button className="console-button" disabled={creatingTopic} type="submit">
               <Plus aria-hidden="true" size={17} />
               新增主题
             </button>
@@ -108,7 +126,7 @@ export function SettingsPanel({ topics, onCreateTopic, onCreateKeyword }: Settin
                 type="text"
                 value={keyword}
               />
-              <button className="console-button" disabled={!activeTopicId} type="submit">
+              <button className="console-button" disabled={!activeTopicId || creatingKeyword} type="submit">
                 <Plus aria-hidden="true" size={17} />
                 新增关键词
               </button>
