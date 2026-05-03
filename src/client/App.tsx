@@ -1,8 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchEvents, triggerScan } from './api';
+import { ClipboardList, FileText, RadioTower, Settings } from 'lucide-react';
+import {
+  createKeyword as createKeywordRequest,
+  createTopic as createTopicRequest,
+  fetchEvents,
+  fetchTopics,
+  triggerScan,
+} from './api';
 import { EventFeed } from './components/EventFeed';
+import { ReportsPanel } from './components/ReportsPanel';
+import { ScanRunsPanel } from './components/ScanRunsPanel';
+import { SettingsPanel } from './components/SettingsPanel';
 import { StatusPanel } from './components/StatusPanel';
-import type { HotEvent } from '../shared/types';
+import type { HotEvent, Topic } from '../shared/types';
+
+type ActiveTab = 'feed' | 'settings' | 'scans' | 'reports';
+
+const deckTabs = [
+  { id: 'feed', label: '热点信号', Icon: RadioTower },
+  { id: 'settings', label: '设置', Icon: Settings },
+  { id: 'scans', label: '扫描记录', Icon: ClipboardList },
+  { id: 'reports', label: '汇总报告', Icon: FileText },
+] as const;
 
 function formatLastUpdated(date: Date) {
   return date.toLocaleTimeString('zh-CN', {
@@ -13,11 +32,14 @@ function formatLastUpdated(date: Date) {
 
 export function App() {
   const [events, setEvents] = useState<HotEvent[]>([]);
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState('尚未同步');
   const latestEventsRequestId = useRef(0);
+  const latestTopicsRequestId = useRef(0);
   const scanInFlightRef = useRef(false);
 
   const loadEvents = useCallback(async () => {
@@ -38,9 +60,23 @@ export function App() {
     }
   }, []);
 
+  const loadTopics = useCallback(async () => {
+    const requestId = latestTopicsRequestId.current + 1;
+    latestTopicsRequestId.current = requestId;
+    try {
+      const nextTopics = await fetchTopics();
+      if (requestId !== latestTopicsRequestId.current) return;
+      setTopics(nextTopics);
+    } catch (loadError) {
+      if (requestId !== latestTopicsRequestId.current) return;
+      setError(loadError instanceof Error ? loadError.message : '主题加载失败');
+    }
+  }, []);
+
   useEffect(() => {
     void loadEvents();
-  }, [loadEvents]);
+    void loadTopics();
+  }, [loadEvents, loadTopics]);
 
   async function handleScan() {
     if (scanning || scanInFlightRef.current) return;
@@ -58,6 +94,42 @@ export function App() {
     }
   }
 
+  async function handleCreateTopic(name: string) {
+    setError(null);
+    try {
+      await createTopicRequest(name);
+      await loadTopics();
+    } catch (createError) {
+      setError(createError instanceof Error ? createError.message : '主题创建失败');
+    }
+  }
+
+  async function handleCreateKeyword(topicId: string, value: string) {
+    setError(null);
+    try {
+      await createKeywordRequest(topicId, value);
+      await loadTopics();
+    } catch (createError) {
+      setError(createError instanceof Error ? createError.message : '关键词创建失败');
+    }
+  }
+
+  function renderActivePanel() {
+    if (activeTab === 'settings') {
+      return (
+        <SettingsPanel
+          onCreateKeyword={handleCreateKeyword}
+          onCreateTopic={handleCreateTopic}
+          topics={topics}
+        />
+      );
+    }
+
+    if (activeTab === 'scans') return <ScanRunsPanel runs={[]} />;
+    if (activeTab === 'reports') return <ReportsPanel reports={[]} />;
+    return <EventFeed events={events} loading={loading} />;
+  }
+
   return (
     <main className="app-shell">
       <header className="deck-header">
@@ -71,6 +143,21 @@ export function App() {
         </div>
       </header>
 
+      <nav className="deck-tabs" aria-label="Signal Deck sections">
+        {deckTabs.map(({ id, label, Icon }) => (
+          <button
+            aria-pressed={activeTab === id}
+            className={`deck-tab${activeTab === id ? ' deck-tab--active' : ''}`}
+            key={id}
+            onClick={() => setActiveTab(id)}
+            type="button"
+          >
+            <Icon aria-hidden="true" size={17} />
+            {label}
+          </button>
+        ))}
+      </nav>
+
       {error ? (
         <div className="error-strip" role="alert">
           {error}
@@ -78,7 +165,7 @@ export function App() {
       ) : null}
 
       <div className="deck-layout">
-        <EventFeed events={events} loading={loading} />
+        <div className="deck-content">{renderActivePanel()}</div>
         <StatusPanel
           eventCount={events.length}
           lastUpdatedLabel={lastUpdatedLabel}
