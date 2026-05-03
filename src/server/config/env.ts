@@ -31,13 +31,22 @@ export function loadDotenv(): void {
   dotenv.config();
 }
 
-function numberFromEnv(name: string, fallback: number): number {
+function integerFromEnv(
+  name: string,
+  fallback: number,
+  requirementMessage: string,
+  options: { min: number; max?: number },
+): number {
   const raw = process.env[name];
   if (!raw) return fallback;
   const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    throw new Error(`${name} 必须是大于 0 的数字`);
+  const belowMin = parsed < options.min;
+  const aboveMax = options.max !== undefined && parsed > options.max;
+
+  if (!Number.isInteger(parsed) || belowMin || aboveMax) {
+    throw new Error(`${name} 必须是${requirementMessage}`);
   }
+
   return parsed;
 }
 
@@ -75,9 +84,11 @@ export function getServerConfig(): ServerConfig {
   const smtpConfigured = Boolean(smtpHost && smtpUser && smtpPass && mailFrom && mailTo);
 
   return {
-    port: numberFromEnv('PORT', 3001),
+    port: integerFromEnv('PORT', 3001, ' 1-65535 的整数', { min: 1, max: 65535 }),
     databasePath: optionalEnv('DATABASE_PATH') ?? './data/sy-hot-monitor.db',
-    scanIntervalMinutes: numberFromEnv('SCAN_INTERVAL_MINUTES', 120),
+    scanIntervalMinutes: integerFromEnv('SCAN_INTERVAL_MINUTES', 120, '大于 0 的整数', {
+      min: 1,
+    }),
     tavily: { apiKey: tavilyApiKey },
     openRouter: {
       apiKey: openRouterApiKey,
@@ -87,7 +98,7 @@ export function getServerConfig(): ServerConfig {
     },
     smtp: {
       host: smtpHost,
-      port: numberFromEnv('SMTP_PORT', 587),
+      port: integerFromEnv('SMTP_PORT', 587, ' 1-65535 的整数', { min: 1, max: 65535 }),
       secure: booleanFromEnv('SMTP_SECURE', false),
       user: smtpUser,
       pass: smtpPass,

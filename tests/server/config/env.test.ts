@@ -133,4 +133,19 @@ describe('getServerConfig', () => {
 
     expect(() => getServerConfig()).toThrow(/SMTP_SECURE/);
   });
+
+  it.each([
+    ['PORT', '1.5', /PORT 必须是 1-65535 的整数/],
+    ['PORT', '99999', /PORT 必须是 1-65535 的整数/],
+    ['SMTP_PORT', '70000', /SMTP_PORT 必须是 1-65535 的整数/],
+    ['SCAN_INTERVAL_MINUTES', '0', /SCAN_INTERVAL_MINUTES 必须是大于 0 的整数/],
+    ['SCAN_INTERVAL_MINUTES', '1.5', /SCAN_INTERVAL_MINUTES 必须是大于 0 的整数/],
+  ])('rejects invalid integer env %s=%s', async (name, value, message) => {
+    clearConfigEnv();
+    vi.stubEnv(name, value);
+
+    const { getServerConfig } = await loadConfigModule();
+
+    expect(() => getServerConfig()).toThrow(message);
+  });
 });
