@@ -23,8 +23,8 @@ export interface AnalysisResult {
 
 export interface OpenRouterClientConfig {
   apiKey: string;
-  referer?: string;
-  title?: string;
+  siteUrl?: string;
+  siteName?: string;
 }
 
 export interface OpenRouterAnalyzerOptions {
@@ -90,15 +90,10 @@ function simplifyItem(item: RawCandidate): Record<string, unknown> {
 }
 
 export function createOpenRouterClient(config: OpenRouterClientConfig): OpenRouterChatClient {
-  const defaultHeaders: Record<string, string> = {};
-
-  if (config.referer) {
-    defaultHeaders['HTTP-Referer'] = config.referer;
-  }
-
-  if (config.title) {
-    defaultHeaders['X-OpenRouter-Title'] = config.title;
-  }
+  const defaultHeaders: Record<string, string> = {
+    ...(config.siteUrl ? { 'HTTP-Referer': config.siteUrl } : {}),
+    ...(config.siteName ? { 'X-OpenRouter-Title': config.siteName } : {}),
+  };
 
   return new OpenAI({
     baseURL: 'https://openrouter.ai/api/v1',

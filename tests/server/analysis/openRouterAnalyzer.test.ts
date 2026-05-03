@@ -1,7 +1,48 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createOpenRouterAnalyzer } from '../../../src/server/analysis/openRouterAnalyzer';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createOpenRouterAnalyzer,
+  createOpenRouterClient,
+} from '../../../src/server/analysis/openRouterAnalyzer';
+
+const { openAIConstructor } = vi.hoisted(() => ({
+  openAIConstructor: vi.fn(function OpenAIMock() {
+    return {
+      chat: {
+        completions: {
+          create: vi.fn(),
+        },
+      },
+    };
+  }),
+}));
+
+vi.mock('openai', () => ({
+  default: openAIConstructor,
+}));
 
 describe('OpenRouter analyzer', () => {
+  beforeEach(() => {
+    openAIConstructor.mockClear();
+  });
+
+  it('maps site metadata to OpenRouter client headers', () => {
+    const client = createOpenRouterClient({
+      apiKey: 'openrouter-key',
+      siteUrl: 'https://hot.example.com',
+      siteName: 'SY Hot Monitor',
+    });
+
+    expect(openAIConstructor).toHaveBeenCalledWith({
+      baseURL: 'https://openrouter.ai/api/v1',
+      apiKey: 'openrouter-key',
+      defaultHeaders: {
+        'HTTP-Referer': 'https://hot.example.com',
+        'X-OpenRouter-Title': 'SY Hot Monitor',
+      },
+    });
+    expect(client.chat.completions.create).toEqual(expect.any(Function));
+  });
+
   it('parses structured JSON analysis', async () => {
     const create = vi.fn().mockResolvedValue({
       choices: [
