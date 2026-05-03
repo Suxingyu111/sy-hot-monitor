@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ClipboardList, Newspaper, RadioTower, Settings } from 'lucide-react';
+import {
+  BookOpenCheck,
+  ClipboardList,
+  Flame,
+  KeyRound,
+  Newspaper,
+  RadioTower,
+  ScanSearch,
+  Settings,
+} from 'lucide-react';
 import {
   createKeyword as createKeywordRequest,
   fetchArticles,
@@ -14,6 +23,7 @@ import { EventFeed } from './components/EventFeed';
 import { ScanRunsPanel } from './components/ScanRunsPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { StatusPanel } from './components/StatusPanel';
+import { BackgroundBeams, Spotlight } from './components/ui/aceternity';
 import type { ScanRun } from './api';
 import type { HotEvent, Keyword, SearchArticle } from '../shared/types';
 
@@ -25,6 +35,13 @@ const deckTabs = [
   { id: 'scans', label: '扫描记录', Icon: ClipboardList },
   { id: 'articles', label: '搜索文章', Icon: Newspaper },
 ] as const;
+
+const snapshotIcons = {
+  events: Flame,
+  keywords: KeyRound,
+  scans: ScanSearch,
+  articles: BookOpenCheck,
+} as const;
 
 function formatLastUpdated(date: Date) {
   return date.toLocaleTimeString('zh-CN', {
@@ -180,18 +197,71 @@ export function App() {
     return <EventFeed events={events} loading={loading} />;
   }
 
+  const activeKeywordCount = keywords.filter((keyword) => keyword.enabled).length;
+  const latestScanStatus = scanRuns[0]?.status ?? 'standby';
+  const snapshot = [
+    {
+      id: 'events',
+      label: '活跃热点',
+      value: events.length,
+      detail: scanning ? '扫描推进中' : '等待新信号',
+      Icon: snapshotIcons.events,
+    },
+    {
+      id: 'keywords',
+      label: '开启关键词',
+      value: activeKeywordCount,
+      detail: `${keywords.length} 个已配置`,
+      Icon: snapshotIcons.keywords,
+    },
+    {
+      id: 'scans',
+      label: '扫描批次',
+      value: scanRuns.length,
+      detail: latestScanStatus,
+      Icon: snapshotIcons.scans,
+    },
+    {
+      id: 'articles',
+      label: '文章缓存',
+      value: articles.length,
+      detail: articleQuery || '全量索引',
+      Icon: snapshotIcons.articles,
+    },
+  ] as const;
+
   return (
     <main className="app-shell">
       <header className="deck-header">
-        <div>
-          <p className="eyebrow">AI Hot Monitor</p>
-          <h1>Signal Deck</h1>
+        <Spotlight />
+        <BackgroundBeams />
+        <div className="deck-header__copy">
+          <p className="eyebrow">AI Hot Monitor / Signal Room</p>
+          <h1>AI 热点雷达工作台</h1>
+          <p className="deck-subtitle">
+            盯住模型发布、AI 编程工具和可信来源，把值得第一时间分享的信号推到眼前。
+          </p>
         </div>
         <div className="deck-status" aria-label="雷达状态">
           <span className="deck-status__dot" aria-hidden="true" />
           <span>{scanning ? 'SCAN ACTIVE' : 'WATCHING'}</span>
         </div>
       </header>
+
+      <section className="signal-snapshot" aria-label="信号概览">
+        {snapshot.map(({ detail, Icon, id, label, value }) => (
+          <article className={`snapshot-card snapshot-card--${id}`} key={id}>
+            <span className="snapshot-card__icon" aria-hidden="true">
+              <Icon size={18} />
+            </span>
+            <div>
+              <span className="snapshot-card__label">{label}</span>
+              <strong>{value}</strong>
+              <span className="snapshot-card__detail">{detail}</span>
+            </div>
+          </article>
+        ))}
+      </section>
 
       <nav className="deck-tabs" aria-label="Signal Deck sections">
         {deckTabs.map(({ id, label, Icon }) => (

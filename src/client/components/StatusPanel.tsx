@@ -1,4 +1,5 @@
 import { Clock3, DatabaseZap, ListFilter, MailCheck, Radar, RotateCw, ShieldX } from 'lucide-react';
+import { HoverBorderGradient } from './ui/aceternity';
 
 interface StatusPanelProps {
   eventCount: number;
@@ -66,10 +67,17 @@ export function StatusPanel({
         </ul>
       </section>
 
-      <button className="scan-button" disabled={scanning} onClick={onScan} type="button">
+      <HoverBorderGradient
+        className="scan-button__content"
+        containerClassName="scan-button"
+        disabled={scanning}
+        duration={1.8}
+        onClick={onScan}
+        type="button"
+      >
         <RotateCw aria-hidden="true" className={scanning ? 'icon-spin' : undefined} size={18} />
         {scanning ? '扫描中' : '立即扫描'}
-      </button>
+      </HoverBorderGradient>
     </aside>
   );
 }
