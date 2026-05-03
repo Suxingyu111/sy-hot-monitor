@@ -13,7 +13,10 @@ import {
   createEmailNotifier,
   createSmtpTransporter,
 } from './notifications/emailNotifier.js';
-import { startScheduler } from './scheduler/scheduler.js';
+import {
+  createSerializedRunScan,
+  startScheduler,
+} from './scheduler/scheduler.js';
 import { createScanService } from './scanner/scanService.js';
 import { createDatabase, migrateDatabase } from './storage/database.js';
 
@@ -75,12 +78,20 @@ const notifier = createEmailNotifier({
   appBaseUrl: 'http://localhost:5173',
 });
 const scanService = createScanService({ db, collector, analyzer, notifier });
-const app = createApp({ db, runScan: () => scanService.runOnce() });
+const runScan = createSerializedRunScan(() => scanService.runOnce());
+const email = config.status.smtpConfigured
+  ? {
+      transporter,
+      mailFrom: config.smtp.mailFrom ?? '',
+      mailTo: config.smtp.mailTo ?? '',
+    }
+  : undefined;
+const app = createApp({ db, runScan, email });
 
 app.listen(config.port, '127.0.0.1', () => {
   console.log(`sy-hot-monitor api listening on http://127.0.0.1:${config.port}`);
   startScheduler({
     intervalMinutes: config.scanIntervalMinutes,
-    runScan: () => scanService.runOnce(),
+    runScan,
   });
 });
