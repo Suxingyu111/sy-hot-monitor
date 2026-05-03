@@ -34,3 +34,30 @@ export interface SourceConfig {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface EventEvidence {
+  id: string;
+  eventId: string;
+  rawItemId?: string;
+  url: string;
+  title: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface HotEvent {
+  id: string;
+  topicId?: string;
+  title: string;
+  summary: string;
+  eventType: string;
+  confidence: Confidence;
+  heatScore: number;
+  spoofRisk: SpoofRisk;
+  notificationLevel: NotificationLevel;
+  status: EventStatus;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  analysisJson: Record<string, unknown>;
+  evidence: EventEvidence[];
+}
