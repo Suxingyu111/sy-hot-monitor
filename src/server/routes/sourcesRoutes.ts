@@ -2,14 +2,23 @@ import { Router } from 'express';
 import type { SourceConfig } from '../../shared/types.js';
 import type { AppDatabase } from '../storage/database.js';
 import { createSourcesRepository } from '../storage/sourcesRepository.js';
+import {
+  parseEnum,
+  requiredString,
+  sendValidationError,
+  validationMessages,
+} from './validation.js';
 
-const validationError = {
-  error: { code: 'VALIDATION_ERROR', message: '字段不能为空' },
-};
-
-function requiredString(value: unknown): string {
-  return String(value ?? '').trim();
-}
+const sourceTypes = [
+  'official',
+  'community',
+  'search',
+] as const satisfies readonly SourceConfig['type'][];
+const authorityLevels = [
+  'official',
+  'trusted',
+  'community',
+] as const satisfies readonly SourceConfig['authorityLevel'][];
 
 export function createSourcesRoutes(db: AppDatabase) {
   const router = Router();
@@ -22,12 +31,19 @@ export function createSourcesRoutes(db: AppDatabase) {
   router.post('/', (req, res) => {
     const body = req.body ?? {};
     const name = requiredString(body.name);
-    const type = requiredString(body.type);
+    const rawType = requiredString(body.type);
     const url = requiredString(body.url);
-    const authorityLevel = requiredString(body.authorityLevel);
+    const rawAuthorityLevel = requiredString(body.authorityLevel);
+    const type = parseEnum(rawType, sourceTypes);
+    const authorityLevel = parseEnum(rawAuthorityLevel, authorityLevels);
 
-    if (!name || !type || !url || !authorityLevel) {
-      res.status(400).json(validationError);
+    if (!name || !rawType || !url || !rawAuthorityLevel) {
+      sendValidationError(res);
+      return;
+    }
+
+    if (!type || !authorityLevel) {
+      sendValidationError(res, validationMessages.invalid);
       return;
     }
 

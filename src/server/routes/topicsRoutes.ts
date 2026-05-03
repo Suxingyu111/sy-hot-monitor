@@ -1,14 +1,12 @@
 import { Router } from 'express';
 import { createTopicsRepository } from '../storage/topicsRepository.js';
 import type { AppDatabase } from '../storage/database.js';
-
-const validationError = {
-  error: { code: 'VALIDATION_ERROR', message: '字段不能为空' },
-};
-
-function requiredString(value: unknown): string {
-  return String(value ?? '').trim();
-}
+import {
+  parsePositiveInteger,
+  requiredString,
+  sendValidationError,
+  validationMessages,
+} from './validation.js';
 
 export function createTopicsRoutes(db: AppDatabase) {
   const router = Router();
@@ -21,16 +19,25 @@ export function createTopicsRoutes(db: AppDatabase) {
   router.post('/', (req, res) => {
     const body = req.body ?? {};
     const name = requiredString(body.name);
+    const scanIntervalMinutes = parsePositiveInteger(
+      body.scanIntervalMinutes,
+      120,
+    );
 
     if (!name) {
-      res.status(400).json(validationError);
+      sendValidationError(res);
+      return;
+    }
+
+    if (scanIntervalMinutes === undefined) {
+      sendValidationError(res, validationMessages.invalid);
       return;
     }
 
     const topic = topics.create({
       name,
       description: requiredString(body.description),
-      scanIntervalMinutes: Number(body.scanIntervalMinutes ?? 120),
+      scanIntervalMinutes,
       enabled: body.enabled !== false,
     });
 

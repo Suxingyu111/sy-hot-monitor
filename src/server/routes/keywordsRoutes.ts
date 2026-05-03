@@ -2,14 +2,17 @@ import { Router } from 'express';
 import type { Keyword } from '../../shared/types.js';
 import type { AppDatabase } from '../storage/database.js';
 import { createKeywordsRepository } from '../storage/keywordsRepository.js';
+import {
+  parseEnum,
+  requiredString,
+  sendValidationError,
+  validationMessages,
+} from './validation.js';
 
-const validationError = {
-  error: { code: 'VALIDATION_ERROR', message: '字段不能为空' },
-};
-
-function requiredString(value: unknown): string {
-  return String(value ?? '').trim();
-}
+const matchModes = [
+  'exact',
+  'semantic',
+] as const satisfies readonly Keyword['matchMode'][];
 
 export function createKeywordsRoutes(db: AppDatabase) {
   const router = Router();
@@ -20,7 +23,7 @@ export function createKeywordsRoutes(db: AppDatabase) {
       typeof req.query.topicId === 'string' ? req.query.topicId.trim() : '';
 
     if (!topicId) {
-      res.status(400).json(validationError);
+      sendValidationError(res);
       return;
     }
 
@@ -31,11 +34,15 @@ export function createKeywordsRoutes(db: AppDatabase) {
     const body = req.body ?? {};
     const topicId = requiredString(body.topicId);
     const value = requiredString(body.value);
-    const rawMatchMode = requiredString(body.matchMode);
-    const matchMode = (rawMatchMode || 'semantic') as Keyword['matchMode'];
+    const matchMode = parseEnum(body.matchMode, matchModes, 'semantic');
 
     if (!topicId || !value) {
-      res.status(400).json(validationError);
+      sendValidationError(res);
+      return;
+    }
+
+    if (!matchMode) {
+      sendValidationError(res, validationMessages.invalid);
       return;
     }
 

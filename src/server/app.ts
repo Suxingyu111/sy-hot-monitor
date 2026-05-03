@@ -8,6 +8,12 @@ import {
   type AppDatabase,
 } from './storage/database.js';
 
+interface AppErrorLike {
+  status?: number;
+  code?: string;
+  message?: string;
+}
+
 export interface AppDependencies {
   db?: AppDatabase;
 }
@@ -42,11 +48,33 @@ export function createApp(deps: AppDependencies = {}) {
   });
 
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
-    const status = typeof err.status === 'number' ? err.status : 500;
+    const error =
+      err && typeof err === 'object' ? (err as AppErrorLike) : {};
+    const sqliteCode = error.code;
+
+    if (sqliteCode === 'SQLITE_CONSTRAINT_FOREIGNKEY') {
+      res.status(400).json({
+        error: { code: 'VALIDATION_ERROR', message: '关联数据不存在' },
+      });
+      return;
+    }
+
+    if (sqliteCode === 'SQLITE_CONSTRAINT_UNIQUE') {
+      res.status(409).json({
+        error: { code: 'CONFLICT', message: '数据已存在' },
+      });
+      return;
+    }
+
+    const status = typeof error.status === 'number' ? error.status : 500;
+    const code =
+      status >= 500 ? 'INTERNAL_ERROR' : error.code ?? 'INTERNAL_ERROR';
+    const message = status >= 500 ? '服务内部错误' : error.message;
+
     res.status(status).json({
       error: {
-        code: err.code ?? 'INTERNAL_ERROR',
-        message: err.message ?? '服务内部错误',
+        code,
+        message: message ?? '服务内部错误',
       },
     });
   };
