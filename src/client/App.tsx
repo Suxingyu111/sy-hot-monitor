@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchEvents, triggerScan } from './api';
 import { EventFeed } from './components/EventFeed';
 import { StatusPanel } from './components/StatusPanel';
@@ -17,18 +17,24 @@ export function App() {
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState('尚未同步');
+  const latestEventsRequestId = useRef(0);
+  const scanInFlightRef = useRef(false);
 
   const loadEvents = useCallback(async () => {
+    const requestId = latestEventsRequestId.current + 1;
+    latestEventsRequestId.current = requestId;
     setLoading(true);
     try {
       const nextEvents = await fetchEvents();
+      if (requestId !== latestEventsRequestId.current) return;
       setEvents(nextEvents);
       setError(null);
       setLastUpdatedLabel(formatLastUpdated(new Date()));
     } catch (loadError) {
+      if (requestId !== latestEventsRequestId.current) return;
       setError(loadError instanceof Error ? loadError.message : '热点列表加载失败');
     } finally {
-      setLoading(false);
+      if (requestId === latestEventsRequestId.current) setLoading(false);
     }
   }, []);
 
@@ -37,6 +43,8 @@ export function App() {
   }, [loadEvents]);
 
   async function handleScan() {
+    if (scanning || scanInFlightRef.current) return;
+    scanInFlightRef.current = true;
     setScanning(true);
     setError(null);
     try {
@@ -45,6 +53,7 @@ export function App() {
     } catch (scanError) {
       setError(scanError instanceof Error ? scanError.message : '扫描触发失败');
     } finally {
+      scanInFlightRef.current = false;
       setScanning(false);
     }
   }

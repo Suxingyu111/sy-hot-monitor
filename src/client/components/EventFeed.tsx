@@ -24,6 +24,15 @@ function getRiskLabel(risk: HotEvent['spoofRisk']) {
   return '低风险';
 }
 
+function isSafeSourceUrl(url: string) {
+  try {
+    const sourceUrl = new URL(url);
+    return sourceUrl.protocol === 'http:' || sourceUrl.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export function EventFeed({ events, loading }: EventFeedProps) {
   if (loading) {
     return (
@@ -94,18 +103,35 @@ export function EventFeed({ events, loading }: EventFeedProps) {
 
             {event.evidence.length > 0 ? (
               <div className="evidence-rail" aria-label="来源证据">
-                {event.evidence.slice(0, 3).map((evidence) => (
-                  <a
-                    className="source-link"
-                    href={evidence.url}
-                    key={evidence.id}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    <Link2 aria-hidden="true" size={15} />
-                    <span>{evidence.title}</span>
-                  </a>
-                ))}
+                {event.evidence.slice(0, 3).map((evidence) => {
+                  const isSafeUrl = isSafeSourceUrl(evidence.url);
+                  const sourceContent = (
+                    <>
+                      <Link2 aria-hidden="true" size={15} />
+                      <span>{evidence.title}</span>
+                    </>
+                  );
+
+                  return isSafeUrl ? (
+                    <a
+                      className="source-link"
+                      href={evidence.url}
+                      key={evidence.id}
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    >
+                      {sourceContent}
+                    </a>
+                  ) : (
+                    <span
+                      aria-disabled="true"
+                      className="source-link source-link--disabled"
+                      key={evidence.id}
+                    >
+                      {sourceContent}
+                    </span>
+                  );
+                })}
               </div>
             ) : null}
           </div>

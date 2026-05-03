@@ -364,7 +364,7 @@ p {
 }
 
 .source-link {
-  min-height: 36px;
+  min-height: 44px;
   min-width: 0;
   max-width: 100%;
   gap: 6px;
@@ -372,6 +372,7 @@ p {
   border-radius: var(--radius-panel);
   color: #caeff8;
   padding: 7px 10px;
+  cursor: pointer;
   text-decoration: none;
   transition: background 180ms ease, border-color 180ms ease, color 180ms ease;
 }
@@ -385,6 +386,18 @@ p {
   border-color: var(--color-ring);
   background: rgba(57, 213, 255, 0.08);
   color: var(--color-on-primary);
+}
+
+.source-link--disabled {
+  border-color: rgba(154, 167, 180, 0.24);
+  color: var(--color-muted);
+  cursor: default;
+}
+
+.source-link--disabled:hover {
+  border-color: rgba(154, 167, 180, 0.24);
+  background: rgba(8, 10, 14, 0.7);
+  color: var(--color-muted);
 }
 
 .feed-panel--loading,
