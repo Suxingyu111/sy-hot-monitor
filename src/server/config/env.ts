@@ -1,0 +1,99 @@
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+export interface ServerConfig {
+  port: number;
+  databasePath: string;
+  scanIntervalMinutes: number;
+  tavily: { apiKey?: string };
+  openRouter: {
+    apiKey?: string;
+    models: string[];
+    siteUrl?: string;
+    siteName?: string;
+  };
+  smtp: {
+    host?: string;
+    port: number;
+    secure: boolean;
+    user?: string;
+    pass?: string;
+    mailFrom?: string;
+    mailTo?: string;
+  };
+  status: {
+    tavilyConfigured: boolean;
+    openRouterConfigured: boolean;
+    smtpConfigured: boolean;
+  };
+}
+
+function numberFromEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`${name} 必须是大于 0 的数字`);
+  }
+  return parsed;
+}
+
+function booleanFromEnv(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  return raw === 'true';
+}
+
+function optionalEnv(name: string): string | undefined {
+  const raw = process.env[name]?.trim();
+  return raw ? raw : undefined;
+}
+
+function parseModels(raw: string | undefined): string[] {
+  const models = raw
+    ?.split(',')
+    .map((model) => model.trim())
+    .filter(Boolean);
+
+  return models?.length ? models : ['openai/gpt-5-mini'];
+}
+
+export function getServerConfig(): ServerConfig {
+  const tavilyApiKey = optionalEnv('TAVILY_API_KEY');
+  const openRouterApiKey = optionalEnv('OPENROUTER_API_KEY');
+  const smtpHost = optionalEnv('SMTP_HOST');
+  const smtpUser = optionalEnv('SMTP_USER');
+  const smtpPass = optionalEnv('SMTP_PASS');
+  const mailFrom = optionalEnv('MAIL_FROM');
+  const mailTo = optionalEnv('MAIL_TO');
+
+  const smtpConfigured = Boolean(smtpHost && smtpUser && smtpPass && mailFrom && mailTo);
+
+  return {
+    port: numberFromEnv('PORT', 3001),
+    databasePath: optionalEnv('DATABASE_PATH') ?? './data/sy-hot-monitor.db',
+    scanIntervalMinutes: numberFromEnv('SCAN_INTERVAL_MINUTES', 120),
+    tavily: { apiKey: tavilyApiKey },
+    openRouter: {
+      apiKey: openRouterApiKey,
+      models: parseModels(process.env.OPENROUTER_MODELS),
+      siteUrl: optionalEnv('OPENROUTER_SITE_URL'),
+      siteName: optionalEnv('OPENROUTER_SITE_NAME'),
+    },
+    smtp: {
+      host: smtpHost,
+      port: numberFromEnv('SMTP_PORT', 587),
+      secure: booleanFromEnv('SMTP_SECURE', false),
+      user: smtpUser,
+      pass: smtpPass,
+      mailFrom,
+      mailTo,
+    },
+    status: {
+      tavilyConfigured: Boolean(tavilyApiKey),
+      openRouterConfigured: Boolean(openRouterApiKey),
+      smtpConfigured,
+    },
+  };
+}

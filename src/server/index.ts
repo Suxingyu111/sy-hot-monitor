@@ -1,8 +1,9 @@
 import { createApp } from './app.js';
+import { getServerConfig } from './config/env.js';
 
-const port = Number(process.env.PORT ?? 3001);
+const config = getServerConfig();
 const app = createApp();
 
-app.listen(port, '127.0.0.1', () => {
-  console.log(`sy-hot-monitor api listening on http://127.0.0.1:${port}`);
+app.listen(config.port, '127.0.0.1', () => {
+  console.log(`sy-hot-monitor api listening on http://127.0.0.1:${config.port}`);
 });
