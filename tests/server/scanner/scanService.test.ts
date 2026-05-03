@@ -73,6 +73,75 @@ describe('scan service', () => {
     }
   });
 
+  it('does not create duplicate events for the same candidate group across scan runs', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const topic = createTopicsRepository(db).create({
+        name: 'AI 编程',
+        description: 'coding tools',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'Cursor',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue([
+          {
+            topicId: topic.id,
+            sourceType: 'search',
+            url: 'https://example.com/cursor',
+            title: 'Cursor ships new agent mode',
+            content: 'Release details',
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.9,
+            rawJson: {},
+          },
+        ]),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'high',
+          heatScore: 90,
+          spoofRisk: 'low',
+          shouldNotify: true,
+          notificationLevel: 'immediate',
+          summary: 'Cursor 发布新 Agent 能力。',
+          evidence: ['搜索结果显示发布信息'],
+        }),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(0),
+      };
+
+      const service = createScanService({ db, collector, analyzer, notifier });
+
+      const firstResult = await service.runOnce();
+      const secondResult = await service.runOnce();
+
+      expect(firstResult.status).toBe('success');
+      expect(firstResult.candidateCount).toBe(1);
+      expect(firstResult.eventCount).toBe(1);
+
+      expect(secondResult.status).toBe('success');
+      expect(secondResult.candidateCount).toBe(1);
+      expect(secondResult.eventCount).toBe(0);
+      expect(createEventsRepository(db).list({ limit: 10 })).toHaveLength(1);
+      expect(analyzer.analyze).toHaveBeenCalledOnce();
+      expect(notifier.notifyImmediateEvents).toHaveBeenCalledTimes(2);
+    } finally {
+      db.close();
+    }
+  });
+
   it('does not store partial events when a later group analysis fails', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

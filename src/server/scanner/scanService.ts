@@ -41,6 +41,21 @@ function toErrorMessage(error: unknown): string {
   return String(error);
 }
 
+function collectExistingGroupKeys(
+  existingEvents: Array<{ analysisJson: Record<string, unknown> }>,
+): Set<string> {
+  const groupKeys = new Set<string>();
+
+  for (const event of existingEvents) {
+    const groupKey = event.analysisJson.groupKey;
+    if (typeof groupKey === 'string' && groupKey.length > 0) {
+      groupKeys.add(groupKey);
+    }
+  }
+
+  return groupKeys;
+}
+
 export function createScanService({
   db,
   collector,
@@ -87,8 +102,15 @@ export function createScanService({
         }
 
         const eventInputs: CreateEventInput[] = [];
+        const existingGroupKeys = collectExistingGroupKeys(
+          events.list({ limit: 1000 }),
+        );
 
         for (const group of groupCandidates(savedCandidates)) {
+          if (existingGroupKeys.has(group.key)) {
+            continue;
+          }
+
           const topicId = group.items[0]?.topicId;
           const analysis = await analyzer.analyze({
             topicName: topicId ? topicNames.get(topicId) ?? '' : '',
@@ -122,6 +144,7 @@ export function createScanService({
               groupKey: group.key,
             },
           });
+          existingGroupKeys.add(group.key);
         }
 
         for (const eventInput of eventInputs) {
