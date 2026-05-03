@@ -1,8 +1,24 @@
 import cors from 'cors';
 import express, { type ErrorRequestHandler } from 'express';
+import { getServerConfig } from './config/env.js';
+import { createApiRouter } from './routes/index.js';
+import {
+  createDatabase,
+  migrateDatabase,
+  type AppDatabase,
+} from './storage/database.js';
 
-export function createApp() {
+export interface AppDependencies {
+  db?: AppDatabase;
+}
+
+export function createApp(deps: AppDependencies = {}) {
   const app = express();
+  const db = deps.db ?? createDatabase(getServerConfig().databasePath);
+
+  if (!deps.db) {
+    migrateDatabase(db);
+  }
 
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
@@ -13,6 +29,8 @@ export function createApp() {
       service: 'sy-hot-monitor',
     });
   });
+
+  app.use('/api', createApiRouter(db));
 
   app.use((_req, res) => {
     res.status(404).json({
