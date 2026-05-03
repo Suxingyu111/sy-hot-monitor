@@ -146,6 +146,9 @@ describe('configuration repositories', () => {
   });
 
   it('filters disabled topics, sources, and keywords', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-03T00:00:00.000Z'));
+
     const db = createDatabase(':memory:');
     migrateDatabase(db);
 
@@ -178,6 +181,8 @@ describe('configuration repositories', () => {
       matchMode: 'exact',
       enabled: false,
     });
+
+    vi.setSystemTime(new Date('2026-05-03T00:01:00.000Z'));
 
     const otherTopic = topics.create({
       name: '开源',
