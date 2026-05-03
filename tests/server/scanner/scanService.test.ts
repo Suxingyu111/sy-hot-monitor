@@ -4,9 +4,38 @@ import {
   createDatabase,
   migrateDatabase,
 } from '../../../src/server/storage/database';
-import { createEventsRepository } from '../../../src/server/storage/eventsRepository';
+import {
+  createEventsRepository,
+  type CreateEventInput,
+} from '../../../src/server/storage/eventsRepository';
 import { createKeywordsRepository } from '../../../src/server/storage/keywordsRepository';
 import { createTopicsRepository } from '../../../src/server/storage/topicsRepository';
+
+function createEventInput(
+  overrides: Partial<CreateEventInput> = {},
+): CreateEventInput {
+  return {
+    topicId: undefined,
+    title: '历史热点事件',
+    summary: '历史扫描已确认的热点事件。',
+    eventType: 'product_update',
+    confidence: 'high',
+    heatScore: 80,
+    spoofRisk: 'low',
+    notificationLevel: 'immediate',
+    status: 'active',
+    evidence: [
+      {
+        rawItemId: undefined,
+        url: 'https://example.com/history',
+        title: 'History',
+        reason: '历史来源',
+      },
+    ],
+    analysisJson: { shouldNotify: true },
+    ...overrides,
+  };
+}
 
 describe('scan service', () => {
   it('collects candidates, analyzes groups, and stores events', async () => {
@@ -138,6 +167,101 @@ describe('scan service', () => {
       expect(analyzer.analyze).toHaveBeenCalledOnce();
       expect(notifier.notifyImmediateEvents).toHaveBeenCalledTimes(2);
     } finally {
+      db.close();
+    }
+  });
+
+  it('skips a duplicate group key even when the existing event is older than the latest 1000 events', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      vi.useFakeTimers();
+
+      const topic = createTopicsRepository(db).create({
+        name: 'AI 编程',
+        description: 'coding tools',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'Cursor',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const groupKey = `${topic.id}:https://example.com/cursor:cursor ships new agent mode`;
+      const events = createEventsRepository(db);
+
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      events.createEvent(
+        createEventInput({
+          topicId: topic.id,
+          title: 'Cursor ships new agent mode',
+          analysisJson: { shouldNotify: true, groupKey },
+        }),
+      );
+
+      vi.setSystemTime(new Date('2026-01-02T00:00:00.000Z'));
+      for (let index = 0; index < 1001; index += 1) {
+        events.createEvent(
+          createEventInput({
+            topicId: topic.id,
+            title: `其它历史事件 ${index}`,
+            analysisJson: {
+              shouldNotify: true,
+              groupKey: `${topic.id}:https://example.com/history-${index}:history`,
+            },
+          }),
+        );
+      }
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue([
+          {
+            topicId: topic.id,
+            sourceType: 'search',
+            url: 'https://example.com/cursor',
+            title: 'Cursor ships new agent mode',
+            content: 'Release details',
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.9,
+            rawJson: {},
+          },
+        ]),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'high',
+          heatScore: 90,
+          spoofRisk: 'low',
+          shouldNotify: true,
+          notificationLevel: 'immediate',
+          summary: 'Cursor 发布新 Agent 能力。',
+          evidence: ['搜索结果显示发布信息'],
+        }),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(0),
+      };
+
+      const service = createScanService({ db, collector, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(1);
+      expect(result.eventCount).toBe(0);
+      expect(analyzer.analyze).not.toHaveBeenCalled();
+      expect(
+        events
+          .list({ limit: 2000 })
+          .filter((event) => event.analysisJson.groupKey === groupKey),
+      ).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
       db.close();
     }
   });

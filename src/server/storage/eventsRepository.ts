@@ -159,6 +159,12 @@ export function createEventsRepository(db: AppDatabase) {
     )`,
   );
 
+  const findByGroupKey = db.prepare(
+    `SELECT id FROM events
+    WHERE json_extract(analysis_json, '$.groupKey') = @groupKey
+    LIMIT 1`,
+  );
+
   const createEventInTransaction = db.transaction(
     (input: CreateEventInput): string => {
       const id = createId('event');
@@ -220,6 +226,14 @@ export function createEventsRepository(db: AppDatabase) {
       return rows
         .map((row) => getById(row.id))
         .filter((event): event is HotEvent => Boolean(event));
+    },
+
+    hasGroupKey(groupKey: string): boolean {
+      const row = findByGroupKey.get({ groupKey }) as
+        | Pick<EventRow, 'id'>
+        | undefined;
+
+      return Boolean(row);
     },
 
     getById,

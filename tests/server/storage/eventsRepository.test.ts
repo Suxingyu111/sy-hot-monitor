@@ -82,6 +82,36 @@ describe('events repository', () => {
     }
   });
 
+  it('checks whether an event group key already exists', () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const events = createEventsRepository(db);
+
+      events.createEvent(
+        createEventInput({
+          analysisJson: {
+            shouldNotify: true,
+            groupKey: 'topic_1:https://example.com/news:release notes',
+          },
+        }),
+      );
+      events.createEvent(
+        createEventInput({
+          analysisJson: { shouldNotify: true },
+        }),
+      );
+
+      expect(
+        events.hasGroupKey('topic_1:https://example.com/news:release notes'),
+      ).toBe(true);
+      expect(events.hasGroupKey('topic_1:missing')).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
   it('lists latest events first by first seen time', () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);
