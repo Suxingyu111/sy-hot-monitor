@@ -1,29 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ClipboardList, FileText, RadioTower, Settings } from 'lucide-react';
+import { ClipboardList, Newspaper, RadioTower, Settings } from 'lucide-react';
 import {
   createKeyword as createKeywordRequest,
+  fetchArticles,
   fetchEvents,
   fetchKeywords,
-  fetchLatestReport,
   fetchScanRuns,
   triggerScan,
   updateKeywordEnabled,
 } from './api';
+import { ArticlesPanel } from './components/ArticlesPanel';
 import { EventFeed } from './components/EventFeed';
-import { ReportsPanel } from './components/ReportsPanel';
 import { ScanRunsPanel } from './components/ScanRunsPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { StatusPanel } from './components/StatusPanel';
-import type { LatestReport, ScanRun } from './api';
-import type { HotEvent, Keyword } from '../shared/types';
+import type { ScanRun } from './api';
+import type { HotEvent, Keyword, SearchArticle } from '../shared/types';
 
-type ActiveTab = 'feed' | 'settings' | 'scans' | 'reports';
+type ActiveTab = 'feed' | 'settings' | 'scans' | 'articles';
 
 const deckTabs = [
   { id: 'feed', label: '热点信号', Icon: RadioTower },
   { id: 'settings', label: '设置', Icon: Settings },
   { id: 'scans', label: '扫描记录', Icon: ClipboardList },
-  { id: 'reports', label: '汇总报告', Icon: FileText },
+  { id: 'articles', label: '搜索文章', Icon: Newspaper },
 ] as const;
 
 function formatLastUpdated(date: Date) {
@@ -37,7 +37,8 @@ export function App() {
   const [events, setEvents] = useState<HotEvent[]>([]);
   const [keywords, setKeywords] = useState<Keyword[]>([]);
   const [scanRuns, setScanRuns] = useState<ScanRun[]>([]);
-  const [latestReport, setLatestReport] = useState<LatestReport | null>(null);
+  const [articles, setArticles] = useState<SearchArticle[]>([]);
+  const [articleQuery, setArticleQuery] = useState('');
   const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -46,7 +47,7 @@ export function App() {
   const latestEventsRequestId = useRef(0);
   const latestKeywordsRequestId = useRef(0);
   const latestScanRunsRequestId = useRef(0);
-  const latestReportRequestId = useRef(0);
+  const latestArticlesRequestId = useRef(0);
   const scanInFlightRef = useRef(false);
 
   const loadEvents = useCallback(async () => {
@@ -93,16 +94,16 @@ export function App() {
     }
   }, []);
 
-  const loadLatestReport = useCallback(async () => {
-    const requestId = latestReportRequestId.current + 1;
-    latestReportRequestId.current = requestId;
+  const loadArticles = useCallback(async (query = '') => {
+    const requestId = latestArticlesRequestId.current + 1;
+    latestArticlesRequestId.current = requestId;
     try {
-      const nextReport = await fetchLatestReport();
-      if (requestId !== latestReportRequestId.current) return;
-      setLatestReport(nextReport);
+      const nextArticles = await fetchArticles(query);
+      if (requestId !== latestArticlesRequestId.current) return;
+      setArticles(nextArticles);
     } catch (loadError) {
-      if (requestId !== latestReportRequestId.current) return;
-      setError(loadError instanceof Error ? loadError.message : '汇总报告加载失败');
+      if (requestId !== latestArticlesRequestId.current) return;
+      setError(loadError instanceof Error ? loadError.message : '文章加载失败');
     }
   }, []);
 
@@ -110,8 +111,8 @@ export function App() {
     void loadEvents();
     void loadKeywords();
     void loadScanRuns();
-    void loadLatestReport();
-  }, [loadEvents, loadKeywords, loadLatestReport, loadScanRuns]);
+    void loadArticles();
+  }, [loadArticles, loadEvents, loadKeywords, loadScanRuns]);
 
   async function handleScan() {
     if (scanning || scanInFlightRef.current) return;
@@ -120,7 +121,7 @@ export function App() {
     setError(null);
     try {
       await triggerScan();
-      await Promise.all([loadEvents(), loadScanRuns(), loadLatestReport()]);
+      await Promise.all([loadEvents(), loadScanRuns(), loadArticles(articleQuery)]);
     } catch (scanError) {
       setError(scanError instanceof Error ? scanError.message : '扫描触发失败');
     } finally {
@@ -149,6 +150,12 @@ export function App() {
     }
   }
 
+  async function handleSearchArticles(query: string) {
+    setError(null);
+    setArticleQuery(query);
+    await loadArticles(query);
+  }
+
   function renderActivePanel() {
     if (activeTab === 'settings') {
       return (
@@ -161,7 +168,15 @@ export function App() {
     }
 
     if (activeTab === 'scans') return <ScanRunsPanel runs={scanRuns} />;
-    if (activeTab === 'reports') return <ReportsPanel reports={latestReport ? [latestReport] : []} />;
+    if (activeTab === 'articles') {
+      return (
+        <ArticlesPanel
+          articles={articles}
+          onSearch={handleSearchArticles}
+          query={articleQuery}
+        />
+      );
+    }
     return <EventFeed events={events} loading={loading} />;
   }
 

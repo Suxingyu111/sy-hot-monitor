@@ -410,6 +410,60 @@ describe('scan service', () => {
     }
   });
 
+  it('keeps scanned articles when OpenRouter analysis fails for a group', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const topic = createTopicsRepository(db).create({
+        name: 'AI 编程',
+        description: 'coding tools',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'Cursor',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue([
+          {
+            topicId: topic.id,
+            sourceType: 'search',
+            url: 'https://example.com/cursor-agent',
+            title: 'Cursor ships new agent mode',
+            content: 'Release details',
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.9,
+            rawJson: {},
+          },
+        ]),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockRejectedValue(new Error('OpenRouter 返回错误：503 Provider returned error')),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(0),
+      };
+
+      const service = createScanService({ db, collector, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(1);
+      expect(result.eventCount).toBe(0);
+      expect(result.notificationCount).toBe(0);
+      expect(result.errorMessage).toBe('');
+      expect(createEventsRepository(db).list({ limit: 10 })).toEqual([]);
+      expect(notifier.notifyImmediateEvents).toHaveBeenCalledOnce();
+    } finally {
+      db.close();
+    }
+  });
+
   it('limits each scan to the highest scoring candidate groups', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

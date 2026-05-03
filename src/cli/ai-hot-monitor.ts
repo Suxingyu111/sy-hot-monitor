@@ -20,13 +20,13 @@ function getRequest(command: string | undefined): {
       return { method: 'GET', path: '/api/events' };
     case 'scan':
       return { method: 'POST', path: '/api/scans' };
-    case 'report':
-      return { method: 'GET', path: '/api/reports/latest' };
+    case 'articles':
+      return { method: 'GET', path: '/api/articles' };
     case 'topics':
       return { method: 'GET', path: '/api/topics' };
     default:
       throw new Error(
-        `未知命令：${command}。可用命令：latest、scan、report、topics。`,
+        `未知命令：${command}。可用命令：latest、scan、articles、topics。`,
       );
   }
 }

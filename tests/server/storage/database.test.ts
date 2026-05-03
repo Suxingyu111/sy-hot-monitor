@@ -18,7 +18,6 @@ describe('database migration', () => {
       'keywords',
       'notifications',
       'raw_items',
-      'reports',
       'scan_runs',
       'sources',
       'topics',

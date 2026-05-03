@@ -1,4 +1,4 @@
-import type { HotEvent, Keyword, Topic } from '../shared/types';
+import type { HotEvent, Keyword, SearchArticle, Topic } from '../shared/types';
 
 export interface ScanRun {
   id: string;
@@ -9,13 +9,6 @@ export interface ScanRun {
   eventCount: number;
   notificationCount?: number;
   errorMessage?: string;
-}
-
-export interface LatestReport {
-  id: string;
-  title: string;
-  body: string;
-  createdAt?: string;
 }
 
 function isRecord(data: unknown): data is Record<string, unknown> {
@@ -57,17 +50,6 @@ function isScanRunsResponse(data: unknown): data is { items: ScanRun[] } {
   return isRecord(data) && Array.isArray(data.items) && data.items.every(isScanRun);
 }
 
-function isLatestReport(data: unknown): data is LatestReport {
-  if (!isRecord(data)) return false;
-
-  return (
-    typeof data.id === 'string' &&
-    typeof data.title === 'string' &&
-    typeof data.body === 'string' &&
-    isOptionalString(data.createdAt)
-  );
-}
-
 function isTopic(data: unknown): data is Topic {
   if (typeof data !== 'object' || data === null) return false;
   const topic = data as Partial<Topic>;
@@ -106,6 +88,27 @@ function isKeyword(data: unknown): data is Keyword {
 
 function isKeywordsResponse(data: unknown): data is Keyword[] {
   return Array.isArray(data) && data.every(isKeyword);
+}
+
+function isSearchArticle(data: unknown): data is SearchArticle {
+  if (!isRecord(data)) return false;
+
+  return (
+    typeof data.id === 'string' &&
+    isOptionalString(data.topicId) &&
+    isOptionalString(data.sourceId) &&
+    typeof data.url === 'string' &&
+    typeof data.title === 'string' &&
+    typeof data.summary === 'string' &&
+    isOptionalString(data.publishedAt) &&
+    typeof data.collectedAt === 'string' &&
+    isFiniteNumber(data.score) &&
+    isOptionalString(data.keywordValue)
+  );
+}
+
+function isArticlesResponse(data: unknown): data is { items: SearchArticle[] } {
+  return isRecord(data) && Array.isArray(data.items) && data.items.every(isSearchArticle);
 }
 
 export async function fetchEvents(): Promise<HotEvent[]> {
@@ -211,14 +214,18 @@ export async function fetchScanRuns(): Promise<ScanRun[]> {
   }
 }
 
-export async function fetchLatestReport(): Promise<LatestReport> {
+export async function fetchArticles(query = ''): Promise<SearchArticle[]> {
   try {
-    const response = await fetch('/api/reports/latest');
-    if (!response.ok) throw new Error('汇总报告加载失败');
+    const trimmedQuery = query.trim();
+    const path = trimmedQuery
+      ? `/api/articles?q=${encodeURIComponent(trimmedQuery)}`
+      : '/api/articles';
+    const response = await fetch(path);
+    if (!response.ok) throw new Error('文章加载失败');
     const data = (await response.json()) as unknown;
-    if (!isLatestReport(data)) throw new Error('汇总报告加载失败');
-    return data;
+    if (!isArticlesResponse(data)) throw new Error('文章加载失败');
+    return data.items;
   } catch {
-    throw new Error('汇总报告加载失败');
+    throw new Error('文章加载失败');
   }
 }

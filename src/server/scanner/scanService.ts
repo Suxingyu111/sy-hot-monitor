@@ -43,6 +43,12 @@ function toErrorMessage(error: unknown): string {
   return String(error);
 }
 
+function isRecoverableAnalysisError(error: unknown): boolean {
+  const message = toErrorMessage(error);
+
+  return message.startsWith('OpenRouter ');
+}
+
 function groupScore(items: RawCandidate[]): number {
   return Math.max(...items.map((item) => item.score ?? 0));
 }
@@ -118,12 +124,21 @@ export function createScanService({
 
           const topicId = group.items[0]?.topicId;
           const keywordValues = keywordValuesForGroup(group.items);
-          const analysis = await analyzer.analyze({
-            topicName: keywordValues[0] ?? '',
-            keywords: keywordValues,
-            groupTitle: group.title,
-            items: group.items,
-          });
+          let analysis: AnalysisResult;
+          try {
+            analysis = await analyzer.analyze({
+              topicName: keywordValues[0] ?? '',
+              keywords: keywordValues,
+              groupTitle: group.title,
+              items: group.items,
+            });
+          } catch (error) {
+            if (isRecoverableAnalysisError(error)) {
+              continue;
+            }
+
+            throw error;
+          }
 
           if (!analysis.isRelevant) {
             continue;

@@ -1,5 +1,64 @@
-import type { RawCandidate } from '../../shared/types.js';
+import type { RawCandidate, SearchArticle } from '../../shared/types.js';
 import { createId, type AppDatabase } from './database.js';
+
+interface RawItemRow {
+  id: string;
+  source_id: string | null;
+  topic_id: string | null;
+  url: string;
+  title: string;
+  content_excerpt: string | null;
+  raw_summary: string | null;
+  published_at: string | null;
+  collected_at: string;
+  score: number;
+  keyword_value: string | null;
+}
+
+function escapeLikeTerm(value: string): string {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+const maxSummaryLength = 280;
+
+function cleanSummary(value: string): string {
+  return value
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[#*_`>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function toSummary(...values: Array<string | null>): string {
+  const summary = values
+    .map((value) => cleanSummary(value ?? ''))
+    .find((value) => value.length > 0);
+
+  if (!summary) {
+    return '暂无摘要';
+  }
+
+  if (summary.length <= maxSummaryLength) {
+    return summary;
+  }
+
+  return `${summary.slice(0, maxSummaryLength)}...`;
+}
+
+function toSearchArticle(row: RawItemRow): SearchArticle {
+  return {
+    id: row.id,
+    sourceId: row.source_id ?? undefined,
+    topicId: row.topic_id ?? undefined,
+    url: row.url,
+    title: row.title,
+    summary: toSummary(row.raw_summary, row.content_excerpt),
+    publishedAt: row.published_at ?? undefined,
+    collectedAt: row.collected_at,
+    score: row.score,
+    keywordValue: row.keyword_value ?? undefined,
+  };
+}
 
 export function createRawItemsRepository(db: AppDatabase) {
   const insertRawItem = db.prepare(
@@ -53,6 +112,44 @@ export function createRawItemsRepository(db: AppDatabase) {
       }),
   );
 
+  const listAllRawItems = db.prepare(
+    `SELECT
+      id,
+      source_id,
+      topic_id,
+      url,
+      title,
+      substr(content, 1, 600) AS content_excerpt,
+      json_extract(raw_json, '$.content') AS raw_summary,
+      published_at,
+      collected_at,
+      score,
+      json_extract(raw_json, '$.keywordValue') AS keyword_value
+    FROM raw_items
+    ORDER BY collected_at DESC, id DESC`,
+  );
+
+  const searchRawItems = db.prepare(
+    `SELECT
+      id,
+      source_id,
+      topic_id,
+      url,
+      title,
+      substr(content, 1, 600) AS content_excerpt,
+      json_extract(raw_json, '$.content') AS raw_summary,
+      published_at,
+      collected_at,
+      score,
+      json_extract(raw_json, '$.keywordValue') AS keyword_value
+    FROM raw_items
+    WHERE title LIKE @query ESCAPE '\\'
+      OR content LIKE @query ESCAPE '\\'
+      OR url LIKE @query ESCAPE '\\'
+      OR raw_json LIKE @query ESCAPE '\\'
+    ORDER BY collected_at DESC, id DESC`,
+  );
+
   return {
     saveMany(candidates: RawCandidate[]): RawCandidate[] {
       if (candidates.length === 0) {
@@ -60,6 +157,15 @@ export function createRawItemsRepository(db: AppDatabase) {
       }
 
       return saveManyInTransaction(candidates);
+    },
+
+    list(options: { query?: string } = {}): SearchArticle[] {
+      const query = options.query?.trim();
+      const rows = query
+        ? searchRawItems.all({ query: `%${escapeLikeTerm(query)}%` })
+        : listAllRawItems.all();
+
+      return (rows as RawItemRow[]).map(toSearchArticle);
     },
   };
 }

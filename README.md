@@ -42,10 +42,10 @@ npm run typecheck
 npm run build
 npx ai-hot-monitor latest
 npx ai-hot-monitor scan
-npx ai-hot-monitor report
+npx ai-hot-monitor articles
 ```
 
-`npm run dev` 会同时启动后端服务和 React 前端。`npx ai-hot-monitor latest|scan|report` 用于通过 Agent Skill/CLI 入口查询最新热点、触发扫描或生成报告。
+`npm run dev` 会同时启动后端服务和 React 前端。`npx ai-hot-monitor latest|scan|articles` 用于通过 Agent Skill/CLI 入口查询最新热点、触发扫描或查看已搜索到的文章。
 
 ## MVP 验证步骤
 
@@ -58,7 +58,7 @@ npx ai-hot-monitor report
 7. 确认需要搜索的关键字开关已开启，不需要搜索的关键字开关已关闭。
 8. 点击“立即扫描”。
 9. 查看热点信息流，确认扫描结果进入 Web 页面；SMTP 配置完整时检查收件邮箱。
-10. 运行 `npx ai-hot-monitor report`，确认 CLI 可以输出热点汇总报告。
+10. 运行 `npx ai-hot-monitor articles`，确认 CLI 可以输出已搜索到的文章。
 
 ## 验证命令
 

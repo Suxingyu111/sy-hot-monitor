@@ -1,6 +1,6 @@
 ---
 name: ai-hot-monitor
-description: Use when an agent needs to query, scan, or summarize the local AI hot monitor service.
+description: Use when an agent needs to query, scan, or inspect articles from the local AI hot monitor service.
 ---
 
 # AI Hot Monitor
@@ -13,11 +13,11 @@ description: Use when an agent needs to query, scan, or summarize the local AI h
 
 - `npx ai-hot-monitor latest`：查询最新热点事件；不传命令时也执行此操作。
 - `npx ai-hot-monitor scan`：触发一次扫描。
-- `npx ai-hot-monitor report`：生成最新中文热点汇总报告。
+- `npx ai-hot-monitor articles`：查看已搜索到的文章。
 
 ## 输出要求
 
 - 查询热点时，总结标题、可信度、热度、通知等级和关键来源。
 - 触发扫描后，报告状态、候选数、事件数和通知数。
-- 生成报告时，保留中文报告正文。
+- 查看文章时，总结标题、来源链接、关键词和采集时间。
 - 不读取 `.env`，不输出 API Key、SMTP 密码或内部错误堆栈。

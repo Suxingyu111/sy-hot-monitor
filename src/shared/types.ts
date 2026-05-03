@@ -75,3 +75,16 @@ export interface RawCandidate {
   score: number;
   rawJson: Record<string, unknown>;
 }
+
+export interface SearchArticle {
+  id: string;
+  topicId?: string;
+  sourceId?: string;
+  url: string;
+  title: string;
+  summary: string;
+  publishedAt?: string;
+  collectedAt: string;
+  score: number;
+  keywordValue?: string;
+}

@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import type { AppDatabase } from '../storage/database.js';
+import { createArticlesRoutes } from './articlesRoutes.js';
 import { createConfigRoutes } from './configRoutes.js';
 import { createEmailRoutes } from './emailRoutes.js';
 import { createEventsRoutes } from './eventsRoutes.js';
 import { createKeywordsRoutes } from './keywordsRoutes.js';
-import { createReportsRoutes } from './reportsRoutes.js';
 import { createScansRoutes } from './scansRoutes.js';
 import { createSourcesRoutes } from './sourcesRoutes.js';
 import { createTopicsRoutes } from './topicsRoutes.js';
@@ -28,7 +28,7 @@ export function createApiRouter(db: AppDatabase, options: ApiRouterOptions = {})
   router.use('/keywords', createKeywordsRoutes(db));
   router.use('/sources', createSourcesRoutes(db));
   router.use('/events', createEventsRoutes(db));
-  router.use('/reports', createReportsRoutes(db));
+  router.use('/articles', createArticlesRoutes(db));
   router.use('/scans', createScansRoutes(db, runScan));
   router.use('/config', createConfigRoutes());
   if (options.email) {

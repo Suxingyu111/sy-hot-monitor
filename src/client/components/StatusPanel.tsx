@@ -53,7 +53,7 @@ export function StatusPanel({
             <ListFilter aria-hidden="true" size={17} />
             <div>
               <strong>中等信号</strong>
-              <span>信息流/汇总</span>
+              <span>信息流/文章</span>
             </div>
           </li>
           <li className="policy-signal policy-signal--silent">

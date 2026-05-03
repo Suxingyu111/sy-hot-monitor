@@ -105,7 +105,7 @@ describe('OpenRouter analyzer', () => {
     expect(create).toHaveBeenCalled();
   });
 
-  it('sends OpenRouter structured output request payload', async () => {
+  it('sends OpenRouter strict structured output request payload', async () => {
     const create = vi.fn().mockResolvedValue({
       choices: [
         {
@@ -150,11 +150,29 @@ describe('OpenRouter analyzer', () => {
     const [systemMessage, userMessage] = payload.messages;
     const userContent = JSON.parse(userMessage.content);
 
-    expect(payload.models).toEqual(['openai/gpt-5-mini']);
+    expect(payload.model).toBe('openai/gpt-5-mini');
+    expect(payload.models).toBeUndefined();
     expect(payload.max_tokens).toBe(500);
+    expect(payload.temperature).toBe(0);
     expect(payload.provider).toBeUndefined();
     expect(create.mock.calls[0][1]).toEqual({ timeout: 60_000, maxRetries: 0 });
-    expect(responseFormat).toEqual({ type: 'json_object' });
+    expect(responseFormat).toMatchObject({
+      type: 'json_schema',
+      json_schema: {
+        name: 'hot_event_analysis',
+        strict: true,
+      },
+    });
+    expect(responseFormat.json_schema.schema.required).toEqual([
+      'isRelevant',
+      'eventType',
+      'confidence',
+      'heatScore',
+      'spoofRisk',
+      'shouldNotify',
+      'summary',
+      'evidence',
+    ]);
     expect(payload.plugins).toBeUndefined();
     expect(systemMessage.role).toBe('system');
     expect(systemMessage.content).toContain('evidence(string[])');
@@ -262,7 +280,7 @@ describe('OpenRouter analyzer', () => {
     expect(result.evidence).toEqual(['官方页面更新']);
   });
 
-  it('uses configured OpenRouter model routing options', async () => {
+  it('uses the first configured OpenRouter model', async () => {
     const create = vi.fn().mockResolvedValue({
       choices: [
         {
@@ -304,13 +322,127 @@ describe('OpenRouter analyzer', () => {
       ],
     });
 
-    expect(create.mock.calls[0][0].models).toEqual([
-      'anthropic/claude-sonnet-4.5',
-      'openai/gpt-5-mini',
-    ]);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0].model).toBe('anthropic/claude-sonnet-4.5');
+    expect(create.mock.calls[0][0].models).toBeUndefined();
   });
 
-  it('limits OpenRouter model routing to the supported maximum of three models', async () => {
+  it('tries the next configured model when a model returns invalid structure', async () => {
+    const create = vi
+      .fn()
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                isRelevant: true,
+                confidence: 'high',
+              }),
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                isRelevant: true,
+                eventType: 'model_release',
+                confidence: 'high',
+                heatScore: 90,
+                spoofRisk: 'low',
+                shouldNotify: true,
+                summary: '官方来源确认的模型更新。',
+                evidence: ['官方博客确认'],
+              }),
+            },
+          },
+        ],
+      });
+
+    const analyzer = createOpenRouterAnalyzer(
+      { chat: { completions: { create } } },
+      { models: ['deepseek/deepseek-v4-flash', 'deepseek/deepseek-v4-pro'] },
+    );
+
+    const result = await analyzer.analyze({
+      topicName: 'AI 大模型',
+      keywords: ['OpenAI'],
+      groupTitle: 'OpenAI model update',
+      items: [
+        {
+          sourceType: 'search',
+          url: 'https://openai.com/news/model',
+          title: 'OpenAI model update',
+          content: 'Official update',
+          collectedAt: '2026-05-03T00:00:00.000Z',
+          score: 0.95,
+          rawJson: {},
+        },
+      ],
+    });
+
+    expect(result.eventType).toBe('model_release');
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[0][0].model).toBe('deepseek/deepseek-v4-flash');
+    expect(create.mock.calls[1][0].model).toBe('deepseek/deepseek-v4-pro');
+  });
+
+  it('tries the next configured model when OpenRouter returns an upstream error', async () => {
+    const create = vi
+      .fn()
+      .mockResolvedValueOnce({
+        error: {
+          message: 'Provider returned error',
+        },
+      })
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                isRelevant: true,
+                eventType: 'model_release',
+                confidence: 'high',
+                heatScore: 90,
+                spoofRisk: 'low',
+                shouldNotify: true,
+                summary: '官方来源确认的模型更新。',
+                evidence: ['官方博客确认'],
+              }),
+            },
+          },
+        ],
+      });
+
+    const analyzer = createOpenRouterAnalyzer(
+      { chat: { completions: { create } } },
+      { models: ['deepseek/deepseek-v4-flash', 'deepseek/deepseek-v4-pro'] },
+    );
+
+    await expect(
+      analyzer.analyze({
+        topicName: 'AI 大模型',
+        keywords: ['OpenAI'],
+        groupTitle: 'OpenAI model update',
+        items: [
+          {
+            sourceType: 'search',
+            url: 'https://openai.com/news/model',
+            title: 'OpenAI model update',
+            content: 'Official update',
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.95,
+            rawJson: {},
+          },
+        ],
+      }),
+    ).resolves.toMatchObject({ eventType: 'model_release' });
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  it('limits OpenRouter model attempts to the supported maximum of three models', async () => {
     const create = vi.fn().mockResolvedValue({
       choices: [
         {
@@ -359,11 +491,8 @@ describe('OpenRouter analyzer', () => {
       ],
     });
 
-    expect(create.mock.calls[0][0].models).toEqual([
-      'deepseek/deepseek-v4-flash',
-      'openai/gpt-5-mini',
-      'anthropic/claude-sonnet-4.5',
-    ]);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0].model).toBe('deepseek/deepseek-v4-flash');
   });
 
   it('wraps invalid JSON responses in a stable error', async () => {
@@ -450,6 +579,30 @@ describe('OpenRouter analyzer', () => {
         ],
       }),
     ).rejects.toThrow('OpenRouter 请求超时');
+  });
+
+  it('wraps rejected OpenRouter provider errors in a stable error', async () => {
+    const create = vi.fn().mockRejectedValue(new Error('503 Provider returned error'));
+    const analyzer = createOpenRouterAnalyzer({ chat: { completions: { create } } });
+
+    await expect(
+      analyzer.analyze({
+        topicName: 'AI 大模型',
+        keywords: ['OpenAI'],
+        groupTitle: 'OpenAI model update',
+        items: [
+          {
+            sourceType: 'search',
+            url: 'https://openai.com/news/model',
+            title: 'OpenAI model update',
+            content: 'Official update',
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.95,
+            rawJson: {},
+          },
+        ],
+      }),
+    ).rejects.toThrow('OpenRouter 返回错误：503 Provider returned error');
   });
 
   it('fails stalled OpenRouter analysis requests with a stable timeout', async () => {

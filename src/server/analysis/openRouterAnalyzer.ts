@@ -59,6 +59,45 @@ const maxAnalysisOutputTokens = 500;
 const maxAnalysisContentCharacters = 1200;
 const openRouterRequestTimeoutMs = 60_000;
 
+const analysisResponseSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    isRelevant: { type: 'boolean' },
+    eventType: { type: 'string' },
+    confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+    heatScore: { type: 'number' },
+    spoofRisk: { type: 'string', enum: ['high', 'medium', 'low'] },
+    shouldNotify: { type: 'boolean' },
+    summary: { type: 'string' },
+    evidence: {
+      type: 'array',
+      items: { type: 'string' },
+    },
+  },
+  required: [
+    'isRelevant',
+    'eventType',
+    'confidence',
+    'heatScore',
+    'spoofRisk',
+    'shouldNotify',
+    'summary',
+    'evidence',
+  ],
+} as const;
+
+const strictAnalysisResponseFormat = {
+  type: 'json_schema',
+  json_schema: {
+    name: 'hot_event_analysis',
+    strict: true,
+    schema: analysisResponseSchema,
+  },
+} as const;
+
+const jsonObjectResponseFormat = { type: 'json_object' } as const;
+
 function isConfidence(value: unknown): value is Confidence {
   return value === 'high' || value === 'medium' || value === 'low';
 }
@@ -115,7 +154,22 @@ function toStableOpenRouterError(error: unknown): Error {
     return new Error('OpenRouter 请求超时');
   }
 
-  return error instanceof Error ? error : new Error(message);
+  if (message.startsWith('OpenRouter 返回错误：')) {
+    return new Error(message);
+  }
+
+  return new Error(`OpenRouter 返回错误：${message}`);
+}
+
+function isJsonSchemaUnsupportedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  const normalizedMessage = message.toLowerCase();
+
+  return (
+    normalizedMessage.includes('json_schema') ||
+    normalizedMessage.includes('response_format') ||
+    normalizedMessage.includes('structured output')
+  );
 }
 
 function normalizeEvidence(value: unknown): string[] | undefined {
@@ -152,7 +206,7 @@ function parseStructuredAnalysis(content: string): StructuredAnalysis {
   let parsed: unknown;
 
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse(extractJsonContent(content));
   } catch {
     throw new Error(invalidAnalysisErrorMessage);
   }
@@ -164,6 +218,13 @@ function parseStructuredAnalysis(content: string): StructuredAnalysis {
   }
 
   return normalized;
+}
+
+function extractJsonContent(content: string): string {
+  const trimmed = content.trim();
+  const fencedJson = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+
+  return fencedJson?.[1] ?? trimmed;
 }
 
 function normalizeHeatScore(value: unknown): number {
@@ -225,57 +286,93 @@ export function createOpenRouterAnalyzer(
     options.models && options.models.length > 0 ? options.models : ['openai/gpt-5-mini']
   ).slice(0, maxOpenRouterRoutingModels);
 
+  async function requestAnalysis(
+    input: AnalysisInput,
+    model: string,
+    responseFormat: typeof strictAnalysisResponseFormat | typeof jsonObjectResponseFormat,
+  ): Promise<StructuredAnalysis> {
+    const completion = await withOpenRouterTimeout(
+      client.chat.completions.create(
+        {
+          model,
+          max_tokens: maxAnalysisOutputTokens,
+          temperature: 0,
+          messages: [
+            {
+              role: 'system',
+              content:
+                '你是 AI 热点监控系统的分析器。只返回一个 JSON 对象，字段必须是：isRelevant(boolean), eventType(string), confidence("high"|"medium"|"low"), heatScore(number), spoofRisk("high"|"medium"|"low"), shouldNotify(boolean), summary(string), evidence(string[])。evidence 必须是字符串数组。请保守识别假冒或转述内容，只有高可信来源才建议通知。',
+            },
+            {
+              role: 'user',
+              content: JSON.stringify(
+                {
+                  topicName: input.topicName,
+                  keywords: input.keywords,
+                  groupTitle: input.groupTitle,
+                  items: input.items.map(simplifyItem),
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+          response_format: responseFormat,
+        },
+        { timeout: openRouterRequestTimeoutMs, maxRetries: 0 },
+      ),
+    ).catch((error: unknown) => {
+      throw toStableOpenRouterError(error);
+    });
+
+    const errorMessage = getOpenRouterErrorMessage(completion);
+    if (errorMessage) {
+      if (isOpenRouterTimeoutMessage(errorMessage)) {
+        throw new Error('OpenRouter 请求超时');
+      }
+
+      throw new Error(`OpenRouter 返回错误：${errorMessage}`);
+    }
+
+    const content = completion.choices?.[0]?.message.content;
+
+    if (!content) {
+      throw new Error('OpenRouter 返回空内容');
+    }
+
+    return parseStructuredAnalysis(content);
+  }
+
+  async function requestAnalysisWithModel(input: AnalysisInput, model: string): Promise<StructuredAnalysis> {
+    try {
+      return await requestAnalysis(input, model, strictAnalysisResponseFormat);
+    } catch (error) {
+      if (!isJsonSchemaUnsupportedError(error)) {
+        throw error;
+      }
+
+      return requestAnalysis(input, model, jsonObjectResponseFormat);
+    }
+  }
+
   return {
     async analyze(input) {
-      const completion = await withOpenRouterTimeout(
-        client.chat.completions.create(
-          {
-            models,
-            max_tokens: maxAnalysisOutputTokens,
-            messages: [
-              {
-                role: 'system',
-                content:
-                  '你是 AI 热点监控系统的分析器。只返回一个 JSON 对象，字段必须是：isRelevant(boolean), eventType(string), confidence("high"|"medium"|"low"), heatScore(number), spoofRisk("high"|"medium"|"low"), shouldNotify(boolean), summary(string), evidence(string[])。evidence 必须是字符串数组。请保守识别假冒或转述内容，只有高可信来源才建议通知。',
-              },
-              {
-                role: 'user',
-                content: JSON.stringify(
-                  {
-                    topicName: input.topicName,
-                    keywords: input.keywords,
-                    groupTitle: input.groupTitle,
-                    items: input.items.map(simplifyItem),
-                  },
-                  null,
-                  2,
-                ),
-              },
-            ],
-            response_format: { type: 'json_object' },
-          },
-          { timeout: openRouterRequestTimeoutMs, maxRetries: 0 },
-        ),
-      ).catch((error: unknown) => {
-        throw toStableOpenRouterError(error);
-      });
+      let lastError: unknown;
+      let parsed: StructuredAnalysis | undefined;
 
-      const errorMessage = getOpenRouterErrorMessage(completion);
-      if (errorMessage) {
-        if (isOpenRouterTimeoutMessage(errorMessage)) {
-          throw new Error('OpenRouter 请求超时');
+      for (const model of models) {
+        try {
+          parsed = await requestAnalysisWithModel(input, model);
+          break;
+        } catch (error) {
+          lastError = error;
         }
-
-        throw new Error(`OpenRouter 返回错误：${errorMessage}`);
       }
 
-      const content = completion.choices?.[0]?.message.content;
-
-      if (!content) {
-        throw new Error('OpenRouter 返回空内容');
+      if (!parsed) {
+        throw lastError instanceof Error ? lastError : new Error(String(lastError));
       }
 
-      const parsed = parseStructuredAnalysis(content);
       const heatScore = normalizeHeatScore(parsed.heatScore);
 
       return {

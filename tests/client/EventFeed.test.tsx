@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/client/App';
 import { EventFeed } from '../../src/client/components/EventFeed';
 import { StatusPanel } from '../../src/client/components/StatusPanel';
-import type { HotEvent, Keyword } from '../../src/shared/types';
+import type { HotEvent, Keyword, SearchArticle } from '../../src/shared/types';
 
 const event: HotEvent = {
   id: 'event_1',
@@ -73,10 +73,24 @@ const scanRun = {
   errorMessage: '',
 };
 
-const latestReport = {
-  id: 'report_latest',
-  title: 'AI 热点汇总｜2026-05-03',
-  body: '1. OpenAI 发布新模型\n可信度：high｜热度：95',
+const article: SearchArticle = {
+  id: 'raw_1',
+  url: 'https://openai.com/news/model-update',
+  title: 'OpenAI announces a model update',
+  summary: 'Official model update details',
+  publishedAt: '2026-05-03T07:30:00.000Z',
+  collectedAt: '2026-05-03T08:00:00.000Z',
+  score: 0.92,
+  keywordValue: 'OpenAI',
+};
+
+const searchedArticle: SearchArticle = {
+  ...article,
+  id: 'raw_2',
+  title: 'Claude Code adds terminal agents',
+  url: 'https://anthropic.com/news/claude-code',
+  summary: 'Claude Code terminal agent summary',
+  keywordValue: 'Claude Code',
 };
 
 function scanRunsResponse(items = [scanRun]) {
@@ -86,10 +100,10 @@ function scanRunsResponse(items = [scanRun]) {
   };
 }
 
-function latestReportResponse(report = latestReport) {
+function articlesResponse(items = [article]) {
   return {
     ok: true,
-    json: vi.fn().mockResolvedValue(report),
+    json: vi.fn().mockResolvedValue({ items }),
   };
 }
 
@@ -97,19 +111,22 @@ function appFetchMock({
   events = [],
   keywords = [],
   scanRuns = [],
-  report = latestReport,
+  articles = [article],
+  searchedArticles = [searchedArticle],
 }: {
   events?: HotEvent[];
   keywords?: Keyword[];
   scanRuns?: typeof scanRun[];
-  report?: typeof latestReport;
+  articles?: SearchArticle[];
+  searchedArticles?: SearchArticle[];
 } = {}) {
   return vi.fn((url: string, init?: RequestInit) => {
     if (url === '/api/events') return Promise.resolve(eventResponse(events));
     if (url === '/api/keywords') return Promise.resolve(keywordResponse(keywords));
     if (url === '/api/scans' && init?.method === 'POST') return Promise.resolve({ ok: true });
     if (url === '/api/scans') return Promise.resolve(scanRunsResponse(scanRuns));
-    if (url === '/api/reports/latest') return Promise.resolve(latestReportResponse(report));
+    if (url === '/api/articles') return Promise.resolve(articlesResponse(articles));
+    if (url === '/api/articles?q=Claude') return Promise.resolve(articlesResponse(searchedArticles));
     throw new Error(`Unexpected URL: ${url}`);
   });
 }
@@ -155,7 +172,7 @@ describe('StatusPanel', () => {
     expect(screen.getByText('高可信事件')).toBeInTheDocument();
     expect(screen.getByText('邮件通知')).toBeInTheDocument();
     expect(screen.getByText('中等信号')).toBeInTheDocument();
-    expect(screen.getByText('信息流/汇总')).toBeInTheDocument();
+    expect(screen.getByText('信息流/文章')).toBeInTheDocument();
     expect(screen.getByText('假冒高风险')).toBeInTheDocument();
     expect(screen.getByText('静默过滤')).toBeInTheDocument();
   });
@@ -167,7 +184,7 @@ describe('App', () => {
       if (url === '/api/events') return Promise.resolve(eventResponse([]));
       if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
       if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
-      if (url === '/api/reports/latest') return Promise.resolve(latestReportResponse());
+      if (url === '/api/articles') return Promise.resolve(articlesResponse([]));
       throw new Error(`Unexpected URL: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -178,8 +195,8 @@ describe('App', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 
-  it('switches between Task 14 tabs and exposes the active nav state', async () => {
-    const fetchMock = appFetchMock({ keywords: [keyword], scanRuns: [scanRun], report: latestReport });
+  it('switches between tabs and searches collected articles', async () => {
+    const fetchMock = appFetchMock({ keywords: [keyword], scanRuns: [scanRun], articles: [article] });
     vi.stubGlobal('fetch', fetchMock);
 
     render(<App />);
@@ -188,7 +205,7 @@ describe('App', () => {
     const feedTab = screen.getByRole('button', { name: '热点信号' });
     const settingsTab = screen.getByRole('button', { name: '设置' });
     const scansTab = screen.getByRole('button', { name: '扫描记录' });
-    const reportsTab = screen.getByRole('button', { name: '汇总报告' });
+    const articlesTab = screen.getByRole('button', { name: '搜索文章' });
 
     expect(feedTab).toHaveAttribute('aria-pressed', 'true');
     expect(settingsTab).toHaveAttribute('aria-pressed', 'false');
@@ -208,13 +225,21 @@ describe('App', () => {
     expect(screen.getByText('事件：3')).toBeInTheDocument();
     expect(screen.queryByText('暂无扫描记录')).not.toBeInTheDocument();
 
-    fireEvent.click(reportsTab);
-    expect(reportsTab).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(articlesTab);
+    expect(articlesTab).toHaveAttribute('aria-pressed', 'true');
     expect(scansTab).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('heading', { name: '汇总报告' })).toBeInTheDocument();
-    expect(screen.getByText('AI 热点汇总｜2026-05-03')).toBeInTheDocument();
-    expect(screen.getByText(/OpenAI 发布新模型/)).toBeInTheDocument();
-    expect(screen.queryByText('暂无报告')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '搜索文章' })).toBeInTheDocument();
+    expect(screen.getByText('OpenAI announces a model update')).toBeInTheDocument();
+    expect(screen.getByText(/Official model update details/)).toBeInTheDocument();
+    expect(screen.queryByText('暂无搜索文章')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('搜索文章'), {
+      target: { value: 'Claude' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+
+    await screen.findByText('Claude Code adds terminal agents');
+    expect(fetchMock).toHaveBeenCalledWith('/api/articles?q=Claude');
   });
 
   it('keeps the newest event request when scans finish before initial loading', async () => {
@@ -236,7 +261,7 @@ describe('App', () => {
         );
       }
       if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
-      if (url === '/api/reports/latest') return Promise.resolve(latestReportResponse());
+      if (url === '/api/articles') return Promise.resolve(articlesResponse([]));
       if (url !== '/api/events') throw new Error(`Unexpected URL: ${url}`);
       eventRequestCount += 1;
       if (eventRequestCount === 1) return initialEvents.promise;
@@ -267,7 +292,7 @@ describe('App', () => {
       if (url === '/api/scans' && init?.method === 'POST') return scanRequest.promise;
       if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
       if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
-      if (url === '/api/reports/latest') return Promise.resolve(latestReportResponse());
+      if (url === '/api/articles') return Promise.resolve(articlesResponse([]));
       if (url !== '/api/events') throw new Error(`Unexpected URL: ${url}`);
       return Promise.resolve(eventResponse([]));
     });

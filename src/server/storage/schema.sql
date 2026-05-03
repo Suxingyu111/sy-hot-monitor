@@ -100,12 +100,3 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at TEXT NOT NULL,
   FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
 );
-
-CREATE TABLE IF NOT EXISTS reports (
-  id TEXT PRIMARY KEY,
-  topic_id TEXT,
-  title TEXT NOT NULL,
-  body TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE SET NULL
-);

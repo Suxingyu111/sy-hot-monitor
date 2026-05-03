@@ -25,11 +25,12 @@
 7. 触发扫描
 8. 查看热点信息流
 9. 检查邮件
-10. 运行 `npx ai-hot-monitor report`
+10. 运行 `npx ai-hot-monitor articles`
 
 ## 结果
 
 - Web 信息流：
+- 搜索文章：
 - 扫描记录：
 - 邮件发送：
 - CLI 报告：
