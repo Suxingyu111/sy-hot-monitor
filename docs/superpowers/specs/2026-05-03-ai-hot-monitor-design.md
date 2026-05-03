@@ -180,6 +180,8 @@ OpenRouter 调用要求结构化输出，使用 JSON Schema 约束字段：
 
 首页以热点信息流为主，设置和任务管理不喧宾夺主。
 
+视觉方向采用 **Signal Deck 情报雷达**：页面应像 AI 情报值班台和开发者命令中心，而不是普通后台模板。前端实现必须使用 `ui-ux-pro-max` 和 `frontend-design` 的要求，并遵守 `design-system/ai-hot-monitor/MASTER.md`。界面使用低眩光深色基底、雷达网格、证据链视觉、状态信号色和 Lucide SVG 图标；禁止使用 emoji 作为结构性图标，也避免渐变球、光斑和普通 SaaS 卡片堆叠。
+
 页面：
 
 - `热点信息流`：展示最新事件、摘要、来源、可信度、热度、假冒风险和通知状态。

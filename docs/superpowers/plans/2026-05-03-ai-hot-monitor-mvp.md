@@ -73,6 +73,25 @@
 - OpenRouter：`/websites/openrouter_ai`，确认 OpenAI 兼容接口、多模型路由、JSON Schema 输出。
 - better-sqlite3：`/wiselibs/better-sqlite3`，确认 prepared statements、事务、内存数据库测试。
 - Vitest：`/vitest-dev/vitest`，确认 `vi.stubEnv`、`vi.stubGlobal`、async mock。
+- Lucide React：`/lucide-icons/lucide`，确认 `lucide-react` 命名导入、SVG props 和图标按钮可访问性要求。
+
+## Frontend Design Contract
+
+后续执行 Task 13 和 Task 14 时，必须使用 `ui-ux-pro-max` 和 `frontend-design` 的约束。设计系统已生成并校准到：
+
+- `design-system/ai-hot-monitor/MASTER.md`
+
+视觉方向是 **Signal Deck 情报雷达**：AI 热点像被捕获的情报信号，页面像编辑部值班台、开源情报雷达和开发者命令中心的混合体。前端 subagent 在写 UI 代码前必须读取该文件，并遵守这些要求：
+
+- 不做普通白底/灰底后台，不做千篇一律 SaaS dashboard。
+- 使用低眩光深色基底，搭配 signal pink、radar cyan、verified green、warning amber，不做单一深蓝/紫色调。
+- 背景可以使用 CSS 雷达网格、扫描线、坐标刻度、证据链连接线；禁止渐变球、光斑和 bokeh blob。
+- 使用 `Fira Code` + `Fira Sans` 字体组合，避免 Inter、Arial、Roboto 和纯系统字体。
+- 图标必须来自 `lucide-react`，结构性图标不能用 emoji；icon-only button 的 label 放在 button 上。
+- 卡片圆角不超过 8px，避免卡片套卡片。
+- 动效控制在 150-300ms，使用 `prefers-reduced-motion` 降级。
+- 375px、768px、1024px、1440px 下不能出现文字重叠、横向滚动或按钮文字溢出。
+- 所有可点击控件至少 44px 高，有 `cursor: pointer`、focus ring 和清晰 disabled/loading 状态。
 
 ---
 
@@ -156,7 +175,8 @@ Create `package.json`:
     "dotenv": "^17.2.3",
     "express": "^5.2.0",
     "nodemailer": "^7.0.10",
-    "openai": "^6.9.1"
+    "openai": "^6.9.1",
+    "lucide-react": "^0.547.0"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",
@@ -323,12 +343,27 @@ export function App() {
 Create `src/client/styles.css`:
 
 ```css
+@import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@300;400;500;600;700&display=swap');
+
 :root {
-  color: #1f2933;
-  background: #f6f7f9;
-  font-family:
-    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
-    sans-serif;
+  --color-background: #080a0e;
+  --color-surface: #11151b;
+  --color-surface-raised: #151b22;
+  --color-foreground: #f2f5f8;
+  --color-muted: #9aa7b4;
+  --color-border: #2e3540;
+  --color-accent: #ff4fa3;
+  --color-ring: #39d5ff;
+  --color-verified: #54e39a;
+  --color-watching: #ffd166;
+  --radius-panel: 8px;
+  color: var(--color-foreground);
+  background:
+    linear-gradient(rgba(57, 213, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 79, 163, 0.04) 1px, transparent 1px),
+    var(--color-background);
+  background-size: 44px 44px;
+  font-family: "Fira Sans", ui-sans-serif, system-ui, sans-serif;
 }
 
 * {
@@ -347,7 +382,8 @@ body {
 
 .eyebrow {
   margin: 0 0 8px;
-  color: #5b6472;
+  color: var(--color-ring);
+  font-family: "Fira Code", ui-monospace, SFMono-Regular, monospace;
   font-size: 13px;
   font-weight: 700;
   text-transform: uppercase;
@@ -361,9 +397,9 @@ p {
 
 .empty-state {
   margin-top: 24px;
-  border: 1px solid #d9dee7;
-  border-radius: 8px;
-  background: #ffffff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
   padding: 24px;
 }
 ```
@@ -2995,6 +3031,8 @@ git commit -m "接入定时扫描调度器" -m "本次提交新增基于 setInte
 - Modify: `src/client/styles.css`
 - Test: `tests/client/EventFeed.test.tsx`
 
+**Design Requirement:** Before writing code, read `design-system/ai-hot-monitor/MASTER.md`. Implement the Signal Deck visual direction from the Frontend Design Contract. The UI must feel like an AI intelligence radar, not a generic admin panel.
+
 - [ ] **Step 1: Write failing frontend smoke test**
 
 Create `tests/client/EventFeed.test.tsx`:
@@ -3082,6 +3120,7 @@ export async function triggerScan(): Promise<void> {
 Create `src/client/components/EventFeed.tsx`:
 
 ```tsx
+import { Flame, RadioTower, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { HotEvent } from '../../shared/types';
 
 export function EventFeed({ events, loading }: { events: HotEvent[]; loading: boolean }) {
@@ -3105,6 +3144,7 @@ export function EventFeed({ events, loading }: { events: HotEvent[]; loading: bo
           <div className="event-card__header">
             <h2>{event.title}</h2>
             <span className={`badge badge--${event.notificationLevel}`}>
+              <RadioTower size={14} aria-hidden="true" />
               {event.notificationLevel === 'immediate' ? '邮件通知' : '信息流'}
             </span>
           </div>
@@ -3112,15 +3152,24 @@ export function EventFeed({ events, loading }: { events: HotEvent[]; loading: bo
           <dl className="signals">
             <div>
               <dt>可信度</dt>
-              <dd>可信度：{event.confidence}</dd>
+              <dd>
+                <ShieldCheck size={15} aria-hidden="true" />
+                可信度：{event.confidence}
+              </dd>
             </div>
             <div>
               <dt>热度</dt>
-              <dd>{event.heatScore}</dd>
+              <dd>
+                <Flame size={15} aria-hidden="true" />
+                {event.heatScore}
+              </dd>
             </div>
             <div>
               <dt>假冒风险</dt>
-              <dd>{event.spoofRisk}</dd>
+              <dd>
+                <TriangleAlert size={15} aria-hidden="true" />
+                {event.spoofRisk}
+              </dd>
             </div>
           </dl>
           <div className="sources">
@@ -3235,9 +3284,9 @@ Append to `src/client/styles.css`:
 
 .panel,
 .event-card {
-  border: 1px solid #d9dee7;
-  border-radius: 8px;
-  background: #ffffff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
   padding: 18px;
 }
 
@@ -3255,18 +3304,22 @@ Append to `src/client/styles.css`:
 }
 
 .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex: none;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
   padding: 4px 10px;
-  background: #eef2f7;
-  color: #344054;
+  background: #0b0d10;
+  color: var(--color-muted);
   font-size: 12px;
   font-weight: 700;
 }
 
 .badge--immediate {
-  background: #e7f8ef;
-  color: #17633a;
+  border-color: color-mix(in srgb, var(--color-accent) 65%, transparent);
+  color: var(--color-accent);
 }
 
 .signals {
@@ -3278,16 +3331,19 @@ Append to `src/client/styles.css`:
 
 .signals div {
   border-radius: 6px;
-  background: #f6f7f9;
+  background: #0b0d10;
   padding: 10px;
 }
 
 .signals dt {
-  color: #667085;
+  color: var(--color-muted);
   font-size: 12px;
 }
 
 .signals dd {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin: 4px 0 0;
   font-weight: 700;
 }
@@ -3299,7 +3355,7 @@ Append to `src/client/styles.css`:
 }
 
 .sources a {
-  color: #155eef;
+  color: var(--color-ring);
   font-size: 14px;
 }
 
@@ -3309,20 +3365,41 @@ Append to `src/client/styles.css`:
 }
 
 button {
-  border: 0;
+  min-height: 44px;
+  border: 1px solid var(--color-border);
   border-radius: 6px;
-  background: #1f2933;
-  color: #ffffff;
+  background: #0b0d10;
+  color: var(--color-foreground);
   cursor: pointer;
   font-weight: 700;
   padding: 10px 12px;
+  transition: border-color 180ms ease, color 180ms ease, background 180ms ease;
+}
+
+button:hover {
+  border-color: var(--color-ring);
+}
+
+button:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--color-ring) 35%, transparent);
+  outline-offset: 2px;
 }
 
 .error {
   border-radius: 6px;
-  background: #fff1f1;
-  color: #9f1c1c;
+  background: rgba(255, 90, 95, 0.15);
+  color: #ffb3b5;
   padding: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
 
 @media (max-width: 760px) {
@@ -3369,6 +3446,8 @@ git commit -m "新增热点信息流前端页面" -m "本次提交新增前端 A
 - Modify: `src/client/api.ts`
 - Modify: `src/client/App.tsx`
 - Test: `tests/client/SettingsPanel.test.tsx`
+
+**Design Requirement:** Continue the Signal Deck visual system. Settings should feel like a compact control console, scan records like an operations log, and reports like an intelligence brief. Do not introduce a separate generic form style.
 
 - [ ] **Step 1: Write failing settings component test**
 
