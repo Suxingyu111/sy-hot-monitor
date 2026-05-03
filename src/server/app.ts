@@ -1,7 +1,8 @@
 import cors from 'cors';
 import express, { type ErrorRequestHandler } from 'express';
-import { getServerConfig } from './config/env.js';
-import { createApiRouter } from './routes/index.js';
+import { getServerConfig, type ServerConfig } from './config/env.js';
+import { createSmtpTransporter } from './notifications/emailNotifier.js';
+import { createApiRouter, type ApiRouterOptions } from './routes/index.js';
 import {
   createDatabase,
   migrateDatabase,
@@ -16,11 +17,43 @@ interface AppErrorLike {
 
 export interface AppDependencies {
   db?: AppDatabase;
+  email?: ApiRouterOptions['email'];
+}
+
+function createConfiguredEmailOptions(
+  config: ServerConfig,
+): ApiRouterOptions['email'] | undefined {
+  const { smtp } = config;
+
+  if (
+    !config.status.smtpConfigured ||
+    !smtp.host ||
+    !smtp.user ||
+    !smtp.pass ||
+    !smtp.mailFrom ||
+    !smtp.mailTo
+  ) {
+    return undefined;
+  }
+
+  return {
+    transporter: createSmtpTransporter({
+      host: smtp.host,
+      port: smtp.port,
+      secure: smtp.secure,
+      user: smtp.user,
+      pass: smtp.pass,
+    }),
+    mailFrom: smtp.mailFrom,
+    mailTo: smtp.mailTo,
+  };
 }
 
 export function createApp(deps: AppDependencies = {}) {
+  const config = getServerConfig();
   const app = express();
-  const db = deps.db ?? createDatabase(getServerConfig().databasePath);
+  const db = deps.db ?? createDatabase(config.databasePath);
+  const email = deps.email ?? createConfiguredEmailOptions(config);
 
   if (!deps.db) {
     migrateDatabase(db);
@@ -36,7 +69,7 @@ export function createApp(deps: AppDependencies = {}) {
     });
   });
 
-  app.use('/api', createApiRouter(db));
+  app.use('/api', createApiRouter(db, { email }));
 
   app.use((_req, res) => {
     res.status(404).json({

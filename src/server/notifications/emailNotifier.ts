@@ -53,6 +53,39 @@ function createDetailUrl(appBaseUrl: string, eventId: string): string {
   return `${baseUrl}/events/${eventId}`;
 }
 
+function toSafeHttpHref(url: string): string | undefined {
+  try {
+    const parsedUrl = new URL(url);
+
+    if (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') {
+      return parsedUrl.toString();
+    }
+  } catch {
+    return undefined;
+  }
+
+  return undefined;
+}
+
+function renderEvidenceHtml(event: HotEvent): string {
+  return event.evidence
+    .map((evidence) => {
+      const safeHref = toSafeHttpHref(evidence.url);
+      const title = escapeHtml(evidence.title);
+      const url = escapeHtml(evidence.url);
+      const titleHtml = safeHref
+        ? `<a href="${escapeHtml(safeHref)}">${title}</a>`
+        : `<span>${title}</span>`;
+
+      return `<li>
+        ${titleHtml}
+        <p>${escapeHtml(evidence.reason)}</p>
+        ${safeHref ? '' : `<p>${url}</p>`}
+      </li>`;
+    })
+    .join('');
+}
+
 export function createSmtpTransporter(
   config: SmtpTransporterConfig,
 ): TransporterLike {
@@ -79,14 +112,7 @@ export function renderEventEmail(
         `${index + 1}. ${evidence.title}\n   ${evidence.url}\n   ${evidence.reason}`,
     )
     .join('\n');
-  const evidenceHtml = event.evidence
-    .map(
-      (evidence) => `<li>
-        <a href="${escapeHtml(evidence.url)}">${escapeHtml(evidence.title)}</a>
-        <p>${escapeHtml(evidence.reason)}</p>
-      </li>`,
-    )
-    .join('');
+  const evidenceHtml = renderEvidenceHtml(event);
 
   return {
     subject,
