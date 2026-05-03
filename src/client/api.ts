@@ -89,6 +89,25 @@ function isTopicsResponse(data: unknown): data is Topic[] {
   return Array.isArray(data) && data.every(isTopic);
 }
 
+function isKeyword(data: unknown): data is Keyword {
+  if (typeof data !== 'object' || data === null) return false;
+  const keyword = data as Partial<Keyword>;
+
+  return (
+    typeof keyword.id === 'string' &&
+    (keyword.topicId === undefined || typeof keyword.topicId === 'string') &&
+    typeof keyword.value === 'string' &&
+    (keyword.matchMode === 'exact' || keyword.matchMode === 'semantic') &&
+    typeof keyword.enabled === 'boolean' &&
+    typeof keyword.createdAt === 'string' &&
+    typeof keyword.updatedAt === 'string'
+  );
+}
+
+function isKeywordsResponse(data: unknown): data is Keyword[] {
+  return Array.isArray(data) && data.every(isKeyword);
+}
+
 export async function fetchEvents(): Promise<HotEvent[]> {
   try {
     const response = await fetch('/api/events');
@@ -127,17 +146,47 @@ export async function createTopic(name: string): Promise<Topic> {
   }
 }
 
-export async function createKeyword(topicId: string, value: string): Promise<Keyword> {
+export async function fetchKeywords(): Promise<Keyword[]> {
+  try {
+    const response = await fetch('/api/keywords');
+    if (!response.ok) throw new Error('关键词加载失败');
+    const data = (await response.json()) as unknown;
+    if (!isKeywordsResponse(data)) throw new Error('关键词加载失败');
+    return data;
+  } catch {
+    throw new Error('关键词加载失败');
+  }
+}
+
+export async function createKeyword(value: string): Promise<Keyword> {
   try {
     const response = await fetch('/api/keywords', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ topicId, value, matchMode: 'semantic' }),
+      body: JSON.stringify({ value, matchMode: 'semantic', enabled: true }),
     });
     if (!response.ok) throw new Error('关键词创建失败');
-    return (await response.json()) as Keyword;
+    const data = (await response.json()) as unknown;
+    if (!isKeyword(data)) throw new Error('关键词创建失败');
+    return data;
   } catch {
     throw new Error('关键词创建失败');
+  }
+}
+
+export async function updateKeywordEnabled(id: string, enabled: boolean): Promise<Keyword> {
+  try {
+    const response = await fetch(`/api/keywords/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    if (!response.ok) throw new Error('关键词更新失败');
+    const data = (await response.json()) as unknown;
+    if (!isKeyword(data)) throw new Error('关键词更新失败');
+    return data;
+  } catch {
+    throw new Error('关键词更新失败');
   }
 }
 

@@ -16,7 +16,7 @@ export interface Topic {
 
 export interface Keyword {
   id: string;
-  topicId: string;
+  topicId?: string;
   value: string;
   matchMode: 'exact' | 'semantic';
   enabled: boolean;

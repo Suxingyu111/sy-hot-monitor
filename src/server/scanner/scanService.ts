@@ -16,7 +16,6 @@ import {
   createScanRunsRepository,
   type ScanRunRecord,
 } from '../storage/scanRunsRepository.js';
-import { createTopicsRepository } from '../storage/topicsRepository.js';
 
 export interface AnalyzerLike {
   analyze(input: AnalysisInput): Promise<AnalysisResult>;
@@ -34,6 +33,7 @@ export interface ScanServiceDependencies {
 }
 
 const maxAnalyzedGroupsPerScan = 3;
+const recentNewsWindowHours = 2;
 
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -47,13 +47,25 @@ function groupScore(items: RawCandidate[]): number {
   return Math.max(...items.map((item) => item.score ?? 0));
 }
 
+function keywordValuesForGroup(items: RawCandidate[]): string[] {
+  const values = new Set<string>();
+
+  for (const item of items) {
+    const value = item.rawJson.keywordValue;
+    if (typeof value === 'string' && value.trim()) {
+      values.add(value);
+    }
+  }
+
+  return [...values];
+}
+
 export function createScanService({
   db,
   collector,
   analyzer,
   notifier,
 }: ScanServiceDependencies) {
-  const topics = createTopicsRepository(db);
   const keywords = createKeywordsRepository(db);
   const rawItems = createRawItemsRepository(db);
   const events = createEventsRepository(db);
@@ -64,32 +76,27 @@ export function createScanService({
       const scanRun = scanRuns.start();
 
       try {
-        const enabledTopics = topics.listEnabled();
-        const topicNames = new Map<string, string>();
-        const keywordsByTopic = new Map<string, string[]>();
+        const enabledKeywords = keywords.listEnabled();
         const savedCandidates: RawCandidate[] = [];
 
-        for (const topic of enabledTopics) {
-          const enabledKeywords = keywords.listEnabledByTopic(topic.id);
-          const keywordValues = enabledKeywords.map((keyword) => keyword.value);
-
-          topicNames.set(topic.id, topic.name);
-          keywordsByTopic.set(topic.id, keywordValues);
-
+        for (const keyword of enabledKeywords) {
           const candidates = await collector.collect({
-            topic: {
-              id: topic.id,
-              name: topic.name,
-              keywords: keywordValues,
+            keyword: {
+              id: keyword.id,
+              value: keyword.value,
             },
-            days: 3,
+            recentHours: recentNewsWindowHours,
           });
-          const candidatesForTopic = candidates.map((candidate) => ({
+          const candidatesForKeyword = candidates.map((candidate) => ({
             ...candidate,
-            topicId: candidate.topicId ?? topic.id,
+            rawJson: {
+              ...candidate.rawJson,
+              keywordId: keyword.id,
+              keywordValue: keyword.value,
+            },
           }));
 
-          savedCandidates.push(...rawItems.saveMany(candidatesForTopic));
+          savedCandidates.push(...rawItems.saveMany(candidatesForKeyword));
         }
 
         const eventInputs: CreateEventInput[] = [];
@@ -110,9 +117,10 @@ export function createScanService({
           analyzedGroupCount += 1;
 
           const topicId = group.items[0]?.topicId;
+          const keywordValues = keywordValuesForGroup(group.items);
           const analysis = await analyzer.analyze({
-            topicName: topicId ? topicNames.get(topicId) ?? '' : '',
-            keywords: topicId ? keywordsByTopic.get(topicId) ?? [] : [],
+            topicName: keywordValues[0] ?? '',
+            keywords: keywordValues,
             groupTitle: group.title,
             items: group.items,
           });

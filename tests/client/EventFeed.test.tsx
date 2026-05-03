@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/client/App';
 import { EventFeed } from '../../src/client/components/EventFeed';
 import { StatusPanel } from '../../src/client/components/StatusPanel';
-import type { HotEvent, Topic } from '../../src/shared/types';
+import type { HotEvent, Keyword } from '../../src/shared/types';
 
 const event: HotEvent = {
   id: 'event_1',
@@ -32,11 +32,10 @@ const event: HotEvent = {
   ],
 };
 
-const topic: Topic = {
-  id: 'topic_1',
-  name: 'AI 编程',
-  description: '',
-  scanIntervalMinutes: 120,
+const keyword: Keyword = {
+  id: 'keyword_1',
+  value: 'Claude Code',
+  matchMode: 'semantic',
   enabled: true,
   createdAt: '2026-05-03T00:00:00.000Z',
   updatedAt: '2026-05-03T00:00:00.000Z',
@@ -57,7 +56,7 @@ function eventResponse(items: HotEvent[]) {
   };
 }
 
-function topicResponse(items: Topic[]) {
+function keywordResponse(items: Keyword[]) {
   return {
     ok: true,
     json: vi.fn().mockResolvedValue(items),
@@ -96,18 +95,18 @@ function latestReportResponse(report = latestReport) {
 
 function appFetchMock({
   events = [],
-  topics = [],
+  keywords = [],
   scanRuns = [],
   report = latestReport,
 }: {
   events?: HotEvent[];
-  topics?: Topic[];
+  keywords?: Keyword[];
   scanRuns?: typeof scanRun[];
   report?: typeof latestReport;
 } = {}) {
   return vi.fn((url: string, init?: RequestInit) => {
     if (url === '/api/events') return Promise.resolve(eventResponse(events));
-    if (url === '/api/topics') return Promise.resolve(topicResponse(topics));
+    if (url === '/api/keywords') return Promise.resolve(keywordResponse(keywords));
     if (url === '/api/scans' && init?.method === 'POST') return Promise.resolve({ ok: true });
     if (url === '/api/scans') return Promise.resolve(scanRunsResponse(scanRuns));
     if (url === '/api/reports/latest') return Promise.resolve(latestReportResponse(report));
@@ -163,10 +162,10 @@ describe('StatusPanel', () => {
 });
 
 describe('App', () => {
-  it('does not surface topic loading errors during initial feed load', async () => {
+  it('does not surface keyword loading errors during initial feed load', async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url === '/api/events') return Promise.resolve(eventResponse([]));
-      if (url === '/api/topics') return Promise.resolve(topicResponse([]));
+      if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
       if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
       if (url === '/api/reports/latest') return Promise.resolve(latestReportResponse());
       throw new Error(`Unexpected URL: ${url}`);
@@ -180,7 +179,7 @@ describe('App', () => {
   });
 
   it('switches between Task 14 tabs and exposes the active nav state', async () => {
-    const fetchMock = appFetchMock({ topics: [topic], scanRuns: [scanRun], report: latestReport });
+    const fetchMock = appFetchMock({ keywords: [keyword], scanRuns: [scanRun], report: latestReport });
     vi.stubGlobal('fetch', fetchMock);
 
     render(<App />);
@@ -197,7 +196,9 @@ describe('App', () => {
     fireEvent.click(settingsTab);
     expect(settingsTab).toHaveAttribute('aria-pressed', 'true');
     expect(feedTab).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByLabelText('主题名称')).toBeInTheDocument();
+    expect(screen.getByLabelText('搜索关键字')).toBeInTheDocument();
+    expect(screen.queryByLabelText('主题名称')).not.toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: '关闭 Claude Code 搜索' })).toBeChecked();
 
     fireEvent.click(scansTab);
     expect(scansTab).toHaveAttribute('aria-pressed', 'true');
@@ -234,7 +235,7 @@ describe('App', () => {
           ),
         );
       }
-      if (url === '/api/topics') return Promise.resolve(topicResponse([]));
+      if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
       if (url === '/api/reports/latest') return Promise.resolve(latestReportResponse());
       if (url !== '/api/events') throw new Error(`Unexpected URL: ${url}`);
       eventRequestCount += 1;
@@ -265,7 +266,7 @@ describe('App', () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url === '/api/scans' && init?.method === 'POST') return scanRequest.promise;
       if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
-      if (url === '/api/topics') return Promise.resolve(topicResponse([]));
+      if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
       if (url === '/api/reports/latest') return Promise.resolve(latestReportResponse());
       if (url !== '/api/events') throw new Error(`Unexpected URL: ${url}`);
       return Promise.resolve(eventResponse([]));

@@ -1,10 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTavilyCollector } from '../../../src/server/collector/tavilyCollector';
 import {
   createDatabase,
   migrateDatabase,
 } from '../../../src/server/storage/database';
 import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRepository';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('tavily collector', () => {
   it('maps Tavily results into raw candidates', async () => {
@@ -23,20 +27,18 @@ describe('tavily collector', () => {
     const collector = createTavilyCollector({ search });
 
     const candidates = await collector.collect({
-      topic: { id: 'topic_1', name: 'AI 大模型', keywords: ['OpenAI'] },
-      days: 3,
+      keyword: { id: 'keyword_1', value: 'OpenAI' },
+      recentHours: 2,
     });
 
-    expect(search).toHaveBeenCalledWith('AI 大模型 OpenAI latest AI news', {
+    expect(search).toHaveBeenCalledWith('OpenAI latest AI news past 2 hours', {
       topic: 'news',
-      days: 3,
-      timeRange: 'week',
+      days: 1,
       maxResults: 10,
       includeAnswer: true,
       includeRawContent: 'markdown',
     });
     expect(candidates[0]).toMatchObject({
-      topicId: 'topic_1',
       title: 'OpenAI announces a model update',
       url: 'https://openai.com/news/model-update',
       sourceType: 'search',
@@ -59,8 +61,8 @@ describe('tavily collector', () => {
     const collector = createTavilyCollector({ search });
 
     const candidates = await collector.collect({
-      topic: { id: 'topic_1', name: 'AI 大模型', keywords: ['OpenAI'] },
-      days: 3,
+      keyword: { id: 'keyword_1', value: 'OpenAI' },
+      recentHours: 2,
     });
 
     expect(candidates[0].content).toBe('# Full release notes');
@@ -88,8 +90,8 @@ describe('tavily collector', () => {
     const collector = createTavilyCollector({ search });
 
     const candidates = await collector.collect({
-      topic: { id: 'topic_1', name: 'AI 大模型', keywords: ['OpenAI'] },
-      days: 3,
+      keyword: { id: 'keyword_1', value: 'OpenAI' },
+      recentHours: 2,
     });
 
     expect(candidates).toHaveLength(1);
@@ -106,8 +108,8 @@ describe('tavily collector', () => {
       .mockResolvedValueOnce({ results: { title: 'Not an array' } });
     const collector = createTavilyCollector({ search });
     const input = {
-      topic: { id: 'topic_1', name: 'AI 大模型', keywords: ['OpenAI'] },
-      days: 3,
+      keyword: { id: 'keyword_1', value: 'OpenAI' },
+      recentHours: 2,
     };
 
     await expect(collector.collect(input)).resolves.toEqual([]);
@@ -129,11 +131,42 @@ describe('tavily collector', () => {
     const collector = createTavilyCollector({ search });
 
     const candidates = await collector.collect({
-      topic: { id: 'topic_1', name: 'AI 大模型', keywords: ['OpenAI'] },
-      days: 3,
+      keyword: { id: 'keyword_1', value: 'OpenAI' },
+      recentHours: 2,
     });
 
     expect(candidates[0].score).toBe(0);
+  });
+
+  it('filters results with known publish times outside the recent window', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-03T10:00:00.000Z'));
+
+    const search = vi.fn().mockResolvedValue({
+      results: [
+        {
+          title: 'Recent OpenAI release',
+          url: 'https://example.com/recent',
+          content: 'Recent details',
+          publishedDate: '2026-05-03T09:10:00.000Z',
+        },
+        {
+          title: 'Stale OpenAI release',
+          url: 'https://example.com/stale',
+          content: 'Stale details',
+          publishedDate: '2026-05-03T07:30:00.000Z',
+        },
+      ],
+    });
+
+    const collector = createTavilyCollector({ search });
+
+    const candidates = await collector.collect({
+      keyword: { id: 'keyword_1', value: 'OpenAI' },
+      recentHours: 2,
+    });
+
+    expect(candidates.map((candidate) => candidate.title)).toEqual(['Recent OpenAI release']);
   });
 });
 

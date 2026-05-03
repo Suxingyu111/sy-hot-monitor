@@ -22,26 +22,22 @@ export function createKeywordsRoutes(db: AppDatabase) {
     const topicId =
       typeof req.query.topicId === 'string' ? req.query.topicId.trim() : '';
 
-    if (!topicId) {
-      sendValidationError(res);
-      return;
-    }
-
-    res.json(keywords.listByTopic(topicId));
+    res.json(topicId ? keywords.listByTopic(topicId) : keywords.list());
   });
 
   router.post('/', (req, res) => {
     const body = req.body ?? {};
-    const topicId = requiredString(body.topicId);
+    const topicId = requiredString(body.topicId) || undefined;
     const value = requiredString(body.value);
     const matchMode = parseEnum(body.matchMode, matchModes, 'semantic');
+    const enabled = body.enabled === undefined ? true : body.enabled;
 
-    if (!topicId || !value) {
+    if (!value) {
       sendValidationError(res);
       return;
     }
 
-    if (!matchMode) {
+    if (!matchMode || typeof enabled !== 'boolean') {
       sendValidationError(res, validationMessages.invalid);
       return;
     }
@@ -50,10 +46,30 @@ export function createKeywordsRoutes(db: AppDatabase) {
       topicId,
       value,
       matchMode,
-      enabled: body.enabled !== false,
+      enabled,
     });
 
     res.status(201).json(keyword);
+  });
+
+  router.patch('/:id', (req, res) => {
+    const enabled = req.body?.enabled;
+
+    if (typeof enabled !== 'boolean') {
+      sendValidationError(res, validationMessages.invalid);
+      return;
+    }
+
+    const keyword = keywords.update(req.params.id, { enabled });
+
+    if (!keyword) {
+      res.status(404).json({
+        error: { code: 'NOT_FOUND', message: '关键词不存在' },
+      });
+      return;
+    }
+
+    res.json(keyword);
   });
 
   return router;

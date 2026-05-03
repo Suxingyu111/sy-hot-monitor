@@ -21,7 +21,7 @@
 3. 填写 `.env`
 4. 运行 `npm run dev`
 5. 打开 `http://127.0.0.1:5173`
-6. 创建主题“AI 编程”，并添加关键词 `Cursor`、`Claude Code`、`OpenAI Codex`
+6. 添加搜索关键字 `Cursor`、`Claude Code`、`OpenAI Codex`
 7. 触发扫描
 8. 查看热点信息流
 9. 检查邮件

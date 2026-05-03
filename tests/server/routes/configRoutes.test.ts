@@ -14,30 +14,22 @@ function createTestApp() {
 }
 
 describe('configuration routes', () => {
-  it('creates and lists topics, keywords, and sources', async () => {
+  it('creates and lists standalone keywords and sources', async () => {
     const { app, db } = createTestApp();
 
     try {
-      const topicResponse = await request(app)
-        .post('/api/topics')
-        .send({
-          name: 'AI 编程',
-          description: 'AI coding',
-          scanIntervalMinutes: 120,
-        });
-
-      expect(topicResponse.status).toBe(201);
-      expect(topicResponse.body.name).toBe('AI 编程');
-
       const keywordResponse = await request(app)
         .post('/api/keywords')
         .send({
-          topicId: topicResponse.body.id,
           value: 'Cursor',
           matchMode: 'semantic',
         });
 
       expect(keywordResponse.status).toBe(201);
+      expect(keywordResponse.body).toMatchObject({
+        value: 'Cursor',
+        enabled: true,
+      });
 
       const sourceResponse = await request(app)
         .post('/api/sources')
@@ -50,18 +42,40 @@ describe('configuration routes', () => {
 
       expect(sourceResponse.status).toBe(201);
 
-      const listResponse = await request(app).get('/api/topics');
-      expect(listResponse.body).toHaveLength(1);
-
-      const keywordsResponse = await request(app)
-        .get('/api/keywords')
-        .query({ topicId: topicResponse.body.id });
+      const keywordsResponse = await request(app).get('/api/keywords');
       expect(keywordsResponse.status).toBe(200);
       expect(keywordsResponse.body).toHaveLength(1);
 
       const sourcesResponse = await request(app).get('/api/sources');
       expect(sourcesResponse.status).toBe(200);
       expect(sourcesResponse.body).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('updates keyword enabled state', async () => {
+    const { app, db } = createTestApp();
+
+    try {
+      const keywordResponse = await request(app)
+        .post('/api/keywords')
+        .send({ value: 'Claude Code' });
+      expect(keywordResponse.status).toBe(201);
+
+      const toggleResponse = await request(app)
+        .patch(`/api/keywords/${keywordResponse.body.id}`)
+        .send({ enabled: false });
+
+      expect(toggleResponse.status).toBe(200);
+      expect(toggleResponse.body).toMatchObject({
+        id: keywordResponse.body.id,
+        value: 'Claude Code',
+        enabled: false,
+      });
+
+      const listResponse = await request(app).get('/api/keywords');
+      expect(listResponse.body[0].enabled).toBe(false);
     } finally {
       db.close();
     }
@@ -148,9 +162,16 @@ describe('configuration routes', () => {
         error: { code: 'VALIDATION_ERROR', message: '关联数据不存在' },
       });
 
-      const missingQueryResponse = await request(app).get('/api/keywords');
-      expect(missingQueryResponse.status).toBe(400);
-      expect(missingQueryResponse.body.error.code).toBe('VALIDATION_ERROR');
+      const keywordResponse = await request(app)
+        .post('/api/keywords')
+        .send({ value: 'Claude Code' });
+      expect(keywordResponse.status).toBe(201);
+
+      const invalidToggleResponse = await request(app)
+        .patch(`/api/keywords/${keywordResponse.body.id}`)
+        .send({ enabled: 'yes' });
+      expect(invalidToggleResponse.status).toBe(400);
+      expect(invalidToggleResponse.body.error.code).toBe('VALIDATION_ERROR');
     } finally {
       db.close();
     }

@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { SettingsPanel } from '../../src/client/components/SettingsPanel';
+import type { Keyword } from '../../src/shared/types';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -12,131 +13,106 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+const keyword: Keyword = {
+  id: 'keyword_1',
+  value: 'Claude Code',
+  matchMode: 'semantic',
+  enabled: true,
+  createdAt: '2026-05-03T00:00:00.000Z',
+  updatedAt: '2026-05-03T00:00:00.000Z',
+};
+
 describe('SettingsPanel', () => {
-  it('submits topic and keyword values', () => {
-    const onCreateTopic = vi.fn();
+  it('submits keyword values without a topic selector', () => {
     const onCreateKeyword = vi.fn();
 
     render(
       <SettingsPanel
-        topics={[{ id: 'topic_1', name: 'AI 编程' }]}
-        onCreateTopic={onCreateTopic}
+        keywords={[keyword]}
         onCreateKeyword={onCreateKeyword}
+        onToggleKeyword={() => undefined}
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('主题名称'), { target: { value: 'AI 大模型' } });
-    fireEvent.click(screen.getByText('新增主题'));
-    expect(onCreateTopic).toHaveBeenCalledWith('AI 大模型');
+    expect(screen.queryByLabelText('主题名称')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('选择主题')).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('种子关键词'), { target: { value: 'Claude Code' } });
+    fireEvent.change(screen.getByLabelText('搜索关键字'), { target: { value: 'OpenAI Codex' } });
     fireEvent.click(screen.getByText('新增关键词'));
-    expect(onCreateKeyword).toHaveBeenCalledWith('topic_1', 'Claude Code');
+    expect(onCreateKeyword).toHaveBeenCalledWith('OpenAI Codex');
   });
 
   it('does not submit empty values', () => {
-    const onCreateTopic = vi.fn();
     const onCreateKeyword = vi.fn();
 
     render(
       <SettingsPanel
-        topics={[{ id: 'topic_1', name: 'AI 编程' }]}
-        onCreateTopic={onCreateTopic}
+        keywords={[keyword]}
         onCreateKeyword={onCreateKeyword}
+        onToggleKeyword={() => undefined}
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('主题名称'), { target: { value: '   ' } });
-    fireEvent.click(screen.getByText('新增主题'));
-    fireEvent.change(screen.getByLabelText('种子关键词'), { target: { value: '   ' } });
+    fireEvent.change(screen.getByLabelText('搜索关键字'), { target: { value: '   ' } });
     fireEvent.click(screen.getByText('新增关键词'));
 
-    expect(onCreateTopic).not.toHaveBeenCalled();
     expect(onCreateKeyword).not.toHaveBeenCalled();
   });
 
   it('submits trimmed values', () => {
-    const onCreateTopic = vi.fn();
     const onCreateKeyword = vi.fn();
 
     render(
       <SettingsPanel
-        topics={[{ id: 'topic_1', name: 'AI 编程' }]}
-        onCreateTopic={onCreateTopic}
+        keywords={[keyword]}
         onCreateKeyword={onCreateKeyword}
+        onToggleKeyword={() => undefined}
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('主题名称'), { target: { value: '  AI 大模型  ' } });
-    fireEvent.click(screen.getByText('新增主题'));
-    expect(onCreateTopic).toHaveBeenCalledWith('AI 大模型');
-
-    fireEvent.change(screen.getByLabelText('种子关键词'), { target: { value: '  Claude Code  ' } });
+    fireEvent.change(screen.getByLabelText('搜索关键字'), { target: { value: '  Claude Code  ' } });
     fireEvent.click(screen.getByText('新增关键词'));
-    expect(onCreateKeyword).toHaveBeenCalledWith('topic_1', 'Claude Code');
+    expect(onCreateKeyword).toHaveBeenCalledWith('Claude Code');
   });
 
-  it('disables keyword creation when there is no topic', () => {
+  it('keeps keyword creation available without topics', () => {
     render(
-      <SettingsPanel topics={[]} onCreateTopic={() => undefined} onCreateKeyword={() => undefined} />,
+      <SettingsPanel keywords={[]} onCreateKeyword={() => undefined} onToggleKeyword={() => undefined} />,
     );
 
-    expect(screen.getByRole('button', { name: '新增关键词' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '新增关键词' })).toBeEnabled();
   });
 
-  it('falls back to the first topic when topics change and the selected topic disappears', () => {
-    const onCreateKeyword = vi.fn();
-    const { rerender } = render(
+  it('toggles keyword search on and off', () => {
+    const onToggleKeyword = vi.fn();
+
+    render(
       <SettingsPanel
-        topics={[
-          { id: 'topic_1', name: 'AI 编程' },
-          { id: 'topic_2', name: '开源工具' },
+        keywords={[
+          keyword,
+          {
+            ...keyword,
+            id: 'keyword_2',
+            value: 'OpenAI Codex',
+            enabled: false,
+          },
         ]}
-        onCreateTopic={() => undefined}
-        onCreateKeyword={onCreateKeyword}
-      />,
-    );
-
-    fireEvent.change(screen.getByLabelText('选择主题'), { target: { value: 'topic_2' } });
-    rerender(
-      <SettingsPanel
-        topics={[{ id: 'topic_3', name: '新主题' }]}
-        onCreateTopic={() => undefined}
-        onCreateKeyword={onCreateKeyword}
-      />,
-    );
-
-    fireEvent.change(screen.getByLabelText('种子关键词'), { target: { value: 'Agent' } });
-    fireEvent.click(screen.getByText('新增关键词'));
-
-    expect(onCreateKeyword).toHaveBeenCalledWith('topic_3', 'Agent');
-  });
-
-  it('prevents duplicate topic submissions while creation is pending', async () => {
-    const topicRequest = deferred<void>();
-    const onCreateTopic = vi.fn(() => topicRequest.promise);
-
-    render(
-      <SettingsPanel
-        topics={[{ id: 'topic_1', name: 'AI 编程' }]}
-        onCreateTopic={onCreateTopic}
         onCreateKeyword={() => undefined}
+        onToggleKeyword={onToggleKeyword}
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('主题名称'), { target: { value: 'AI 大模型' } });
-    const topicButton = screen.getByRole('button', { name: '新增主题' });
-    fireEvent.click(topicButton);
-    fireEvent.click(topicButton);
+    const enabledSwitch = screen.getByRole('switch', { name: '关闭 Claude Code 搜索' });
+    const disabledSwitch = screen.getByRole('switch', { name: '开启 OpenAI Codex 搜索' });
 
-    expect(onCreateTopic).toHaveBeenCalledTimes(1);
-    expect(topicButton).toBeDisabled();
+    expect(enabledSwitch).toBeChecked();
+    expect(disabledSwitch).not.toBeChecked();
 
-    await act(async () => {
-      topicRequest.resolve();
-    });
+    fireEvent.click(enabledSwitch);
+    expect(onToggleKeyword).toHaveBeenCalledWith('keyword_1', false);
 
-    await waitFor(() => expect(topicButton).toBeEnabled());
+    fireEvent.click(disabledSwitch);
+    expect(onToggleKeyword).toHaveBeenCalledWith('keyword_2', true);
   });
 
   it('prevents duplicate keyword submissions while creation is pending', async () => {
@@ -145,13 +121,13 @@ describe('SettingsPanel', () => {
 
     render(
       <SettingsPanel
-        topics={[{ id: 'topic_1', name: 'AI 编程' }]}
-        onCreateTopic={() => undefined}
+        keywords={[keyword]}
         onCreateKeyword={onCreateKeyword}
+        onToggleKeyword={() => undefined}
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('种子关键词'), { target: { value: 'Claude Code' } });
+    fireEvent.change(screen.getByLabelText('搜索关键字'), { target: { value: 'Claude Code' } });
     const keywordButton = screen.getByRole('button', { name: '新增关键词' });
     fireEvent.click(keywordButton);
     fireEvent.click(keywordButton);

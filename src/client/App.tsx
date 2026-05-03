@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ClipboardList, FileText, RadioTower, Settings } from 'lucide-react';
 import {
   createKeyword as createKeywordRequest,
-  createTopic as createTopicRequest,
   fetchEvents,
+  fetchKeywords,
   fetchLatestReport,
   fetchScanRuns,
-  fetchTopics,
   triggerScan,
+  updateKeywordEnabled,
 } from './api';
 import { EventFeed } from './components/EventFeed';
 import { ReportsPanel } from './components/ReportsPanel';
@@ -15,7 +15,7 @@ import { ScanRunsPanel } from './components/ScanRunsPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { StatusPanel } from './components/StatusPanel';
 import type { LatestReport, ScanRun } from './api';
-import type { HotEvent, Topic } from '../shared/types';
+import type { HotEvent, Keyword } from '../shared/types';
 
 type ActiveTab = 'feed' | 'settings' | 'scans' | 'reports';
 
@@ -35,7 +35,7 @@ function formatLastUpdated(date: Date) {
 
 export function App() {
   const [events, setEvents] = useState<HotEvent[]>([]);
-  const [topics, setTopics] = useState<Topic[]>([]);
+  const [keywords, setKeywords] = useState<Keyword[]>([]);
   const [scanRuns, setScanRuns] = useState<ScanRun[]>([]);
   const [latestReport, setLatestReport] = useState<LatestReport | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
@@ -44,7 +44,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState('尚未同步');
   const latestEventsRequestId = useRef(0);
-  const latestTopicsRequestId = useRef(0);
+  const latestKeywordsRequestId = useRef(0);
   const latestScanRunsRequestId = useRef(0);
   const latestReportRequestId = useRef(0);
   const scanInFlightRef = useRef(false);
@@ -67,16 +67,16 @@ export function App() {
     }
   }, []);
 
-  const loadTopics = useCallback(async () => {
-    const requestId = latestTopicsRequestId.current + 1;
-    latestTopicsRequestId.current = requestId;
+  const loadKeywords = useCallback(async () => {
+    const requestId = latestKeywordsRequestId.current + 1;
+    latestKeywordsRequestId.current = requestId;
     try {
-      const nextTopics = await fetchTopics();
-      if (requestId !== latestTopicsRequestId.current) return;
-      setTopics(nextTopics);
+      const nextKeywords = await fetchKeywords();
+      if (requestId !== latestKeywordsRequestId.current) return;
+      setKeywords(nextKeywords);
     } catch (loadError) {
-      if (requestId !== latestTopicsRequestId.current) return;
-      setError(loadError instanceof Error ? loadError.message : '主题加载失败');
+      if (requestId !== latestKeywordsRequestId.current) return;
+      setError(loadError instanceof Error ? loadError.message : '关键词加载失败');
     }
   }, []);
 
@@ -108,10 +108,10 @@ export function App() {
 
   useEffect(() => {
     void loadEvents();
-    void loadTopics();
+    void loadKeywords();
     void loadScanRuns();
     void loadLatestReport();
-  }, [loadEvents, loadLatestReport, loadScanRuns, loadTopics]);
+  }, [loadEvents, loadKeywords, loadLatestReport, loadScanRuns]);
 
   async function handleScan() {
     if (scanning || scanInFlightRef.current) return;
@@ -129,23 +129,23 @@ export function App() {
     }
   }
 
-  async function handleCreateTopic(name: string) {
+  async function handleCreateKeyword(value: string) {
     setError(null);
     try {
-      await createTopicRequest(name);
-      await loadTopics();
+      await createKeywordRequest(value);
+      await loadKeywords();
     } catch (createError) {
-      setError(createError instanceof Error ? createError.message : '主题创建失败');
+      setError(createError instanceof Error ? createError.message : '关键词创建失败');
     }
   }
 
-  async function handleCreateKeyword(topicId: string, value: string) {
+  async function handleToggleKeyword(id: string, enabled: boolean) {
     setError(null);
     try {
-      await createKeywordRequest(topicId, value);
-      await loadTopics();
-    } catch (createError) {
-      setError(createError instanceof Error ? createError.message : '关键词创建失败');
+      await updateKeywordEnabled(id, enabled);
+      await loadKeywords();
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : '关键词更新失败');
     }
   }
 
@@ -153,9 +153,9 @@ export function App() {
     if (activeTab === 'settings') {
       return (
         <SettingsPanel
+          keywords={keywords}
           onCreateKeyword={handleCreateKeyword}
-          onCreateTopic={handleCreateTopic}
-          topics={topics}
+          onToggleKeyword={handleToggleKeyword}
         />
       );
     }

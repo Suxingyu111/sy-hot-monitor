@@ -1,14 +1,13 @@
 import type { RawCandidate } from '../../shared/types.js';
 
-export interface TopicScanInput {
+export interface KeywordScanInput {
   id: string;
-  name: string;
-  keywords: string[];
+  value: string;
 }
 
 export interface CollectorInput {
-  topic: TopicScanInput;
-  days: number;
+  keyword: KeywordScanInput;
+  recentHours: number;
 }
 
 export interface Collector {

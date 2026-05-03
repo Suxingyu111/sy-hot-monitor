@@ -38,6 +38,77 @@ function createEventInput(
 }
 
 describe('scan service', () => {
+  it('collects enabled standalone keywords with a two-hour news window and skips disabled keywords', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const keywords = createKeywordsRepository(db);
+      const enabledKeyword = keywords.create({
+        value: 'Claude Code',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+      keywords.create({
+        value: 'disabled keyword',
+        matchMode: 'semantic',
+        enabled: false,
+      });
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue([
+          {
+            sourceType: 'search',
+            url: 'https://example.com/claude-code',
+            title: 'Claude Code ships a monitoring workflow',
+            content: 'Release details',
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.9,
+            rawJson: {},
+          },
+        ]),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'high',
+          heatScore: 90,
+          spoofRisk: 'low',
+          shouldNotify: true,
+          notificationLevel: 'immediate',
+          summary: 'Claude Code 发布监控工作流。',
+          evidence: ['搜索结果显示发布信息'],
+        }),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(1),
+      };
+
+      const service = createScanService({ db, collector, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(1);
+      expect(collector.collect).toHaveBeenCalledOnce();
+      expect(collector.collect).toHaveBeenCalledWith({
+        keyword: {
+          id: enabledKeyword.id,
+          value: 'Claude Code',
+        },
+        recentHours: 2,
+      });
+      expect(analyzer.analyze).toHaveBeenCalledWith(
+        expect.objectContaining({
+          topicName: 'Claude Code',
+          keywords: ['Claude Code'],
+        }),
+      );
+    } finally {
+      db.close();
+    }
+  });
+
   it('collects candidates, analyzes groups, and stores events', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

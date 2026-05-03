@@ -1,54 +1,31 @@
-import { KeyRound, Layers3, Plus, SlidersHorizontal } from 'lucide-react';
+import { KeyRound, Plus, SlidersHorizontal } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
-
-interface SettingsTopic {
-  id: string;
-  name: string;
-}
+import type { Keyword } from '../../shared/types';
 
 interface SettingsPanelProps {
-  topics: SettingsTopic[];
-  onCreateTopic: (name: string) => void | Promise<void>;
-  onCreateKeyword: (topicId: string, value: string) => void | Promise<void>;
+  keywords: Keyword[];
+  onCreateKeyword: (value: string) => void | Promise<void>;
+  onToggleKeyword: (id: string, enabled: boolean) => void | Promise<void>;
 }
 
-export function SettingsPanel({ topics, onCreateTopic, onCreateKeyword }: SettingsPanelProps) {
-  const [topicName, setTopicName] = useState('');
+export function SettingsPanel({
+  keywords,
+  onCreateKeyword,
+  onToggleKeyword,
+}: SettingsPanelProps) {
   const [keyword, setKeyword] = useState('');
-  const [selectedTopicId, setSelectedTopicId] = useState(topics[0]?.id ?? '');
-  const [creatingTopic, setCreatingTopic] = useState(false);
   const [creatingKeyword, setCreatingKeyword] = useState(false);
-  const topicSubmitInFlightRef = useRef(false);
   const keywordSubmitInFlightRef = useRef(false);
-  const activeTopicId = topics.some((topic) => topic.id === selectedTopicId)
-    ? selectedTopicId
-    : topics[0]?.id ?? '';
-
-  async function handleCreateTopic(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const nextTopicName = topicName.trim();
-    if (!nextTopicName || topicSubmitInFlightRef.current) return;
-
-    topicSubmitInFlightRef.current = true;
-    setCreatingTopic(true);
-    try {
-      await onCreateTopic(nextTopicName);
-      setTopicName('');
-    } finally {
-      topicSubmitInFlightRef.current = false;
-      setCreatingTopic(false);
-    }
-  }
 
   async function handleCreateKeyword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextKeyword = keyword.trim();
-    if (!activeTopicId || !nextKeyword || keywordSubmitInFlightRef.current) return;
+    if (!nextKeyword || keywordSubmitInFlightRef.current) return;
 
     keywordSubmitInFlightRef.current = true;
     setCreatingKeyword(true);
     try {
-      await onCreateKeyword(activeTopicId, nextKeyword);
+      await onCreateKeyword(nextKeyword);
       setKeyword('');
     } finally {
       keywordSubmitInFlightRef.current = false;
@@ -56,8 +33,12 @@ export function SettingsPanel({ topics, onCreateTopic, onCreateKeyword }: Settin
     }
   }
 
+  async function handleToggleKeyword(id: string, enabled: boolean) {
+    await onToggleKeyword(id, enabled);
+  }
+
   return (
-    <section className="panel settings-console" aria-label="主题和关键词设置">
+    <section className="panel settings-console" aria-label="关键字搜索设置">
       <div className="panel-heading">
         <span className="panel-heading__kicker">
           <SlidersHorizontal aria-hidden="true" size={16} />
@@ -67,72 +48,53 @@ export function SettingsPanel({ topics, onCreateTopic, onCreateKeyword }: Settin
       </div>
 
       <div className="settings-grid">
-        <form className="control-block" onSubmit={handleCreateTopic}>
+        <form className="control-block" onSubmit={handleCreateKeyword}>
           <div className="control-block__header">
-            <Layers3 aria-hidden="true" size={18} />
-            <span>主题控制</span>
+            <KeyRound aria-hidden="true" size={18} />
+            <span>搜索关键字</span>
           </div>
-          <label className="field-label" htmlFor="topic-name">
-            主题名称
+          <label className="field-label" htmlFor="keyword-value">
+            搜索关键字
           </label>
           <div className="control-row">
             <input
               className="deck-input"
-              id="topic-name"
-              onChange={(event) => setTopicName(event.target.value)}
-              placeholder="例如：AI 大模型"
+              id="keyword-value"
+              onChange={(event) => setKeyword(event.target.value)}
+              placeholder="例如：Claude Code"
               type="text"
-              value={topicName}
+              value={keyword}
             />
-            <button className="console-button" disabled={creatingTopic} type="submit">
+            <button className="console-button" disabled={creatingKeyword} type="submit">
               <Plus aria-hidden="true" size={17} />
-              新增主题
+              新增关键词
             </button>
           </div>
         </form>
 
-        <form className="control-block" onSubmit={handleCreateKeyword}>
-          <div className="control-block__header">
-            <KeyRound aria-hidden="true" size={18} />
-            <span>种子信号</span>
-          </div>
-          <label className="field-label" htmlFor="keyword-value">
-            种子关键词
-          </label>
-          <div className="control-stack">
-            <select
-              aria-label="选择主题"
-              className="deck-input deck-select"
-              disabled={topics.length === 0}
-              onChange={(event) => setSelectedTopicId(event.target.value)}
-              value={activeTopicId}
-            >
-              {topics.length > 0 ? (
-                topics.map((topic) => (
-                  <option key={topic.id} value={topic.id}>
-                    {topic.name}
-                  </option>
-                ))
-              ) : (
-                <option value="">暂无主题</option>
-              )}
-            </select>
-            <div className="control-row">
-              <input
-                className="deck-input"
-                id="keyword-value"
-                onChange={(event) => setKeyword(event.target.value)}
-                placeholder="例如：Claude Code"
-                type="text"
-                value={keyword}
-              />
-              <button className="console-button" disabled={!activeTopicId || creatingKeyword} type="submit">
-                <Plus aria-hidden="true" size={17} />
-                新增关键词
-              </button>
-            </div>
-          </div>
-        </form>
+        <div className="control-block keyword-switchboard" aria-label="关键字搜索开关">
+          {keywords.length > 0 ? (
+            <ul className="keyword-list">
+              {keywords.map((item) => (
+                <li className="keyword-list__item" key={item.id}>
+                  <span className="keyword-list__value">{item.value}</span>
+                  <button
+                    aria-checked={item.enabled}
+                    aria-label={`${item.enabled ? '关闭' : '开启'} ${item.value} 搜索`}
+                    className={`keyword-switch${item.enabled ? ' keyword-switch--on' : ''}`}
+                    onClick={() => void handleToggleKeyword(item.id, !item.enabled)}
+                    role="switch"
+                    type="button"
+                  >
+                    <span aria-hidden="true" className="keyword-switch__thumb" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="keyword-empty">暂无关键字</p>
+          )}
+        </div>
       </div>
     </section>
   );

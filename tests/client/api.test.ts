@@ -3,10 +3,12 @@ import {
   createKeyword,
   createTopic,
   fetchEvents,
+  fetchKeywords,
   fetchLatestReport,
   fetchScanRuns,
   fetchTopics,
   triggerScan,
+  updateKeywordEnabled,
 } from '../../src/client/api';
 
 afterEach(() => {
@@ -18,6 +20,15 @@ const topic = {
   name: 'AI 编程',
   description: '',
   scanIntervalMinutes: 120,
+  enabled: true,
+  createdAt: '2026-05-03T00:00:00.000Z',
+  updatedAt: '2026-05-03T00:00:00.000Z',
+};
+
+const keyword = {
+  id: 'keyword_1',
+  value: 'Claude Code',
+  matchMode: 'semantic',
   enabled: true,
   createdAt: '2026-05-03T00:00:00.000Z',
   updatedAt: '2026-05-03T00:00:00.000Z',
@@ -294,27 +305,55 @@ describe('client api', () => {
     await expect(createTopic('AI 大模型')).rejects.toThrow('主题创建失败');
   });
 
-  it('posts keyword creation payload and returns the created keyword', async () => {
-    const keyword = {
-      id: 'keyword_1',
-      topicId: 'topic_1',
-      value: 'Claude Code',
-      matchMode: 'semantic',
-      enabled: true,
-      createdAt: '2026-05-03T00:00:00.000Z',
-      updatedAt: '2026-05-03T00:00:00.000Z',
-    };
+  it('returns keywords from a valid response', async () => {
+    const keywords = [keyword];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue(keywords),
+      }),
+    );
+
+    await expect(fetchKeywords()).resolves.toBe(keywords);
+  });
+
+  it('rejects malformed keyword arrays with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue([{ ...keyword, enabled: 'yes' }]),
+      }),
+    );
+
+    await expect(fetchKeywords()).rejects.toThrow('关键词加载失败');
+  });
+
+  it('wraps keyword HTTP failures with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+      }),
+    );
+
+    await expect(fetchKeywords()).rejects.toThrow('关键词加载失败');
+  });
+
+  it('posts standalone keyword creation payload and returns the created keyword', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: vi.fn().mockResolvedValue(keyword),
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(createKeyword('topic_1', 'Claude Code')).resolves.toBe(keyword);
+    await expect(createKeyword('Claude Code')).resolves.toBe(keyword);
     expect(fetchMock).toHaveBeenCalledWith('/api/keywords', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ topicId: 'topic_1', value: 'Claude Code', matchMode: 'semantic' }),
+      body: JSON.stringify({ value: 'Claude Code', matchMode: 'semantic', enabled: true }),
     });
   });
 
@@ -326,6 +365,33 @@ describe('client api', () => {
       }),
     );
 
-    await expect(createKeyword('topic_1', 'Claude Code')).rejects.toThrow('关键词创建失败');
+    await expect(createKeyword('Claude Code')).rejects.toThrow('关键词创建失败');
+  });
+
+  it('patches keyword enabled state', async () => {
+    const disabledKeyword = { ...keyword, enabled: false };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue(disabledKeyword),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(updateKeywordEnabled('keyword_1', false)).resolves.toBe(disabledKeyword);
+    expect(fetchMock).toHaveBeenCalledWith('/api/keywords/keyword_1', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: false }),
+    });
+  });
+
+  it('wraps keyword update failures with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+      }),
+    );
+
+    await expect(updateKeywordEnabled('keyword_1', false)).rejects.toThrow('关键词更新失败');
   });
 });

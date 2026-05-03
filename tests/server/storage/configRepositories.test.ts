@@ -46,6 +46,41 @@ describe('configuration repositories', () => {
     db.close();
   });
 
+  it('creates standalone keywords and updates enabled state', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-03T00:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    const keywords = createKeywordsRepository(db);
+
+    const original = keywords.create({
+      value: 'Claude Code',
+      matchMode: 'semantic',
+      enabled: true,
+    });
+
+    vi.setSystemTime(new Date('2026-05-03T00:01:00.000Z'));
+
+    const updated = keywords.update(original.id, { enabled: false });
+
+    if (!updated) {
+      throw new Error('Expected keyword to be updated');
+    }
+
+    expect(original.topicId).toBeUndefined();
+    expect(updated).toEqual({
+      ...original,
+      enabled: false,
+      updatedAt: '2026-05-03T00:01:00.000Z',
+    });
+    expect(keywords.list()).toEqual([updated]);
+    expect(keywords.listEnabled()).toEqual([]);
+
+    db.close();
+  });
+
   it('updates topic fields partially while preserving omitted fields', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-03T00:00:00.000Z'));
@@ -214,6 +249,10 @@ describe('configuration repositories', () => {
 
     expect(topics.listEnabled()).toEqual([enabledTopic, otherTopic]);
     expect(sources.listEnabled()).toEqual([enabledSource]);
+    expect(keywords.listEnabled()).toEqual([
+      enabledKeyword,
+      expect.objectContaining({ value: 'GitHub' }),
+    ]);
     expect(keywords.listEnabledByTopic(enabledTopic.id)).toEqual([
       enabledKeyword,
     ]);

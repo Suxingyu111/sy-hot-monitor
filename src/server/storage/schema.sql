@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS topics (
 
 CREATE TABLE IF NOT EXISTS keywords (
   id TEXT PRIMARY KEY,
-  topic_id TEXT NOT NULL,
+  topic_id TEXT,
   value TEXT NOT NULL,
   match_mode TEXT NOT NULL DEFAULT 'semantic',
   enabled INTEGER NOT NULL DEFAULT 1,

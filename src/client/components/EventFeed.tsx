@@ -53,7 +53,7 @@ export function EventFeed({ events, loading }: EventFeedProps) {
         </div>
         <div>
           <h2>等待第一次扫描</h2>
-          <p>配置主题和关键词后，系统会展示可信热点、来源证据和邮件通知状态。</p>
+          <p>添加并开启搜索关键字后，系统会展示可信热点、来源证据和邮件通知状态。</p>
         </div>
       </section>
     );
