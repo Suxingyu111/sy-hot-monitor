@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createOpenRouterAnalyzer,
   createOpenRouterClient,
@@ -25,6 +25,10 @@ describe('OpenRouter analyzer', () => {
     openAIConstructor.mockClear();
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('maps site metadata to OpenRouter client headers', () => {
     const client = createOpenRouterClient({
       apiKey: 'openrouter-key',
@@ -35,6 +39,8 @@ describe('OpenRouter analyzer', () => {
     expect(openAIConstructor).toHaveBeenCalledWith({
       baseURL: 'https://openrouter.ai/api/v1',
       apiKey: 'openrouter-key',
+      timeout: 60_000,
+      maxRetries: 0,
       defaultHeaders: {
         'HTTP-Referer': 'https://hot.example.com',
         'X-OpenRouter-Title': 'SY Hot Monitor',
@@ -49,6 +55,8 @@ describe('OpenRouter analyzer', () => {
     expect(openAIConstructor).toHaveBeenCalledWith({
       baseURL: 'https://openrouter.ai/api/v1',
       apiKey: 'openrouter-key',
+      timeout: 60_000,
+      maxRetries: 0,
       defaultHeaders: {},
     });
   });
@@ -139,32 +147,17 @@ describe('OpenRouter analyzer', () => {
 
     const payload = create.mock.calls[0][0];
     const responseFormat = payload.response_format;
-    const schema = responseFormat.json_schema.schema;
     const [systemMessage, userMessage] = payload.messages;
     const userContent = JSON.parse(userMessage.content);
 
     expect(payload.models).toEqual(['openai/gpt-5-mini']);
-    expect(payload.provider).toEqual({ require_parameters: true });
-    expect(responseFormat.type).toBe('json_schema');
-    expect(responseFormat.json_schema.name).toBe('hot_event_analysis');
-    expect(responseFormat.json_schema.strict).toBe(true);
-    expect(schema.required).toEqual(
-      expect.arrayContaining([
-        'isRelevant',
-        'eventType',
-        'confidence',
-        'heatScore',
-        'spoofRisk',
-        'shouldNotify',
-        'summary',
-        'evidence',
-      ]),
-    );
-    expect(schema.properties.confidence.enum).toEqual(['high', 'medium', 'low']);
-    expect(schema.properties.spoofRisk.enum).toEqual(['high', 'medium', 'low']);
-    expect(schema.properties.evidence.items.type).toBe('string');
-    expect(payload.plugins).toEqual(expect.arrayContaining([{ id: 'response-healing' }]));
+    expect(payload.max_tokens).toBe(500);
+    expect(payload.provider).toBeUndefined();
+    expect(create.mock.calls[0][1]).toEqual({ timeout: 60_000, maxRetries: 0 });
+    expect(responseFormat).toEqual({ type: 'json_object' });
+    expect(payload.plugins).toBeUndefined();
     expect(systemMessage.role).toBe('system');
+    expect(systemMessage.content).toContain('evidence(string[])');
     expect(userMessage.role).toBe('user');
     expect(userContent).toMatchObject({
       topicName: 'AI 大模型',
@@ -181,6 +174,92 @@ describe('OpenRouter analyzer', () => {
         },
       ],
     });
+  });
+
+  it('trims candidate content before sending analysis requests', async () => {
+    const create = vi.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              isRelevant: true,
+              eventType: 'model_release',
+              confidence: 'medium',
+              heatScore: 65,
+              spoofRisk: 'medium',
+              shouldNotify: true,
+              summary: '社区与官方信号共同指向一次模型更新。',
+              evidence: ['官方页面更新'],
+            }),
+          },
+        },
+      ],
+    });
+    const analyzer = createOpenRouterAnalyzer({ chat: { completions: { create } } });
+
+    await analyzer.analyze({
+      topicName: 'AI 大模型',
+      keywords: ['OpenAI'],
+      groupTitle: 'OpenAI model update',
+      items: [
+        {
+          sourceType: 'search',
+          url: 'https://openai.com/news/model',
+          title: 'OpenAI model update',
+          content: 'x'.repeat(10_000),
+          collectedAt: '2026-05-03T00:00:00.000Z',
+          score: 0.95,
+          rawJson: {},
+        },
+      ],
+    });
+
+    const payload = create.mock.calls[0][0];
+    const [, userMessage] = payload.messages;
+    const userContent = JSON.parse(userMessage.content);
+
+    expect(userContent.items[0].content).toHaveLength(1200);
+  });
+
+  it('normalizes string evidence from json object responses', async () => {
+    const create = vi.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              isRelevant: true,
+              eventType: 'model_release',
+              confidence: 'medium',
+              heatScore: 65,
+              spoofRisk: 'medium',
+              shouldNotify: true,
+              summary: '社区与官方信号共同指向一次模型更新。',
+              evidence: '官方页面更新',
+            }),
+          },
+        },
+      ],
+    });
+    const analyzer = createOpenRouterAnalyzer({ chat: { completions: { create } } });
+
+    const result = await analyzer.analyze({
+      topicName: 'AI 大模型',
+      keywords: ['OpenAI'],
+      groupTitle: 'OpenAI model update',
+      items: [
+        {
+          sourceType: 'search',
+          url: 'https://openai.com/news/model',
+          title: 'OpenAI model update',
+          content: 'Official update',
+          collectedAt: '2026-05-03T00:00:00.000Z',
+          score: 0.95,
+          rawJson: {},
+        },
+      ],
+    });
+
+    expect(result.evidence).toEqual(['官方页面更新']);
   });
 
   it('uses configured OpenRouter model routing options', async () => {
@@ -231,6 +310,62 @@ describe('OpenRouter analyzer', () => {
     ]);
   });
 
+  it('limits OpenRouter model routing to the supported maximum of three models', async () => {
+    const create = vi.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              isRelevant: true,
+              eventType: 'model_release',
+              confidence: 'high',
+              heatScore: 90,
+              spoofRisk: 'low',
+              shouldNotify: true,
+              summary: '官方来源确认的模型更新。',
+              evidence: ['官方博客确认'],
+            }),
+          },
+        },
+      ],
+    });
+
+    const analyzer = createOpenRouterAnalyzer(
+      { chat: { completions: { create } } },
+      {
+        models: [
+          'deepseek/deepseek-v4-flash',
+          'openai/gpt-5-mini',
+          'anthropic/claude-sonnet-4.5',
+          'google/gemini-3-flash-preview',
+        ],
+      },
+    );
+
+    await analyzer.analyze({
+      topicName: 'AI 大模型',
+      keywords: ['OpenAI'],
+      groupTitle: 'OpenAI model update',
+      items: [
+        {
+          sourceType: 'search',
+          url: 'https://openai.com/news/model',
+          title: 'OpenAI model update',
+          content: 'Official update',
+          collectedAt: '2026-05-03T00:00:00.000Z',
+          score: 0.95,
+          rawJson: {},
+        },
+      ],
+    });
+
+    expect(create.mock.calls[0][0].models).toEqual([
+      'deepseek/deepseek-v4-flash',
+      'openai/gpt-5-mini',
+      'anthropic/claude-sonnet-4.5',
+    ]);
+  });
+
   it('wraps invalid JSON responses in a stable error', async () => {
     const create = vi.fn().mockResolvedValue({
       choices: [
@@ -262,6 +397,86 @@ describe('OpenRouter analyzer', () => {
         ],
       }),
     ).rejects.toThrow('OpenRouter 返回结构不合法');
+  });
+
+  it('wraps OpenRouter error responses in a stable error', async () => {
+    const create = vi.fn().mockResolvedValue({
+      error: {
+        message: 'Provider response_format validation failed',
+      },
+    });
+
+    const analyzer = createOpenRouterAnalyzer({ chat: { completions: { create } } });
+
+    await expect(
+      analyzer.analyze({
+        topicName: 'AI 大模型',
+        keywords: ['OpenAI'],
+        groupTitle: 'OpenAI model update',
+        items: [
+          {
+            sourceType: 'search',
+            url: 'https://openai.com/news/model',
+            title: 'OpenAI model update',
+            content: 'Official update',
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.95,
+            rawJson: {},
+          },
+        ],
+      }),
+    ).rejects.toThrow('OpenRouter 返回错误：Provider response_format validation failed');
+  });
+
+  it('normalizes aborted OpenRouter analysis requests to a stable timeout', async () => {
+    const create = vi.fn().mockRejectedValue(new Error('The operation was aborted'));
+    const analyzer = createOpenRouterAnalyzer({ chat: { completions: { create } } });
+
+    await expect(
+      analyzer.analyze({
+        topicName: 'AI 大模型',
+        keywords: ['OpenAI'],
+        groupTitle: 'OpenAI model update',
+        items: [
+          {
+            sourceType: 'search',
+            url: 'https://openai.com/news/model',
+            title: 'OpenAI model update',
+            content: 'Official update',
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.95,
+            rawJson: {},
+          },
+        ],
+      }),
+    ).rejects.toThrow('OpenRouter 请求超时');
+  });
+
+  it('fails stalled OpenRouter analysis requests with a stable timeout', async () => {
+    vi.useFakeTimers();
+    const create = vi.fn(() => new Promise<never>(() => {}));
+    const analyzer = createOpenRouterAnalyzer({ chat: { completions: { create } } });
+
+    const promise = analyzer.analyze({
+      topicName: 'AI 大模型',
+      keywords: ['OpenAI'],
+      groupTitle: 'OpenAI model update',
+      items: [
+        {
+          sourceType: 'search',
+          url: 'https://openai.com/news/model',
+          title: 'OpenAI model update',
+          content: 'Official update',
+          collectedAt: '2026-05-03T00:00:00.000Z',
+          score: 0.95,
+          rawJson: {},
+        },
+      ],
+    });
+    const expectation = expect(promise).rejects.toThrow('OpenRouter 请求超时');
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expectation;
   });
 
   it.each([

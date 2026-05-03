@@ -33,12 +33,18 @@ export interface ScanServiceDependencies {
   notifier: NotifierLike;
 }
 
+const maxAnalyzedGroupsPerScan = 3;
+
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
   }
 
   return String(error);
+}
+
+function groupScore(items: RawCandidate[]): number {
+  return Math.max(...items.map((item) => item.score ?? 0));
 }
 
 export function createScanService({
@@ -88,11 +94,20 @@ export function createScanService({
 
         const eventInputs: CreateEventInput[] = [];
         const pendingGroupKeys = new Set<string>();
+        let analyzedGroupCount = 0;
+        const candidateGroups = groupCandidates(savedCandidates).sort(
+          (left, right) => groupScore(right.items) - groupScore(left.items),
+        );
 
-        for (const group of groupCandidates(savedCandidates)) {
+        for (const group of candidateGroups) {
           if (pendingGroupKeys.has(group.key) || events.hasGroupKey(group.key)) {
             continue;
           }
+
+          if (analyzedGroupCount >= maxAnalyzedGroupsPerScan) {
+            break;
+          }
+          analyzedGroupCount += 1;
 
           const topicId = group.items[0]?.topicId;
           const analysis = await analyzer.analyze({

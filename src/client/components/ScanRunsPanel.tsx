@@ -14,6 +14,16 @@ interface ScanRunsPanelProps {
   runs: ScanRunItem[];
 }
 
+const maxVisibleErrorLength = 160;
+
+function formatErrorMessage(errorMessage: string): string {
+  if (errorMessage.length <= maxVisibleErrorLength) {
+    return errorMessage;
+  }
+
+  return `${errorMessage.slice(0, maxVisibleErrorLength)}...`;
+}
+
 export function ScanRunsPanel({ runs }: ScanRunsPanelProps) {
   return (
     <section className="panel scan-runs-panel" aria-label="扫描记录">
@@ -57,9 +67,9 @@ export function ScanRunsPanel({ runs }: ScanRunsPanelProps) {
               </div>
 
               {run.errorMessage ? (
-                <p className="ops-log__error">
+                <p className="ops-log__error" title={run.errorMessage}>
                   <CircleAlert aria-hidden="true" size={15} />
-                  错误：{run.errorMessage}
+                  错误：{formatErrorMessage(run.errorMessage)}
                 </p>
               ) : null}
             </li>

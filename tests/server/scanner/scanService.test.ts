@@ -339,6 +339,73 @@ describe('scan service', () => {
     }
   });
 
+  it('limits each scan to the highest scoring candidate groups', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const topic = createTopicsRepository(db).create({
+        name: 'AI 编程',
+        description: 'coding tools',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'Cursor',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue(
+          Array.from({ length: 6 }, (_, index) => ({
+            topicId: topic.id,
+            sourceType: 'search',
+            url: `https://example.com/cursor-${index}`,
+            title: `Cursor 热点事件 ${index}`,
+            content: `Release details ${index}`,
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: index / 10,
+            rawJson: {},
+          })),
+        ),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'high',
+          heatScore: 90,
+          spoofRisk: 'low',
+          shouldNotify: true,
+          notificationLevel: 'immediate',
+          summary: 'Cursor 发布新 Agent 能力。',
+          evidence: ['搜索结果显示发布信息'],
+        }),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(3),
+      };
+
+      const service = createScanService({ db, collector, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(6);
+      expect(result.eventCount).toBe(3);
+      expect(analyzer.analyze).toHaveBeenCalledTimes(3);
+      expect(analyzer.analyze.mock.calls.map(([input]) => input.groupTitle)).toEqual([
+        'Cursor 热点事件 5',
+        'Cursor 热点事件 4',
+        'Cursor 热点事件 3',
+      ]);
+      expect(createEventsRepository(db).list({ limit: 10 })).toHaveLength(3);
+    } finally {
+      db.close();
+    }
+  });
+
   it('skips irrelevant analyses even when notification level is immediate', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

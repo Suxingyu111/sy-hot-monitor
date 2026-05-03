@@ -134,6 +134,23 @@ export function createScanRunsRepository(db: AppDatabase) {
       return getById(id);
     },
 
+    failRunning(errorMessage: string): number {
+      const result = db.prepare(
+        `UPDATE scan_runs
+        SET status = @status,
+            finished_at = @finishedAt,
+            error_message = @errorMessage
+        WHERE status = @runningStatus`,
+      ).run({
+        status: 'failed',
+        runningStatus: 'running',
+        finishedAt: nowIso(),
+        errorMessage,
+      });
+
+      return result.changes;
+    },
+
     list(limit: number): ScanRunRecord[] {
       const rows = db
         .prepare(

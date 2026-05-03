@@ -19,6 +19,7 @@ import {
 } from './scheduler/scheduler.js';
 import { createScanService } from './scanner/scanService.js';
 import { createDatabase, migrateDatabase } from './storage/database.js';
+import { createScanRunsRepository } from './storage/scanRunsRepository.js';
 
 loadDotenv();
 const config = getServerConfig();
@@ -53,6 +54,7 @@ function createConfiguredCollector(): Collector {
 
 const db = createDatabase(config.databasePath);
 migrateDatabase(db);
+createScanRunsRepository(db).failRunning('服务重启前扫描未完成');
 
 const collector = createConfiguredCollector();
 const analyzer = createOpenRouterAnalyzer(
