@@ -61,3 +61,17 @@ export interface HotEvent {
   analysisJson: Record<string, unknown>;
   evidence: EventEvidence[];
 }
+
+export interface RawCandidate {
+  id?: string;
+  topicId?: string;
+  sourceId?: string;
+  sourceType: 'official' | 'community' | 'search';
+  url: string;
+  title: string;
+  content: string;
+  publishedAt?: string;
+  collectedAt: string;
+  score: number;
+  rawJson: Record<string, unknown>;
+}
