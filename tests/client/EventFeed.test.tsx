@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/client/App';
 import { EventFeed } from '../../src/client/components/EventFeed';
 import { StatusPanel } from '../../src/client/components/StatusPanel';
-import type { HotEvent } from '../../src/shared/types';
+import type { HotEvent, Topic } from '../../src/shared/types';
 
 const event: HotEvent = {
   id: 'event_1',
@@ -32,6 +32,16 @@ const event: HotEvent = {
   ],
 };
 
+const topic: Topic = {
+  id: 'topic_1',
+  name: 'AI 编程',
+  description: '',
+  scanIntervalMinutes: 120,
+  enabled: true,
+  createdAt: '2026-05-03T00:00:00.000Z',
+  updatedAt: '2026-05-03T00:00:00.000Z',
+};
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((nextResolve) => {
@@ -44,6 +54,13 @@ function eventResponse(items: HotEvent[]) {
   return {
     ok: true,
     json: vi.fn().mockResolvedValue({ items }),
+  };
+}
+
+function topicResponse(items: Topic[]) {
+  return {
+    ok: true,
+    json: vi.fn().mockResolvedValue(items),
   };
 }
 
@@ -95,6 +112,57 @@ describe('StatusPanel', () => {
 });
 
 describe('App', () => {
+  it('does not surface topic loading errors during initial feed load', async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url === '/api/events') return Promise.resolve(eventResponse([]));
+      if (url === '/api/topics') return Promise.resolve(topicResponse([]));
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    await screen.findByText('等待第一次扫描');
+
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
+
+  it('switches between Task 14 tabs and exposes the active nav state', async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url === '/api/events') return Promise.resolve(eventResponse([]));
+      if (url === '/api/topics') return Promise.resolve(topicResponse([topic]));
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    await screen.findByText('等待第一次扫描');
+
+    const feedTab = screen.getByRole('button', { name: '热点信号' });
+    const settingsTab = screen.getByRole('button', { name: '设置' });
+    const scansTab = screen.getByRole('button', { name: '扫描记录' });
+    const reportsTab = screen.getByRole('button', { name: '汇总报告' });
+
+    expect(feedTab).toHaveAttribute('aria-pressed', 'true');
+    expect(settingsTab).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(settingsTab);
+    expect(settingsTab).toHaveAttribute('aria-pressed', 'true');
+    expect(feedTab).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByLabelText('主题名称')).toBeInTheDocument();
+
+    fireEvent.click(scansTab);
+    expect(scansTab).toHaveAttribute('aria-pressed', 'true');
+    expect(settingsTab).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('heading', { name: '扫描记录' })).toBeInTheDocument();
+    expect(screen.getByText('暂无扫描记录')).toBeInTheDocument();
+
+    fireEvent.click(reportsTab);
+    expect(reportsTab).toHaveAttribute('aria-pressed', 'true');
+    expect(scansTab).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('heading', { name: '汇总报告' })).toBeInTheDocument();
+    expect(screen.getByText('暂无报告')).toBeInTheDocument();
+  });
+
   it('keeps the newest event request when scans finish before initial loading', async () => {
     const initialEvents = deferred<ReturnType<typeof eventResponse>>();
     let eventRequestCount = 0;
@@ -102,6 +170,8 @@ describe('App', () => {
     const freshEvent: HotEvent = { ...event, id: 'event_fresh', title: '扫描新热点' };
     const fetchMock = vi.fn((url: string) => {
       if (url === '/api/scans') return Promise.resolve({ ok: true });
+      if (url === '/api/topics') return Promise.resolve(topicResponse([]));
+      if (url !== '/api/events') throw new Error(`Unexpected URL: ${url}`);
       eventRequestCount += 1;
       if (eventRequestCount === 1) return initialEvents.promise;
       return Promise.resolve(eventResponse([freshEvent]));
@@ -125,6 +195,8 @@ describe('App', () => {
     const scanRequest = deferred<{ ok: true }>();
     const fetchMock = vi.fn((url: string) => {
       if (url === '/api/scans') return scanRequest.promise;
+      if (url === '/api/topics') return Promise.resolve(topicResponse([]));
+      if (url !== '/api/events') throw new Error(`Unexpected URL: ${url}`);
       return Promise.resolve(eventResponse([]));
     });
     vi.stubGlobal('fetch', fetchMock);
