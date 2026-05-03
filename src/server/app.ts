@@ -17,6 +17,7 @@ interface AppErrorLike {
 
 export interface AppDependencies {
   db?: AppDatabase;
+  runScan?: ApiRouterOptions['runScan'];
   email?: ApiRouterOptions['email'];
 }
 
@@ -69,7 +70,7 @@ export function createApp(deps: AppDependencies = {}) {
     });
   });
 
-  app.use('/api', createApiRouter(db, { email }));
+  app.use('/api', createApiRouter(db, { runScan: deps.runScan, email }));
 
   app.use((_req, res) => {
     res.status(404).json({
