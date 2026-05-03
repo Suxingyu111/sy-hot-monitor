@@ -64,6 +64,57 @@ function topicResponse(items: Topic[]) {
   };
 }
 
+const scanRun = {
+  id: 'scan_1',
+  status: 'success',
+  startedAt: '2026-05-03T00:00:00.000Z',
+  candidateCount: 8,
+  eventCount: 3,
+  notificationCount: 1,
+  errorMessage: '',
+};
+
+const latestReport = {
+  id: 'report_latest',
+  title: 'AI 热点汇总｜2026-05-03',
+  body: '1. OpenAI 发布新模型\n可信度：high｜热度：95',
+};
+
+function scanRunsResponse(items = [scanRun]) {
+  return {
+    ok: true,
+    json: vi.fn().mockResolvedValue({ items }),
+  };
+}
+
+function latestReportResponse(report = latestReport) {
+  return {
+    ok: true,
+    json: vi.fn().mockResolvedValue(report),
+  };
+}
+
+function appFetchMock({
+  events = [],
+  topics = [],
+  scanRuns = [],
+  report = latestReport,
+}: {
+  events?: HotEvent[];
+  topics?: Topic[];
+  scanRuns?: typeof scanRun[];
+  report?: typeof latestReport;
+} = {}) {
+  return vi.fn((url: string, init?: RequestInit) => {
+    if (url === '/api/events') return Promise.resolve(eventResponse(events));
+    if (url === '/api/topics') return Promise.resolve(topicResponse(topics));
+    if (url === '/api/scans' && init?.method === 'POST') return Promise.resolve({ ok: true });
+    if (url === '/api/scans') return Promise.resolve(scanRunsResponse(scanRuns));
+    if (url === '/api/reports/latest') return Promise.resolve(latestReportResponse(report));
+    throw new Error(`Unexpected URL: ${url}`);
+  });
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -116,6 +167,8 @@ describe('App', () => {
     const fetchMock = vi.fn((url: string) => {
       if (url === '/api/events') return Promise.resolve(eventResponse([]));
       if (url === '/api/topics') return Promise.resolve(topicResponse([]));
+      if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
+      if (url === '/api/reports/latest') return Promise.resolve(latestReportResponse());
       throw new Error(`Unexpected URL: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -127,11 +180,7 @@ describe('App', () => {
   });
 
   it('switches between Task 14 tabs and exposes the active nav state', async () => {
-    const fetchMock = vi.fn((url: string) => {
-      if (url === '/api/events') return Promise.resolve(eventResponse([]));
-      if (url === '/api/topics') return Promise.resolve(topicResponse([topic]));
-      throw new Error(`Unexpected URL: ${url}`);
-    });
+    const fetchMock = appFetchMock({ topics: [topic], scanRuns: [scanRun], report: latestReport });
     vi.stubGlobal('fetch', fetchMock);
 
     render(<App />);
@@ -154,23 +203,39 @@ describe('App', () => {
     expect(scansTab).toHaveAttribute('aria-pressed', 'true');
     expect(settingsTab).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('heading', { name: '扫描记录' })).toBeInTheDocument();
-    expect(screen.getByText('暂无扫描记录')).toBeInTheDocument();
+    expect(screen.getByText('候选：8')).toBeInTheDocument();
+    expect(screen.getByText('事件：3')).toBeInTheDocument();
+    expect(screen.queryByText('暂无扫描记录')).not.toBeInTheDocument();
 
     fireEvent.click(reportsTab);
     expect(reportsTab).toHaveAttribute('aria-pressed', 'true');
     expect(scansTab).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('heading', { name: '汇总报告' })).toBeInTheDocument();
-    expect(screen.getByText('暂无报告')).toBeInTheDocument();
+    expect(screen.getByText('AI 热点汇总｜2026-05-03')).toBeInTheDocument();
+    expect(screen.getByText(/OpenAI 发布新模型/)).toBeInTheDocument();
+    expect(screen.queryByText('暂无报告')).not.toBeInTheDocument();
   });
 
   it('keeps the newest event request when scans finish before initial loading', async () => {
     const initialEvents = deferred<ReturnType<typeof eventResponse>>();
     let eventRequestCount = 0;
+    let scanRunRequestCount = 0;
     const staleEvent: HotEvent = { ...event, id: 'event_stale', title: '过期旧热点' };
     const freshEvent: HotEvent = { ...event, id: 'event_fresh', title: '扫描新热点' };
-    const fetchMock = vi.fn((url: string) => {
-      if (url === '/api/scans') return Promise.resolve({ ok: true });
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === '/api/scans' && init?.method === 'POST') return Promise.resolve({ ok: true });
+      if (url === '/api/scans') {
+        scanRunRequestCount += 1;
+        return Promise.resolve(
+          scanRunsResponse(
+            scanRunRequestCount === 1
+              ? []
+              : [{ ...scanRun, id: 'scan_fresh', candidateCount: 12, eventCount: 4 }],
+          ),
+        );
+      }
       if (url === '/api/topics') return Promise.resolve(topicResponse([]));
+      if (url === '/api/reports/latest') return Promise.resolve(latestReportResponse());
       if (url !== '/api/events') throw new Error(`Unexpected URL: ${url}`);
       eventRequestCount += 1;
       if (eventRequestCount === 1) return initialEvents.promise;
@@ -189,13 +254,19 @@ describe('App', () => {
 
     expect(screen.getByText('扫描新热点')).toBeInTheDocument();
     expect(screen.queryByText('过期旧热点')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '扫描记录' }));
+    expect(screen.getByText('候选：12')).toBeInTheDocument();
+    expect(screen.getByText('事件：4')).toBeInTheDocument();
   });
 
   it('does not trigger duplicate scans while a scan is already in flight', async () => {
     const scanRequest = deferred<{ ok: true }>();
-    const fetchMock = vi.fn((url: string) => {
-      if (url === '/api/scans') return scanRequest.promise;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === '/api/scans' && init?.method === 'POST') return scanRequest.promise;
+      if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
       if (url === '/api/topics') return Promise.resolve(topicResponse([]));
+      if (url === '/api/reports/latest') return Promise.resolve(latestReportResponse());
       if (url !== '/api/events') throw new Error(`Unexpected URL: ${url}`);
       return Promise.resolve(eventResponse([]));
     });
@@ -210,7 +281,9 @@ describe('App', () => {
       scanButton.click();
     });
 
-    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/scans')).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([url, init]) => url === '/api/scans' && init?.method === 'POST')).toHaveLength(
+      1,
+    );
 
     await act(async () => {
       scanRequest.resolve({ ok: true });

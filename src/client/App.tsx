@@ -4,6 +4,8 @@ import {
   createKeyword as createKeywordRequest,
   createTopic as createTopicRequest,
   fetchEvents,
+  fetchLatestReport,
+  fetchScanRuns,
   fetchTopics,
   triggerScan,
 } from './api';
@@ -12,6 +14,7 @@ import { ReportsPanel } from './components/ReportsPanel';
 import { ScanRunsPanel } from './components/ScanRunsPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { StatusPanel } from './components/StatusPanel';
+import type { LatestReport, ScanRun } from './api';
 import type { HotEvent, Topic } from '../shared/types';
 
 type ActiveTab = 'feed' | 'settings' | 'scans' | 'reports';
@@ -33,6 +36,8 @@ function formatLastUpdated(date: Date) {
 export function App() {
   const [events, setEvents] = useState<HotEvent[]>([]);
   const [topics, setTopics] = useState<Topic[]>([]);
+  const [scanRuns, setScanRuns] = useState<ScanRun[]>([]);
+  const [latestReport, setLatestReport] = useState<LatestReport | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -40,6 +45,8 @@ export function App() {
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState('尚未同步');
   const latestEventsRequestId = useRef(0);
   const latestTopicsRequestId = useRef(0);
+  const latestScanRunsRequestId = useRef(0);
+  const latestReportRequestId = useRef(0);
   const scanInFlightRef = useRef(false);
 
   const loadEvents = useCallback(async () => {
@@ -73,10 +80,38 @@ export function App() {
     }
   }, []);
 
+  const loadScanRuns = useCallback(async () => {
+    const requestId = latestScanRunsRequestId.current + 1;
+    latestScanRunsRequestId.current = requestId;
+    try {
+      const nextScanRuns = await fetchScanRuns();
+      if (requestId !== latestScanRunsRequestId.current) return;
+      setScanRuns(nextScanRuns);
+    } catch (loadError) {
+      if (requestId !== latestScanRunsRequestId.current) return;
+      setError(loadError instanceof Error ? loadError.message : '扫描记录加载失败');
+    }
+  }, []);
+
+  const loadLatestReport = useCallback(async () => {
+    const requestId = latestReportRequestId.current + 1;
+    latestReportRequestId.current = requestId;
+    try {
+      const nextReport = await fetchLatestReport();
+      if (requestId !== latestReportRequestId.current) return;
+      setLatestReport(nextReport);
+    } catch (loadError) {
+      if (requestId !== latestReportRequestId.current) return;
+      setError(loadError instanceof Error ? loadError.message : '汇总报告加载失败');
+    }
+  }, []);
+
   useEffect(() => {
     void loadEvents();
     void loadTopics();
-  }, [loadEvents, loadTopics]);
+    void loadScanRuns();
+    void loadLatestReport();
+  }, [loadEvents, loadLatestReport, loadScanRuns, loadTopics]);
 
   async function handleScan() {
     if (scanning || scanInFlightRef.current) return;
@@ -85,7 +120,7 @@ export function App() {
     setError(null);
     try {
       await triggerScan();
-      await loadEvents();
+      await Promise.all([loadEvents(), loadScanRuns(), loadLatestReport()]);
     } catch (scanError) {
       setError(scanError instanceof Error ? scanError.message : '扫描触发失败');
     } finally {
@@ -125,8 +160,8 @@ export function App() {
       );
     }
 
-    if (activeTab === 'scans') return <ScanRunsPanel runs={[]} />;
-    if (activeTab === 'reports') return <ReportsPanel reports={[]} />;
+    if (activeTab === 'scans') return <ScanRunsPanel runs={scanRuns} />;
+    if (activeTab === 'reports') return <ReportsPanel reports={latestReport ? [latestReport] : []} />;
     return <EventFeed events={events} loading={loading} />;
   }
 

@@ -1,7 +1,71 @@
 import type { HotEvent, Keyword, Topic } from '../shared/types';
 
+export interface ScanRun {
+  id: string;
+  status: string;
+  startedAt?: string;
+  finishedAt?: string;
+  candidateCount: number;
+  eventCount: number;
+  notificationCount?: number;
+  errorMessage?: string;
+}
+
+export interface LatestReport {
+  id: string;
+  title: string;
+  body: string;
+  createdAt?: string;
+}
+
+function isRecord(data: unknown): data is Record<string, unknown> {
+  return typeof data === 'object' && data !== null;
+}
+
 function isEventsResponse(data: unknown): data is { items: HotEvent[] } {
   return typeof data === 'object' && data !== null && Array.isArray((data as { items?: unknown }).items);
+}
+
+function isFiniteNumber(data: unknown): data is number {
+  return typeof data === 'number' && Number.isFinite(data);
+}
+
+function isOptionalString(data: unknown): data is string | undefined {
+  return data === undefined || typeof data === 'string';
+}
+
+function isOptionalNumber(data: unknown): data is number | undefined {
+  return data === undefined || isFiniteNumber(data);
+}
+
+function isScanRun(data: unknown): data is ScanRun {
+  if (!isRecord(data)) return false;
+
+  return (
+    typeof data.id === 'string' &&
+    typeof data.status === 'string' &&
+    isOptionalString(data.startedAt) &&
+    isOptionalString(data.finishedAt) &&
+    isFiniteNumber(data.candidateCount) &&
+    isFiniteNumber(data.eventCount) &&
+    isOptionalNumber(data.notificationCount) &&
+    isOptionalString(data.errorMessage)
+  );
+}
+
+function isScanRunsResponse(data: unknown): data is { items: ScanRun[] } {
+  return isRecord(data) && Array.isArray(data.items) && data.items.every(isScanRun);
+}
+
+function isLatestReport(data: unknown): data is LatestReport {
+  if (!isRecord(data)) return false;
+
+  return (
+    typeof data.id === 'string' &&
+    typeof data.title === 'string' &&
+    typeof data.body === 'string' &&
+    isOptionalString(data.createdAt)
+  );
 }
 
 function isTopic(data: unknown): data is Topic {
@@ -83,5 +147,29 @@ export async function triggerScan(): Promise<void> {
     if (!response.ok) throw new Error('扫描触发失败');
   } catch {
     throw new Error('扫描触发失败');
+  }
+}
+
+export async function fetchScanRuns(): Promise<ScanRun[]> {
+  try {
+    const response = await fetch('/api/scans');
+    if (!response.ok) throw new Error('扫描记录加载失败');
+    const data = (await response.json()) as unknown;
+    if (!isScanRunsResponse(data)) throw new Error('扫描记录加载失败');
+    return data.items;
+  } catch {
+    throw new Error('扫描记录加载失败');
+  }
+}
+
+export async function fetchLatestReport(): Promise<LatestReport> {
+  try {
+    const response = await fetch('/api/reports/latest');
+    if (!response.ok) throw new Error('汇总报告加载失败');
+    const data = (await response.json()) as unknown;
+    if (!isLatestReport(data)) throw new Error('汇总报告加载失败');
+    return data;
+  } catch {
+    throw new Error('汇总报告加载失败');
   }
 }

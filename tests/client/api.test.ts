@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createKeyword, createTopic, fetchEvents, fetchTopics, triggerScan } from '../../src/client/api';
+import {
+  createKeyword,
+  createTopic,
+  fetchEvents,
+  fetchLatestReport,
+  fetchScanRuns,
+  fetchTopics,
+  triggerScan,
+} from '../../src/client/api';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -114,6 +122,95 @@ describe('client api', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
 
     await expect(triggerScan()).rejects.toThrow('扫描触发失败');
+  });
+
+  it('returns scan runs from a valid response', async () => {
+    const items = [
+      {
+        id: 'scan_1',
+        status: 'success',
+        startedAt: '2026-05-03T00:00:00.000Z',
+        finishedAt: '2026-05-03T00:05:00.000Z',
+        candidateCount: 8,
+        eventCount: 3,
+        notificationCount: 1,
+        errorMessage: '',
+      },
+    ];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ items }),
+      }),
+    );
+
+    await expect(fetchScanRuns()).resolves.toBe(items);
+  });
+
+  it('wraps scan run HTTP failures with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+      }),
+    );
+
+    await expect(fetchScanRuns()).rejects.toThrow('扫描记录加载失败');
+  });
+
+  it('rejects malformed scan run responses with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ items: [{ id: 'scan_1', candidateCount: '8' }] }),
+      }),
+    );
+
+    await expect(fetchScanRuns()).rejects.toThrow('扫描记录加载失败');
+  });
+
+  it('returns the latest report from a valid response', async () => {
+    const report = {
+      id: 'report_latest',
+      title: 'AI 热点汇总｜2026-05-03',
+      body: '1. OpenAI 发布新模型',
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue(report),
+      }),
+    );
+
+    await expect(fetchLatestReport()).resolves.toBe(report);
+  });
+
+  it('wraps latest report HTTP failures with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+      }),
+    );
+
+    await expect(fetchLatestReport()).rejects.toThrow('汇总报告加载失败');
+  });
+
+  it('rejects malformed latest report responses with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ id: 'report_latest', title: 'AI 热点汇总' }),
+      }),
+    );
+
+    await expect(fetchLatestReport()).rejects.toThrow('汇总报告加载失败');
   });
 
   it('returns topics from a valid response', async () => {
