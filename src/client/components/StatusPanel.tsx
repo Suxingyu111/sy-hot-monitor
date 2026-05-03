@@ -1,4 +1,4 @@
-import { Clock3, DatabaseZap, Radar, RotateCw } from 'lucide-react';
+import { Clock3, DatabaseZap, ListFilter, MailCheck, Radar, RotateCw, ShieldX } from 'lucide-react';
 
 interface StatusPanelProps {
   eventCount: number;
@@ -38,6 +38,33 @@ export function StatusPanel({
           <strong>{lastUpdatedLabel}</strong>
         </div>
       </div>
+
+      <section className="policy-panel" aria-label="基本通知策略状态">
+        <span className="policy-panel__title">基本通知策略</span>
+        <ul className="policy-list">
+          <li className="policy-signal policy-signal--mail">
+            <MailCheck aria-hidden="true" size={17} />
+            <div>
+              <strong>高可信事件</strong>
+              <span>邮件通知</span>
+            </div>
+          </li>
+          <li className="policy-signal policy-signal--digest">
+            <ListFilter aria-hidden="true" size={17} />
+            <div>
+              <strong>中等信号</strong>
+              <span>信息流/汇总</span>
+            </div>
+          </li>
+          <li className="policy-signal policy-signal--silent">
+            <ShieldX aria-hidden="true" size={17} />
+            <div>
+              <strong>假冒高风险</strong>
+              <span>静默过滤</span>
+            </div>
+          </li>
+        </ul>
+      </section>
 
       <button className="scan-button" disabled={scanning} onClick={onScan} type="button">
         <RotateCw aria-hidden="true" className={scanning ? 'icon-spin' : undefined} size={18} />

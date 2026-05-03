@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { EventFeed } from '../../src/client/components/EventFeed';
+import { StatusPanel } from '../../src/client/components/StatusPanel';
 import type { HotEvent } from '../../src/shared/types';
 
 const event: HotEvent = {
@@ -36,6 +37,15 @@ describe('EventFeed', () => {
 
     expect(screen.getByText('OpenAI 发布新模型')).toBeInTheDocument();
     expect(screen.getByText('可信度：high')).toBeInTheDocument();
+    expect(screen.getByText('邮件通知')).toBeInTheDocument();
+  });
+});
+
+describe('StatusPanel', () => {
+  it('renders baseline notification policy signals', () => {
+    render(<StatusPanel eventCount={1} onScan={() => undefined} />);
+
+    expect(screen.getByText('高可信事件')).toBeInTheDocument();
     expect(screen.getByText('邮件通知')).toBeInTheDocument();
   });
 });

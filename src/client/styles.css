@@ -124,7 +124,8 @@ p {
 .signal-pill,
 .status-panel__kicker,
 .deck-status,
-.status-metric__label {
+.status-metric__label,
+.policy-panel__title {
   font-family: "Fira Code", ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -255,6 +256,7 @@ p {
 .signal-code,
 .status-panel__kicker,
 .status-metric,
+.policy-signal,
 .scan-button {
   display: flex;
   align-items: center;
@@ -506,12 +508,76 @@ p {
   overflow-wrap: anywhere;
 }
 
+.policy-panel {
+  border-bottom: 1px solid rgba(46, 53, 64, 0.72);
+  padding: var(--space-md) 0;
+}
+
+.policy-panel__title {
+  display: block;
+  margin-bottom: 10px;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.policy-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.policy-signal {
+  min-width: 0;
+  gap: 10px;
+  border-left: 2px solid rgba(57, 213, 255, 0.46);
+  padding-left: 10px;
+}
+
+.policy-signal > div {
+  min-width: 0;
+}
+
+.policy-signal strong,
+.policy-signal span {
+  display: block;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.policy-signal strong {
+  color: var(--color-on-primary);
+  font-size: 13px;
+}
+
+.policy-signal span {
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.policy-signal--mail {
+  border-left-color: var(--color-verified);
+  color: var(--color-verified);
+}
+
+.policy-signal--digest {
+  border-left-color: var(--color-ring);
+  color: var(--color-ring);
+}
+
+.policy-signal--silent {
+  border-left-color: var(--color-watching);
+  color: var(--color-watching);
+}
+
 .scan-button {
   justify-content: center;
   width: 100%;
   min-height: 44px;
   gap: var(--space-sm);
-  margin-top: var(--space-lg);
+  margin-top: var(--space-md);
   border: 1px solid rgba(255, 79, 163, 0.76);
   border-radius: var(--radius-panel);
   background: var(--color-accent);
