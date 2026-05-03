@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
-import { getServerConfig } from './config/env.js';
+import { getServerConfig, loadDotenv } from './config/env.js';
 
+loadDotenv();
 const config = getServerConfig();
 const app = createApp();
 

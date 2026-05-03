@@ -1,7 +1,5 @@
 import dotenv from 'dotenv';
 
-dotenv.config();
-
 export interface ServerConfig {
   port: number;
   databasePath: string;
@@ -29,6 +27,10 @@ export interface ServerConfig {
   };
 }
 
+export function loadDotenv(): void {
+  dotenv.config();
+}
+
 function numberFromEnv(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
@@ -40,9 +42,11 @@ function numberFromEnv(name: string, fallback: number): number {
 }
 
 function booleanFromEnv(name: string, fallback: boolean): boolean {
-  const raw = process.env[name];
+  const raw = process.env[name]?.trim().toLowerCase();
   if (!raw) return fallback;
-  return raw === 'true';
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  throw new Error(`${name} 必须是 true 或 false`);
 }
 
 function optionalEnv(name: string): string | undefined {

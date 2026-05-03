@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getServerConfig } from '../../../src/server/config/env';
+
+async function loadConfigModule() {
+  return import('../../../src/server/config/env');
+}
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.resetModules();
+  vi.restoreAllMocks();
+  vi.doUnmock('dotenv');
 });
 
 function clearConfigEnv(): void {
@@ -28,7 +34,22 @@ function clearConfigEnv(): void {
 }
 
 describe('getServerConfig', () => {
-  it('parses configured providers without exposing secrets', () => {
+  it('does not load dotenv as an import side effect', async () => {
+    const config = vi.fn();
+    vi.doMock('dotenv', () => ({
+      default: { config },
+    }));
+
+    const { loadDotenv } = await loadConfigModule();
+
+    expect(config).not.toHaveBeenCalled();
+
+    loadDotenv();
+
+    expect(config).toHaveBeenCalledTimes(1);
+  });
+
+  it('parses configured providers without exposing secrets', async () => {
     vi.stubEnv('PORT', '4000');
     vi.stubEnv('DATABASE_PATH', './data/test.db');
     vi.stubEnv('SCAN_INTERVAL_MINUTES', '90');
@@ -43,6 +64,7 @@ describe('getServerConfig', () => {
     vi.stubEnv('MAIL_FROM', 'AI Hot Monitor <sender@example.com>');
     vi.stubEnv('MAIL_TO', 'reader@example.com');
 
+    const { getServerConfig } = await loadConfigModule();
     const config = getServerConfig();
 
     expect(config.port).toBe(4000);
@@ -57,11 +79,20 @@ describe('getServerConfig', () => {
       openRouterConfigured: true,
       smtpConfigured: true,
     });
+    expect(Object.keys(config.status)).toEqual([
+      'tavilyConfigured',
+      'openRouterConfigured',
+      'smtpConfigured',
+    ]);
+    expect(JSON.stringify(config.status)).not.toContain('tvly-test');
+    expect(JSON.stringify(config.status)).not.toContain('or-test');
+    expect(JSON.stringify(config.status)).not.toContain('smtp-pass');
   });
 
-  it('uses safe local defaults when optional env values are missing', () => {
+  it('uses safe local defaults when optional env values are missing', async () => {
     clearConfigEnv();
 
+    const { getServerConfig } = await loadConfigModule();
     const config = getServerConfig();
 
     expect(config.port).toBe(3001);
@@ -72,5 +103,34 @@ describe('getServerConfig', () => {
       openRouterConfigured: false,
       smtpConfigured: false,
     });
+  });
+
+  it('parses SMTP_SECURE=true as true', async () => {
+    clearConfigEnv();
+    vi.stubEnv('SMTP_SECURE', 'true');
+
+    const { getServerConfig } = await loadConfigModule();
+    const config = getServerConfig();
+
+    expect(config.smtp.secure).toBe(true);
+  });
+
+  it('parses SMTP_SECURE=FALSE as false', async () => {
+    clearConfigEnv();
+    vi.stubEnv('SMTP_SECURE', 'FALSE');
+
+    const { getServerConfig } = await loadConfigModule();
+    const config = getServerConfig();
+
+    expect(config.smtp.secure).toBe(false);
+  });
+
+  it('rejects invalid SMTP_SECURE values', async () => {
+    clearConfigEnv();
+    vi.stubEnv('SMTP_SECURE', 'treu');
+
+    const { getServerConfig } = await loadConfigModule();
+
+    expect(() => getServerConfig()).toThrow(/SMTP_SECURE/);
   });
 });
