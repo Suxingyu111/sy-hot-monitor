@@ -42,6 +42,99 @@ describe('tavily collector', () => {
       sourceType: 'search',
     });
   });
+
+  it('prefers Tavily raw content when available', async () => {
+    const search = vi.fn().mockResolvedValue({
+      results: [
+        {
+          title: 'OpenAI release notes',
+          url: 'https://openai.com/news/release-notes',
+          content: 'Short snippet',
+          rawContent: '# Full release notes',
+          score: 0.8,
+        },
+      ],
+    });
+
+    const collector = createTavilyCollector({ search });
+
+    const candidates = await collector.collect({
+      topic: { id: 'topic_1', name: 'AI 大模型', keywords: ['OpenAI'] },
+      days: 3,
+    });
+
+    expect(candidates[0].content).toBe('# Full release notes');
+  });
+
+  it('filters Tavily results missing a title or URL', async () => {
+    const search = vi.fn().mockResolvedValue({
+      results: [
+        {
+          title: 'No URL',
+          content: 'Missing URL',
+        },
+        {
+          url: 'https://example.com/no-title',
+          content: 'Missing title',
+        },
+        {
+          title: 'Complete result',
+          url: 'https://example.com/complete',
+          content: 'Complete content',
+        },
+      ],
+    });
+
+    const collector = createTavilyCollector({ search });
+
+    const candidates = await collector.collect({
+      topic: { id: 'topic_1', name: 'AI 大模型', keywords: ['OpenAI'] },
+      days: 3,
+    });
+
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({
+      title: 'Complete result',
+      url: 'https://example.com/complete',
+    });
+  });
+
+  it('returns no candidates when Tavily results is missing or malformed', async () => {
+    const search = vi
+      .fn()
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ results: { title: 'Not an array' } });
+    const collector = createTavilyCollector({ search });
+    const input = {
+      topic: { id: 'topic_1', name: 'AI 大模型', keywords: ['OpenAI'] },
+      days: 3,
+    };
+
+    await expect(collector.collect(input)).resolves.toEqual([]);
+    await expect(collector.collect(input)).resolves.toEqual([]);
+  });
+
+  it('defaults non-finite Tavily scores to zero', async () => {
+    const search = vi.fn().mockResolvedValue({
+      results: [
+        {
+          title: 'OpenAI release notes',
+          url: 'https://openai.com/news/release-notes',
+          content: 'Release notes',
+          score: 'not-a-score',
+        },
+      ],
+    });
+
+    const collector = createTavilyCollector({ search });
+
+    const candidates = await collector.collect({
+      topic: { id: 'topic_1', name: 'AI 大模型', keywords: ['OpenAI'] },
+      days: 3,
+    });
+
+    expect(candidates[0].score).toBe(0);
+  });
 });
 
 describe('raw items repository', () => {
@@ -85,6 +178,24 @@ describe('raw items repository', () => {
           raw_json: JSON.stringify({ provider: 'tavily' }),
         }),
       ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('returns an empty array when there are no raw candidates', () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItems = createRawItemsRepository(db);
+
+      expect(rawItems.saveMany([])).toEqual([]);
+      expect(db.prepare('SELECT COUNT(*) AS count FROM raw_items').get()).toEqual(
+        {
+          count: 0,
+        },
+      );
     } finally {
       db.close();
     }

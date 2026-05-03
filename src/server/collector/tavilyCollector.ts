@@ -7,7 +7,8 @@ interface TavilyResult {
   title?: string;
   url?: string;
   content?: string;
-  score?: number;
+  rawContent?: string;
+  score?: unknown;
   publishedDate?: string;
 }
 
@@ -15,7 +16,7 @@ export interface TavilyClientLike {
   search(
     query: string,
     options: Record<string, unknown>,
-  ): Promise<{ results: TavilyResult[] }>;
+  ): Promise<{ results?: unknown }>;
 }
 
 export function createTavilyClient(apiKey: string): TavilyClientLike {
@@ -37,19 +38,27 @@ export function createTavilyCollector(client: TavilyClientLike): Collector {
       });
 
       const collectedAt = nowIso();
-      return response.results
+      const results = Array.isArray(response.results)
+        ? (response.results as TavilyResult[])
+        : [];
+
+      return results
         .filter((result) => result.url && result.title)
-        .map((result) => ({
-          topicId: input.topic.id,
-          sourceType: 'search',
-          url: String(result.url),
-          title: String(result.title),
-          content: String(result.content ?? ''),
-          publishedAt: result.publishedDate,
-          collectedAt,
-          score: Number(result.score ?? 0),
-          rawJson: result as Record<string, unknown>,
-        }));
+        .map((result) => {
+          const score = Number(result.score ?? 0);
+
+          return {
+            topicId: input.topic.id,
+            sourceType: 'search',
+            url: String(result.url),
+            title: String(result.title),
+            content: String(result.rawContent ?? result.content ?? ''),
+            publishedAt: result.publishedDate,
+            collectedAt,
+            score: Number.isFinite(score) ? score : 0,
+            rawJson: result as Record<string, unknown>,
+          };
+        });
     },
   };
 }
