@@ -21,6 +21,10 @@ export function canonicalizeUrl(rawUrl: string): string {
   const url = new URL(rawUrl);
   url.hash = '';
 
+  if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
+    url.pathname = url.pathname.slice(0, -1);
+  }
+
   for (const param of Array.from(url.searchParams.keys())) {
     if (trackingParams.has(param.toLowerCase())) {
       url.searchParams.delete(param);
@@ -28,8 +32,7 @@ export function canonicalizeUrl(rawUrl: string): string {
   }
 
   url.searchParams.sort();
-  const normalized = url.toString();
-  return normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
+  return url.toString();
 }
 
 function titleFingerprint(title: string): string {

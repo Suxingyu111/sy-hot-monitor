@@ -18,6 +18,9 @@ describe('dedupe', () => {
     expect(canonicalizeUrl('https://example.com/a?utm_source=x&id=1#section')).toBe(
       'https://example.com/a?id=1',
     );
+    expect(canonicalizeUrl('https://example.com/a/?id=1&utm_source=x')).toBe(
+      'https://example.com/a?id=1',
+    );
   });
 
   it('groups candidates by canonical url and normalized title', () => {
