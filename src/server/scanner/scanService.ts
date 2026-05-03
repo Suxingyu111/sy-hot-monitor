@@ -6,7 +6,10 @@ import type {
 } from '../analysis/openRouterAnalyzer.js';
 import type { RawCandidate } from '../../shared/types.js';
 import type { AppDatabase } from '../storage/database.js';
-import { createEventsRepository } from '../storage/eventsRepository.js';
+import {
+  createEventsRepository,
+  type CreateEventInput,
+} from '../storage/eventsRepository.js';
 import { createKeywordsRepository } from '../storage/keywordsRepository.js';
 import { createRawItemsRepository } from '../storage/rawItemsRepository.js';
 import {
@@ -83,7 +86,7 @@ export function createScanService({
           savedCandidates.push(...rawItems.saveMany(candidatesForTopic));
         }
 
-        let eventCount = 0;
+        const eventInputs: CreateEventInput[] = [];
 
         for (const group of groupCandidates(savedCandidates)) {
           const topicId = group.items[0]?.topicId;
@@ -94,11 +97,11 @@ export function createScanService({
             items: group.items,
           });
 
-          if (analysis.notificationLevel === 'none' && !analysis.isRelevant) {
+          if (!analysis.isRelevant) {
             continue;
           }
 
-          events.createEvent({
+          eventInputs.push({
             topicId,
             title: group.title,
             summary: analysis.summary,
@@ -119,14 +122,17 @@ export function createScanService({
               groupKey: group.key,
             },
           });
-          eventCount += 1;
+        }
+
+        for (const eventInput of eventInputs) {
+          events.createEvent(eventInput);
         }
 
         const notificationCount = await notifier.notifyImmediateEvents();
 
         return scanRuns.finish(scanRun.id, {
           candidateCount: savedCandidates.length,
-          eventCount,
+          eventCount: eventInputs.length,
           notificationCount,
         });
       } catch (error) {

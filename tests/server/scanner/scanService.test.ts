@@ -4,6 +4,7 @@ import {
   createDatabase,
   migrateDatabase,
 } from '../../../src/server/storage/database';
+import { createEventsRepository } from '../../../src/server/storage/eventsRepository';
 import { createKeywordsRepository } from '../../../src/server/storage/keywordsRepository';
 import { createTopicsRepository } from '../../../src/server/storage/topicsRepository';
 
@@ -64,6 +65,145 @@ describe('scan service', () => {
       expect(result.candidateCount).toBe(1);
       expect(result.eventCount).toBe(1);
       expect(result.notificationCount).toBe(1);
+
+      const event = createEventsRepository(db).list({ limit: 10 })[0];
+      expect(event.evidence[0]?.rawItemId).toMatch(/^raw_/);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('does not store partial events when a later group analysis fails', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const topic = createTopicsRepository(db).create({
+        name: 'AI 编程',
+        description: 'coding tools',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'Cursor',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue([
+          {
+            topicId: topic.id,
+            sourceType: 'search',
+            url: 'https://example.com/cursor-agent',
+            title: 'Cursor ships new agent mode',
+            content: 'Release details',
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.9,
+            rawJson: {},
+          },
+          {
+            topicId: topic.id,
+            sourceType: 'search',
+            url: 'https://example.com/cursor-pricing',
+            title: 'Cursor changes team pricing',
+            content: 'Pricing details',
+            collectedAt: '2026-05-03T00:01:00.000Z',
+            score: 0.8,
+            rawJson: {},
+          },
+        ]),
+      };
+      const analyzer = {
+        analyze: vi
+          .fn()
+          .mockResolvedValueOnce({
+            isRelevant: true,
+            eventType: 'product_update',
+            confidence: 'high',
+            heatScore: 90,
+            spoofRisk: 'low',
+            shouldNotify: true,
+            notificationLevel: 'immediate',
+            summary: 'Cursor 发布新 Agent 能力。',
+            evidence: ['搜索结果显示发布信息'],
+          })
+          .mockRejectedValueOnce(new Error('analysis failed')),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(0),
+      };
+
+      const service = createScanService({ db, collector, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('failed');
+      expect(createEventsRepository(db).list({ limit: 10 })).toEqual([]);
+      expect(notifier.notifyImmediateEvents).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('skips irrelevant analyses even when notification level is immediate', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const topic = createTopicsRepository(db).create({
+        name: 'AI 编程',
+        description: 'coding tools',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'Cursor',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue([
+          {
+            topicId: topic.id,
+            sourceType: 'search',
+            url: 'https://example.com/unrelated',
+            title: 'Unrelated tool launches a feature',
+            content: 'Not about Cursor',
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.7,
+            rawJson: {},
+          },
+        ]),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: false,
+          eventType: 'product_update',
+          confidence: 'high',
+          heatScore: 95,
+          spoofRisk: 'low',
+          shouldNotify: true,
+          notificationLevel: 'immediate',
+          summary: '不相关内容。',
+          evidence: ['分析器异常给出了通知级别'],
+        }),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(0),
+      };
+
+      const service = createScanService({ db, collector, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(1);
+      expect(result.eventCount).toBe(0);
+      expect(result.notificationCount).toBe(0);
+      expect(notifier.notifyImmediateEvents).toHaveBeenCalledOnce();
+      expect(createEventsRepository(db).list({ limit: 10 })).toEqual([]);
     } finally {
       db.close();
     }
