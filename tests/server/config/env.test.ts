@@ -17,6 +17,7 @@ function clearConfigEnv(): void {
     'DATABASE_PATH',
     'SCAN_INTERVAL_MINUTES',
     'TAVILY_API_KEY',
+    'GITHUB_TOKEN',
     'OPENROUTER_API_KEY',
     'OPENROUTER_MODELS',
     'OPENROUTER_SITE_URL',
@@ -54,6 +55,7 @@ describe('getServerConfig', () => {
     vi.stubEnv('DATABASE_PATH', './data/test.db');
     vi.stubEnv('SCAN_INTERVAL_MINUTES', '90');
     vi.stubEnv('TAVILY_API_KEY', 'tvly-test');
+    vi.stubEnv('GITHUB_TOKEN', 'ghp_test');
     vi.stubEnv('OPENROUTER_API_KEY', 'or-test');
     vi.stubEnv('OPENROUTER_MODELS', 'anthropic/claude-sonnet-4.5,openai/gpt-5-mini');
     vi.stubEnv('SMTP_HOST', 'smtp.example.com');
@@ -76,15 +78,18 @@ describe('getServerConfig', () => {
     ]);
     expect(config.status).toEqual({
       tavilyConfigured: true,
+      githubConfigured: true,
       openRouterConfigured: true,
       smtpConfigured: true,
     });
     expect(Object.keys(config.status)).toEqual([
       'tavilyConfigured',
+      'githubConfigured',
       'openRouterConfigured',
       'smtpConfigured',
     ]);
     expect(JSON.stringify(config.status)).not.toContain('tvly-test');
+    expect(JSON.stringify(config.status)).not.toContain('ghp_test');
     expect(JSON.stringify(config.status)).not.toContain('or-test');
     expect(JSON.stringify(config.status)).not.toContain('smtp-pass');
   });
@@ -100,9 +105,24 @@ describe('getServerConfig', () => {
     expect(config.scanIntervalMinutes).toBe(120);
     expect(config.status).toEqual({
       tavilyConfigured: false,
+      githubConfigured: false,
       openRouterConfigured: false,
       smtpConfigured: false,
     });
+  });
+
+  it('reads optional GitHub token without exposing it in status', async () => {
+    clearConfigEnv();
+    vi.stubEnv('GITHUB_TOKEN', 'ghp_test');
+
+    const { getServerConfig } = await loadConfigModule();
+    const config = getServerConfig();
+
+    expect(config.github).toEqual({ token: 'ghp_test' });
+    expect(config.status).toEqual(expect.objectContaining({
+      githubConfigured: true,
+    }));
+    expect(JSON.stringify(config.status)).not.toContain('ghp_test');
   });
 
   it('parses SMTP_SECURE=true as true', async () => {

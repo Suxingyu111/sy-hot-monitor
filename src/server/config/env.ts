@@ -5,6 +5,7 @@ export interface ServerConfig {
   databasePath: string;
   scanIntervalMinutes: number;
   tavily: { apiKey?: string };
+  github: { token?: string };
   openRouter: {
     apiKey?: string;
     models: string[];
@@ -22,6 +23,7 @@ export interface ServerConfig {
   };
   status: {
     tavilyConfigured: boolean;
+    githubConfigured: boolean;
     openRouterConfigured: boolean;
     smtpConfigured: boolean;
   };
@@ -74,6 +76,7 @@ function parseModels(raw: string | undefined): string[] {
 
 export function getServerConfig(): ServerConfig {
   const tavilyApiKey = optionalEnv('TAVILY_API_KEY');
+  const githubToken = optionalEnv('GITHUB_TOKEN');
   const openRouterApiKey = optionalEnv('OPENROUTER_API_KEY');
   const smtpHost = optionalEnv('SMTP_HOST');
   const smtpUser = optionalEnv('SMTP_USER');
@@ -90,6 +93,7 @@ export function getServerConfig(): ServerConfig {
       min: 1,
     }),
     tavily: { apiKey: tavilyApiKey },
+    github: { token: githubToken },
     openRouter: {
       apiKey: openRouterApiKey,
       models: parseModels(process.env.OPENROUTER_MODELS),
@@ -107,6 +111,7 @@ export function getServerConfig(): ServerConfig {
     },
     status: {
       tavilyConfigured: Boolean(tavilyApiKey),
+      githubConfigured: Boolean(githubToken),
       openRouterConfigured: Boolean(openRouterApiKey),
       smtpConfigured,
     },
