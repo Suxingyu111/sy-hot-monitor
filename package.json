@@ -22,11 +22,12 @@
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.2.0",
-    "react": "^19.2.5",
-    "react-dom": "^19.2.5",
+    "fast-xml-parser": "^5.7.2",
+    "lucide-react": "^0.547.0",
     "nodemailer": "^7.0.10",
     "openai": "^6.9.1",
-    "lucide-react": "^0.547.0"
+    "react": "^19.2.5",
+    "react-dom": "^19.2.5"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",
