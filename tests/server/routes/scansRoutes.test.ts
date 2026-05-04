@@ -33,4 +33,30 @@ describe('scan routes', () => {
       db.close();
     }
   });
+
+  it('triggers scans without options for empty body or blank sourceId', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const runScan = vi
+        .fn()
+        .mockResolvedValue({ id: 'scan_1', status: 'success' });
+      const app = express();
+      app.use(express.json());
+      app.use('/api/scans', createScansRoutes(db, runScan));
+
+      const emptyBodyResponse = await request(app).post('/api/scans').send({});
+      expect(emptyBodyResponse.status).toBe(202);
+      expect(runScan).toHaveBeenNthCalledWith(1, undefined);
+
+      const blankSourceResponse = await request(app)
+        .post('/api/scans')
+        .send({ sourceId: '   ' });
+      expect(blankSourceResponse.status).toBe(202);
+      expect(runScan).toHaveBeenNthCalledWith(2, undefined);
+    } finally {
+      db.close();
+    }
+  });
 });

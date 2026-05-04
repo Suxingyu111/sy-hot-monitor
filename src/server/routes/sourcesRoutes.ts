@@ -57,6 +57,7 @@ export function createSourcesRoutes(db: AppDatabase) {
         ? undefined
         : parsePositiveInteger(body.scanIntervalMinutes, 60);
     const configJson = optionalJsonObject(body.configJson);
+    const enabled = body.enabled === undefined ? true : body.enabled;
 
     if (!name || !rawType || !url || !rawAuthorityLevel) {
       sendValidationError(res);
@@ -68,6 +69,7 @@ export function createSourcesRoutes(db: AppDatabase) {
       !platform ||
       !authorityLevel ||
       scanIntervalMinutes === undefined ||
+      typeof enabled !== 'boolean' ||
       (body.configJson !== undefined && configJson === undefined)
     ) {
       sendValidationError(res, validationMessages.invalid);
@@ -82,7 +84,7 @@ export function createSourcesRoutes(db: AppDatabase) {
       authorityLevel: authorityLevel as SourceConfig['authorityLevel'],
       scanIntervalMinutes,
       configJson,
-      enabled: body.enabled !== false,
+      enabled,
     });
 
     res.status(201).json(source);

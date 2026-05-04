@@ -305,6 +305,72 @@ describe('configuration routes', () => {
 
       expect(invalidConfigResponse.status).toBe(400);
       expect(invalidConfigResponse.body.error.code).toBe('VALIDATION_ERROR');
+
+      const invalidEnabledResponse = await request(app)
+        .post('/api/sources')
+        .send({
+          name: 'Tavily News',
+          type: 'search',
+          url: 'tavily://news',
+          authorityLevel: 'trusted',
+          enabled: 'false',
+        });
+
+      expect(invalidEnabledResponse.status).toBe(400);
+      expect(invalidEnabledResponse.body.error.code).toBe('VALIDATION_ERROR');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('returns 404 when patching a missing source', async () => {
+    const { app, db } = createTestApp();
+
+    try {
+      const response = await request(app)
+        .patch('/api/sources/source_missing')
+        .send({ enabled: false });
+
+      expect(response.status).toBe(404);
+      expect(response.body.error.code).toBe('NOT_FOUND');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps unspecified source fields unchanged when patching', async () => {
+    const { app, db } = createTestApp();
+
+    try {
+      const createResponse = await request(app)
+        .post('/api/sources')
+        .send({
+          name: 'HN New',
+          type: 'community',
+          platform: 'hacker_news',
+          url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
+          authorityLevel: 'community',
+          scanIntervalMinutes: 10,
+          configJson: { list: 'newstories', maxItems: 30 },
+          enabled: true,
+        });
+      expect(createResponse.status).toBe(201);
+
+      const patchResponse = await request(app)
+        .patch(`/api/sources/${createResponse.body.id}`)
+        .send({ enabled: false });
+
+      expect(patchResponse.status).toBe(200);
+      expect(patchResponse.body).toMatchObject({
+        name: 'HN New',
+        type: 'community',
+        platform: 'hacker_news',
+        url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 10,
+        configJson: { list: 'newstories', maxItems: 30 },
+        enabled: false,
+      });
     } finally {
       db.close();
     }

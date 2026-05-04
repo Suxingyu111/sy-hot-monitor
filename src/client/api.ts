@@ -37,9 +37,23 @@ export type UpdateSourceInput = Partial<
   >
 >;
 
-const sourceTypes = ['official', 'community', 'search'];
-const sourceAuthorityLevels = ['official', 'trusted', 'community'];
-const sourcePlatforms = ['rss', 'github', 'hacker_news', 'tavily', 'x'];
+const sourceTypes = [
+  'official',
+  'community',
+  'search',
+] as const satisfies readonly SourceConfig['type'][];
+const sourceAuthorityLevels = [
+  'official',
+  'trusted',
+  'community',
+] as const satisfies readonly SourceConfig['authorityLevel'][];
+const sourcePlatforms = [
+  'rss',
+  'github',
+  'hacker_news',
+  'tavily',
+  'x',
+] as const satisfies readonly SourceConfig['platform'][];
 
 function isRecord(data: unknown): data is Record<string, unknown> {
   return typeof data === 'object' && data !== null;
@@ -66,17 +80,26 @@ function isOptionalNumber(data: unknown): data is number | undefined {
 }
 
 function isSourceType(value: unknown): value is SourceConfig['type'] {
-  return typeof value === 'string' && sourceTypes.includes(value);
+  return (
+    typeof value === 'string' &&
+    sourceTypes.includes(value as SourceConfig['type'])
+  );
 }
 
 function isSourceAuthorityLevel(
   value: unknown,
 ): value is SourceConfig['authorityLevel'] {
-  return typeof value === 'string' && sourceAuthorityLevels.includes(value);
+  return (
+    typeof value === 'string' &&
+    sourceAuthorityLevels.includes(value as SourceConfig['authorityLevel'])
+  );
 }
 
 function isSourcePlatform(value: unknown): value is SourceConfig['platform'] {
-  return typeof value === 'string' && sourcePlatforms.includes(value);
+  return (
+    typeof value === 'string' &&
+    sourcePlatforms.includes(value as SourceConfig['platform'])
+  );
 }
 
 function isScanRun(data: unknown): data is ScanRun {
