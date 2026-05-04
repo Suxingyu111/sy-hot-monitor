@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SourceConfig } from '../../../src/shared/types';
 import { createTavilyCollector } from '../../../src/server/collector/tavilyCollector';
 import {
   createDatabase,
@@ -11,7 +12,29 @@ afterEach(() => {
 });
 
 describe('tavily collector', () => {
+  function createSource(configJson: Record<string, unknown> = {}): SourceConfig {
+    return {
+      id: 'source_tavily',
+      name: 'Tavily Official Domains',
+      type: 'search',
+      platform: 'tavily',
+      url: 'tavily://official-domains',
+      authorityLevel: 'trusted',
+      scanIntervalMinutes: 60,
+      configJson,
+      cursorJson: {},
+      errorCount: 0,
+      lastErrorMessage: '',
+      enabled: true,
+      createdAt: '2026-05-04T00:00:00.000Z',
+      updatedAt: '2026-05-04T00:00:00.000Z',
+    };
+  }
+
   it('maps Tavily results into raw candidates', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-03T10:00:00.000Z'));
+
     const search = vi.fn().mockResolvedValue({
       results: [
         {
@@ -183,29 +206,14 @@ describe('tavily collector', () => {
     const collector = createTavilyCollector({ search });
 
     const result = await collector.collect({
-      source: {
-        id: 'source_tavily',
-        name: 'Tavily Official Domains',
-        type: 'search',
-        platform: 'tavily',
-        url: 'tavily://official-domains',
-        authorityLevel: 'trusted',
-        scanIntervalMinutes: 60,
-        configJson: {
-          queryTemplates: ['"{keyword}" release', '"{keyword}" changelog'],
-          includeDomains: ['openai.com'],
-          maxResults: 5,
-          topic: 'news',
-          searchDepth: 'basic',
-          windowHours: 2,
-        },
-        cursorJson: {},
-        errorCount: 0,
-        lastErrorMessage: '',
-        enabled: true,
-        createdAt: '2026-05-04T00:00:00.000Z',
-        updatedAt: '2026-05-04T00:00:00.000Z',
-      },
+      source: createSource({
+        queryTemplates: ['"{keyword}" release', '"{keyword}" changelog'],
+        includeDomains: ['openai.com'],
+        maxResults: 5,
+        topic: 'news',
+        searchDepth: 'basic',
+        windowHours: 2,
+      }),
       keyword: {
         id: 'keyword_1',
         value: 'OpenAI',
@@ -236,6 +244,231 @@ describe('tavily collector', () => {
       authorityLevel: 'trusted',
     });
     expect(result.nextCursor).toEqual({ lastQueryAt: '2026-05-04T00:00:00.000Z' });
+  });
+
+  it('returns empty source-aware result when keyword is missing', async () => {
+    const search = vi.fn();
+    const collector = createTavilyCollector({ search });
+
+    const result = await collector.collect({
+      source: createSource({
+        queryTemplates: ['"{keyword}" release'],
+      }),
+      now: new Date('2026-05-04T00:00:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(search).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      items: [],
+      nextCursor: { lastQueryAt: '2026-05-04T00:00:00.000Z' },
+    });
+  });
+
+  it('passes exclude domains and derived days to source-aware Tavily options', async () => {
+    const search = vi.fn().mockResolvedValue({ results: [] });
+    const collector = createTavilyCollector({ search });
+
+    await collector.collect({
+      source: createSource({
+        queryTemplates: ['"{keyword}" release'],
+        excludeDomains: ['spam.example', ' low.example '],
+        windowHours: 49,
+      }),
+      keyword: {
+        id: 'keyword_1',
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T00:00:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(search).toHaveBeenCalledWith(
+      '"OpenAI" release',
+      expect.objectContaining({
+        days: 3,
+        excludeDomains: ['spam.example', 'low.example'],
+      }),
+    );
+  });
+
+  it('deduplicates source-aware results by canonical URL across queries', async () => {
+    const search = vi
+      .fn()
+      .mockResolvedValueOnce({
+        results: [
+          {
+            title: 'OpenAI release notes',
+            url: 'https://openai.com/news/release-notes?utm_source=x#section',
+            content: 'Release notes',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            title: 'Different headline for the same page',
+            url: 'https://openai.com/news/release-notes/',
+            content: 'Duplicate release notes',
+          },
+        ],
+      });
+    const collector = createTavilyCollector({ search });
+
+    const result = await collector.collect({
+      source: createSource({
+        queryTemplates: ['"{keyword}" release', '"{keyword}" changelog'],
+      }),
+      keyword: {
+        id: 'keyword_1',
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T00:00:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].title).toBe('OpenAI release notes');
+  });
+
+  it('keeps successful source-aware query results when another query fails', async () => {
+    const search = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('temporary Tavily outage'))
+      .mockResolvedValueOnce({
+        results: [
+          {
+            title: 'OpenAI changelog',
+            url: 'https://openai.com/news/changelog',
+            content: 'Changelog',
+          },
+        ],
+      });
+    const collector = createTavilyCollector({ search });
+
+    const result = await collector.collect({
+      source: createSource({
+        queryTemplates: ['"{keyword}" release', '"{keyword}" changelog'],
+      }),
+      keyword: {
+        id: 'keyword_1',
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T00:00:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(result.items.map((item) => item.title)).toEqual(['OpenAI changelog']);
+  });
+
+  it('throws a clear source-aware error when all queries fail', async () => {
+    const search = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('first Tavily failure'))
+      .mockRejectedValueOnce(new Error('second Tavily failure'));
+    const collector = createTavilyCollector({ search });
+
+    await expect(
+      collector.collect({
+        source: createSource({
+          queryTemplates: ['"{keyword}" release', '"{keyword}" changelog'],
+        }),
+        keyword: {
+          id: 'keyword_1',
+          value: 'OpenAI',
+          matchMode: 'semantic',
+          enabled: true,
+          createdAt: '',
+          updatedAt: '',
+        },
+        now: new Date('2026-05-04T00:00:00.000Z'),
+        recentHours: 2,
+      }),
+    ).rejects.toThrow(/source_tavily.*2.*first Tavily failure/);
+  });
+
+  it('filters stale date-only source-aware results from the recent window', async () => {
+    const search = vi.fn().mockResolvedValue({
+      results: [
+        {
+          title: 'Yesterday date-only release',
+          url: 'https://example.com/yesterday',
+          content: 'Yesterday',
+          publishedDate: '2026-05-03',
+        },
+        {
+          title: 'Today date-only release',
+          url: 'https://example.com/today',
+          content: 'Today',
+          publishedDate: '2026-05-04',
+        },
+      ],
+    });
+    const collector = createTavilyCollector({ search });
+
+    const result = await collector.collect({
+      source: createSource({
+        queryTemplates: ['"{keyword}" release'],
+      }),
+      keyword: {
+        id: 'keyword_1',
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T12:00:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(result.items.map((item) => item.title)).toEqual(['Today date-only release']);
+  });
+
+  it('falls back invalid source-aware option enums to defaults', async () => {
+    const search = vi.fn().mockResolvedValue({ results: [] });
+    const collector = createTavilyCollector({ search });
+
+    await collector.collect({
+      source: createSource({
+        queryTemplates: ['"{keyword}" release'],
+        topic: 'sports',
+        searchDepth: 'deep',
+        includeRawContent: true,
+      }),
+      keyword: {
+        id: 'keyword_1',
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T00:00:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(search).toHaveBeenCalledWith(
+      '"OpenAI" release',
+      expect.objectContaining({
+        topic: 'news',
+        searchDepth: 'basic',
+        includeRawContent: 'markdown',
+      }),
+    );
   });
 });
 

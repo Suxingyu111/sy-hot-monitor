@@ -22,6 +22,11 @@ interface TavilyResult {
   publishedDate?: string;
 }
 
+interface QueryFailure {
+  query: string;
+  reason: string;
+}
+
 export interface TavilyClientLike {
   search(
     query: string,
@@ -44,11 +49,19 @@ function isWithinRecentWindow(
     return true;
   }
 
-  if (/^\d{4}-\d{2}-\d{2}$/.test(publishedDate.trim())) {
-    return true;
-  }
-
-  const publishedAt = Date.parse(publishedDate);
+  const trimmedDate = publishedDate.trim();
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmedDate);
+  const publishedAt = dateOnlyMatch
+    ? Date.UTC(
+        Number(dateOnlyMatch[1]),
+        Number(dateOnlyMatch[2]) - 1,
+        Number(dateOnlyMatch[3]),
+        23,
+        59,
+        59,
+        999,
+      )
+    : Date.parse(trimmedDate);
 
   if (!Number.isFinite(publishedAt)) {
     return true;
@@ -80,18 +93,39 @@ function renderQuery(template: string, keyword: string, recentHours: number): st
     .trim();
 }
 
-function stringConfig(value: unknown, fallback: string): string {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : fallback;
+function enumStringConfig(
+  value: unknown,
+  allowed: readonly string[],
+  fallback: string,
+): string {
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+
+  const trimmedValue = value.trim();
+  return allowed.includes(trimmedValue) ? trimmedValue : fallback;
 }
 
-function sourceSearchOptions(config: Record<string, unknown>): Record<string, unknown> {
+function includeRawContentConfig(value: unknown): false | 'markdown' | 'text' {
+  if (value === false || value === 'markdown' || value === 'text') {
+    return value;
+  }
+
+  return 'markdown';
+}
+
+function sourceSearchOptions(
+  config: Record<string, unknown>,
+  recentHours: number,
+): Record<string, unknown> {
   const includeDomains = stringArray(config.includeDomains);
   const excludeDomains = stringArray(config.excludeDomains);
   const options: Record<string, unknown> = {
-    topic: stringConfig(config.topic, 'news'),
-    searchDepth: stringConfig(config.searchDepth, 'basic'),
+    topic: enumStringConfig(config.topic, ['general', 'news', 'finance'], 'news'),
+    searchDepth: enumStringConfig(config.searchDepth, ['basic', 'advanced'], 'basic'),
+    days: Math.max(1, Math.ceil(recentHours / 24)),
     maxResults: positiveInteger(config.maxResults, 10),
-    includeRawContent: stringConfig(config.includeRawContent, 'markdown'),
+    includeRawContent: includeRawContentConfig(config.includeRawContent),
   };
 
   if (includeDomains.length > 0) {
@@ -107,15 +141,20 @@ function sourceSearchOptions(config: Record<string, unknown>): Record<string, un
 
 function dedupeKey(result: TavilyResult): string {
   const rawUrl = String(result.url ?? '');
-  let urlKey: string;
 
   try {
-    urlKey = canonicalizeUrl(rawUrl);
+    return canonicalizeUrl(rawUrl);
   } catch {
-    urlKey = rawUrl.trim().toLowerCase();
+    return rawUrl.trim().toLowerCase();
+  }
+}
+
+function errorSummary(error: unknown): string {
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return error.message.trim();
   }
 
-  return `${urlKey}:${String(result.title ?? '').trim().toLowerCase()}`;
+  return String(error);
 }
 
 export function createTavilyClient(apiKey: string): TavilyClientLike {
@@ -172,16 +211,28 @@ async function collectSourceAware(
     return { items: [], nextCursor: { lastQueryAt } };
   }
 
+  const keyword = input.keyword;
   const config = input.source.configJson;
   const recentHours = positiveInteger(config.windowHours, input.recentHours);
-  const options = sourceSearchOptions(config);
+  const options = sourceSearchOptions(config, recentHours);
   const collectedAt = input.now.toISOString();
   const seen = new Set<string>();
   const items: RawCandidate[] = [];
+  const failures: QueryFailure[] = [];
+  const queries = queryTemplates(config).map((template) =>
+    renderQuery(template, keyword.value, recentHours),
+  );
 
-  for (const template of queryTemplates(config)) {
-    const query = renderQuery(template, input.keyword.value, recentHours);
-    const response = await client.search(query, options);
+  for (const query of queries) {
+    let response: { results?: unknown };
+
+    try {
+      response = await client.search(query, options);
+    } catch (error) {
+      failures.push({ query, reason: errorSummary(error) });
+      continue;
+    }
+
     const results = Array.isArray(response.results)
       ? (response.results as TavilyResult[])
       : [];
@@ -216,11 +267,17 @@ async function collectSourceAware(
         score: Number.isFinite(score) ? score : 0,
         rawJson: {
           ...(result as Record<string, unknown>),
-          keywordId: input.keyword.id,
-          keywordValue: input.keyword.value,
+          keywordId: keyword.id,
+          keywordValue: keyword.value,
         },
       });
     }
+  }
+
+  if (failures.length === queries.length) {
+    throw new Error(
+      `Tavily source ${input.source.id} failed all ${failures.length} queries; first failure for "${failures[0]?.query ?? ''}": ${failures[0]?.reason ?? 'unknown error'}`,
+    );
   }
 
   return { items, nextCursor: { lastQueryAt } };
