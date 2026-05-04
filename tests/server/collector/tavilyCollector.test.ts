@@ -438,6 +438,49 @@ describe('tavily collector', () => {
     expect(result.items.map((item) => item.title)).toEqual(['Today date-only release']);
   });
 
+  it('filters yesterday date-only source-aware results near UTC midnight', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T00:30:00.000Z'));
+
+    const search = vi.fn().mockResolvedValue({
+      results: [
+        {
+          title: 'Yesterday midnight edge release',
+          url: 'https://example.com/yesterday-midnight',
+          content: 'Yesterday',
+          publishedDate: '2026-05-03',
+        },
+        {
+          title: 'Today midnight edge release',
+          url: 'https://example.com/today-midnight',
+          content: 'Today',
+          publishedDate: '2026-05-04',
+        },
+      ],
+    });
+    const collector = createTavilyCollector({ search });
+
+    const result = await collector.collect({
+      source: createSource({
+        queryTemplates: ['"{keyword}" release'],
+      }),
+      keyword: {
+        id: 'keyword_1',
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date(),
+      recentHours: 2,
+    });
+
+    expect(result.items.map((item) => item.title)).toEqual([
+      'Today midnight edge release',
+    ]);
+  });
+
   it('falls back invalid source-aware option enums to defaults', async () => {
     const search = vi.fn().mockResolvedValue({ results: [] });
     const collector = createTavilyCollector({ search });

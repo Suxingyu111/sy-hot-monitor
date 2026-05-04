@@ -51,6 +51,17 @@ function isWithinRecentWindow(
 
   const trimmedDate = publishedDate.trim();
   const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmedDate);
+  if (dateOnlyMatch && recentHours < 24) {
+    const currentDate = new Date(now);
+    const currentUtcDate = [
+      currentDate.getUTCFullYear(),
+      String(currentDate.getUTCMonth() + 1).padStart(2, '0'),
+      String(currentDate.getUTCDate()).padStart(2, '0'),
+    ].join('-');
+
+    return trimmedDate === currentUtcDate;
+  }
+
   const publishedAt = dateOnlyMatch
     ? Date.UTC(
         Number(dateOnlyMatch[1]),
