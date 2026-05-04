@@ -5,6 +5,11 @@ interface RawItemRow {
   id: string;
   source_id: string | null;
   topic_id: string | null;
+  source_type: RawCandidate['sourceType'];
+  platform: NonNullable<RawCandidate['platform']>;
+  authority_level: NonNullable<RawCandidate['authorityLevel']>;
+  external_id: string | null;
+  engagement_json: string | null;
   url: string;
   title: string;
   content_excerpt: string | null;
@@ -17,6 +22,19 @@ interface RawItemRow {
 
 function escapeLikeTerm(value: string): string {
   return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+function parseJsonObject(value: string | null): Record<string, unknown> {
+  if (!value) return {};
+
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
 }
 
 const maxSummaryLength = 280;
@@ -46,10 +64,15 @@ function toSummary(...values: Array<string | null>): string {
 }
 
 function toSearchArticle(row: RawItemRow): SearchArticle {
+  parseJsonObject(row.engagement_json);
+
   return {
     id: row.id,
     sourceId: row.source_id ?? undefined,
     topicId: row.topic_id ?? undefined,
+    sourceType: row.source_type,
+    platform: row.platform,
+    authorityLevel: row.authority_level,
     url: row.url,
     title: row.title,
     summary: toSummary(row.raw_summary, row.content_excerpt),
@@ -61,11 +84,17 @@ function toSearchArticle(row: RawItemRow): SearchArticle {
 }
 
 export function createRawItemsRepository(db: AppDatabase) {
+  const sourceExists = db.prepare('SELECT 1 FROM sources WHERE id = @id LIMIT 1');
   const insertRawItem = db.prepare(
     `INSERT INTO raw_items (
       id,
       source_id,
       topic_id,
+      source_type,
+      platform,
+      authority_level,
+      external_id,
+      engagement_json,
       url,
       title,
       content,
@@ -77,6 +106,11 @@ export function createRawItemsRepository(db: AppDatabase) {
       @id,
       @sourceId,
       @topicId,
+      @sourceType,
+      @platform,
+      @authorityLevel,
+      @externalId,
+      @engagementJson,
       @url,
       @title,
       @content,
@@ -93,12 +127,24 @@ export function createRawItemsRepository(db: AppDatabase) {
         const savedCandidate: RawCandidate = {
           ...candidate,
           id: createId('raw'),
+          platform: candidate.platform ?? 'tavily',
+          authorityLevel: candidate.authorityLevel ?? 'community',
+          engagementJson: candidate.engagementJson ?? {},
         };
+        const sourceId =
+          savedCandidate.sourceId && sourceExists.get({ id: savedCandidate.sourceId })
+            ? savedCandidate.sourceId
+            : null;
 
         insertRawItem.run({
           id: savedCandidate.id,
-          sourceId: savedCandidate.sourceId ?? null,
+          sourceId,
           topicId: savedCandidate.topicId ?? null,
+          sourceType: savedCandidate.sourceType,
+          platform: savedCandidate.platform,
+          authorityLevel: savedCandidate.authorityLevel,
+          externalId: savedCandidate.externalId ?? null,
+          engagementJson: JSON.stringify(savedCandidate.engagementJson),
           url: savedCandidate.url,
           title: savedCandidate.title,
           content: savedCandidate.content,
@@ -117,6 +163,11 @@ export function createRawItemsRepository(db: AppDatabase) {
       id,
       source_id,
       topic_id,
+      source_type,
+      platform,
+      authority_level,
+      external_id,
+      engagement_json,
       url,
       title,
       substr(content, 1, 600) AS content_excerpt,
@@ -134,6 +185,11 @@ export function createRawItemsRepository(db: AppDatabase) {
       id,
       source_id,
       topic_id,
+      source_type,
+      platform,
+      authority_level,
+      external_id,
+      engagement_json,
       url,
       title,
       substr(content, 1, 600) AS content_excerpt,

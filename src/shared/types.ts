@@ -3,6 +3,7 @@ export type SpoofRisk = 'high' | 'medium' | 'low';
 export type NotificationLevel = 'immediate' | 'digest' | 'none';
 export type EventStatus = 'active' | 'pending_analysis' | 'dismissed';
 export type SourceAuthorityLevel = 'official' | 'trusted' | 'community';
+export type SourcePlatform = 'rss' | 'github' | 'hacker_news' | 'tavily' | 'x';
 
 export interface Topic {
   id: string;
@@ -28,8 +29,16 @@ export interface SourceConfig {
   id: string;
   name: string;
   type: 'official' | 'community' | 'search';
+  platform: SourcePlatform;
   url: string;
   authorityLevel: SourceAuthorityLevel;
+  scanIntervalMinutes: number;
+  configJson: Record<string, unknown>;
+  cursorJson: Record<string, unknown>;
+  lastScannedAt?: string;
+  lastSuccessAt?: string;
+  errorCount: number;
+  lastErrorMessage: string;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -67,6 +76,10 @@ export interface RawCandidate {
   topicId?: string;
   sourceId?: string;
   sourceType: 'official' | 'community' | 'search';
+  platform?: SourcePlatform;
+  authorityLevel?: SourceAuthorityLevel;
+  externalId?: string;
+  engagementJson?: Record<string, unknown>;
   url: string;
   title: string;
   content: string;
@@ -80,6 +93,9 @@ export interface SearchArticle {
   id: string;
   topicId?: string;
   sourceId?: string;
+  sourceType?: 'official' | 'community' | 'search';
+  platform?: SourcePlatform;
+  authorityLevel?: SourceAuthorityLevel;
   url: string;
   title: string;
   summary: string;

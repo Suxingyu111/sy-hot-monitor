@@ -180,6 +180,103 @@ describe('configuration repositories', () => {
     db.close();
   });
 
+  it('stores source platform config cursor and health fields', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+    const sources = createSourcesRepository(db);
+
+    const source = sources.create({
+      name: 'OpenAI Blog',
+      type: 'official',
+      platform: 'rss',
+      url: 'https://openai.com/blog/rss.xml',
+      authorityLevel: 'official',
+      scanIntervalMinutes: 15,
+      configJson: { feedUrl: 'https://openai.com/blog/rss.xml' },
+      enabled: true,
+    });
+
+    expect(source).toMatchObject({
+      name: 'OpenAI Blog',
+      type: 'official',
+      platform: 'rss',
+      scanIntervalMinutes: 15,
+      configJson: { feedUrl: 'https://openai.com/blog/rss.xml' },
+      cursorJson: {},
+      lastScannedAt: undefined,
+      lastSuccessAt: undefined,
+      errorCount: 0,
+      lastErrorMessage: '',
+    });
+
+    const success = sources.markSuccess(source.id, {
+      cursorJson: { seen: ['item-1'] },
+      scannedAt: '2026-05-04T00:02:00.000Z',
+    });
+
+    expect(success).toMatchObject({
+      cursorJson: { seen: ['item-1'] },
+      lastScannedAt: '2026-05-04T00:02:00.000Z',
+      lastSuccessAt: '2026-05-04T00:02:00.000Z',
+      errorCount: 0,
+      lastErrorMessage: '',
+    });
+
+    const failure = sources.markFailure(source.id, {
+      scannedAt: '2026-05-04T00:03:00.000Z',
+      errorMessage: 'network down',
+    });
+
+    expect(failure).toMatchObject({
+      lastScannedAt: '2026-05-04T00:03:00.000Z',
+      lastSuccessAt: '2026-05-04T00:02:00.000Z',
+      errorCount: 1,
+      lastErrorMessage: 'network down',
+    });
+
+    db.close();
+  });
+
+  it('filters due sources by per-source interval and supports forced source scans', () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+    const sources = createSourcesRepository(db);
+
+    const due = sources.create({
+      name: 'HN',
+      type: 'community',
+      platform: 'hacker_news',
+      url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
+      authorityLevel: 'community',
+      scanIntervalMinutes: 10,
+      enabled: true,
+    });
+    const fresh = sources.create({
+      name: 'Tavily',
+      type: 'search',
+      platform: 'tavily',
+      url: 'tavily://news',
+      authorityLevel: 'trusted',
+      scanIntervalMinutes: 60,
+      enabled: true,
+    });
+    sources.markSuccess(fresh.id, {
+      scannedAt: '2026-05-04T00:30:00.000Z',
+      cursorJson: {},
+    });
+
+    expect(sources.listDue('2026-05-04T00:39:00.000Z')).toEqual([due]);
+    expect(sources.listDue('2026-05-04T01:30:00.000Z')).toEqual([due, fresh]);
+    expect(sources.listDue('2026-05-04T00:39:00.000Z', { forceSourceId: fresh.id })).toEqual([
+      fresh,
+    ]);
+
+    db.close();
+  });
+
   it('filters disabled topics, sources, and keywords', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-03T00:00:00.000Z'));

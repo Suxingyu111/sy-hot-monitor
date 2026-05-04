@@ -216,6 +216,49 @@ describe('raw items repository', () => {
     }
   });
 
+  it('stores platform authority external id and engagement metadata', () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+    const rawItems = createRawItemsRepository(db);
+
+    const saved = rawItems.saveMany([
+      {
+        sourceId: 'source_1',
+        sourceType: 'official',
+        platform: 'rss',
+        authorityLevel: 'official',
+        externalId: 'guid-1',
+        engagementJson: { comments: 3 },
+        url: 'https://openai.com/news/model-update',
+        title: 'OpenAI announces a model update',
+        content: 'Official details',
+        collectedAt: '2026-05-04T00:00:00.000Z',
+        score: 0.92,
+        rawJson: { provider: 'rss' },
+      },
+    ]);
+
+    expect(saved[0]).toMatchObject({
+      platform: 'rss',
+      authorityLevel: 'official',
+      externalId: 'guid-1',
+      engagementJson: { comments: 3 },
+    });
+
+    expect(
+      db
+        .prepare('SELECT platform, authority_level, external_id, engagement_json FROM raw_items')
+        .get(),
+    ).toEqual({
+      platform: 'rss',
+      authority_level: 'official',
+      external_id: 'guid-1',
+      engagement_json: JSON.stringify({ comments: 3 }),
+    });
+
+    db.close();
+  });
+
   it('returns an empty array when there are no raw candidates', () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

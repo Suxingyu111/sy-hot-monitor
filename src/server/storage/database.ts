@@ -28,6 +28,21 @@ export function migrateDatabase(db: AppDatabase): void {
   const schema = fs.readFileSync(schemaPath, 'utf8');
   db.exec(schema);
   migrateKeywordsTopicIdNullable(db);
+  migrateSourceAndRawItemMetadata(db);
+}
+
+function hasColumn(db: AppDatabase, table: string, column: string): boolean {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as TableColumnInfo[];
+  return columns.some((item) => item.name === column);
+}
+
+function addColumnIfMissing(db: AppDatabase, table: string, definition: string): void {
+  const [column] = definition.trim().split(/\s+/);
+  if (!column || hasColumn(db, table, column)) {
+    return;
+  }
+
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`);
 }
 
 function migrateKeywordsTopicIdNullable(db: AppDatabase): void {
@@ -77,6 +92,22 @@ function migrateKeywordsTopicIdNullable(db: AppDatabase): void {
   } finally {
     db.pragma('foreign_keys = ON');
   }
+}
+
+function migrateSourceAndRawItemMetadata(db: AppDatabase): void {
+  addColumnIfMissing(db, 'sources', "platform TEXT NOT NULL DEFAULT 'tavily'");
+  addColumnIfMissing(db, 'sources', 'scan_interval_minutes INTEGER NOT NULL DEFAULT 60');
+  addColumnIfMissing(db, 'sources', "config_json TEXT NOT NULL DEFAULT '{}'");
+  addColumnIfMissing(db, 'sources', "cursor_json TEXT NOT NULL DEFAULT '{}'");
+  addColumnIfMissing(db, 'sources', 'last_scanned_at TEXT');
+  addColumnIfMissing(db, 'sources', 'last_success_at TEXT');
+  addColumnIfMissing(db, 'sources', 'error_count INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'sources', "last_error_message TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(db, 'raw_items', "source_type TEXT NOT NULL DEFAULT 'search'");
+  addColumnIfMissing(db, 'raw_items', "platform TEXT NOT NULL DEFAULT 'tavily'");
+  addColumnIfMissing(db, 'raw_items', "authority_level TEXT NOT NULL DEFAULT 'community'");
+  addColumnIfMissing(db, 'raw_items', 'external_id TEXT');
+  addColumnIfMissing(db, 'raw_items', "engagement_json TEXT NOT NULL DEFAULT '{}'");
 }
 
 export function nowIso(): string {
