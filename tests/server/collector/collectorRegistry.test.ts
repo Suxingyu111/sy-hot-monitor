@@ -1,0 +1,47 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createCollectorRegistry, UnsupportedSourcePlatformError } from '../../../src/server/collector/collectorRegistry';
+import type { SourceConfig } from '../../../src/shared/types';
+
+function source(overrides: Partial<SourceConfig> = {}): SourceConfig {
+  return {
+    id: 'source_1',
+    name: 'Tavily News',
+    type: 'search',
+    platform: 'tavily',
+    url: 'tavily://news',
+    authorityLevel: 'trusted',
+    scanIntervalMinutes: 60,
+    configJson: {},
+    cursorJson: {},
+    errorCount: 0,
+    lastErrorMessage: '',
+    enabled: true,
+    createdAt: '2026-05-04T00:00:00.000Z',
+    updatedAt: '2026-05-04T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('collector registry', () => {
+  it('dispatches to the collector matching the source platform', async () => {
+    const tavily = {
+      platform: 'tavily' as const,
+      collect: vi.fn().mockResolvedValue({ items: [], nextCursor: { lastQueryAt: 'now' } }),
+    };
+    const registry = createCollectorRegistry([tavily]);
+
+    await expect(registry.collect({ source: source(), now: new Date('2026-05-04T00:00:00.000Z'), recentHours: 2 }))
+      .resolves.toEqual({ items: [], nextCursor: { lastQueryAt: 'now' } });
+    expect(tavily.collect).toHaveBeenCalledOnce();
+  });
+
+  it('throws a recoverable unsupported platform error for x in phase one', async () => {
+    const registry = createCollectorRegistry([]);
+
+    await expect(registry.collect({
+      source: source({ platform: 'x', url: 'x://recent-search' }),
+      now: new Date('2026-05-04T00:00:00.000Z'),
+      recentHours: 2,
+    })).rejects.toBeInstanceOf(UnsupportedSourcePlatformError);
+  });
+});
