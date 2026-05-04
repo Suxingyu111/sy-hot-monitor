@@ -255,6 +255,30 @@ describe('App', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 
+  it('keeps source loading errors after events finish loading', async () => {
+    const eventsRequest = deferred<ReturnType<typeof eventResponse>>();
+    const fetchMock = vi.fn((url: string) => {
+      if (url === '/api/events') return eventsRequest.promise;
+      if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
+      if (url === '/api/sources') return Promise.resolve({ ok: false });
+      if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
+      if (url === '/api/articles') return Promise.resolve(articlesResponse([]));
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('来源加载失败');
+
+    await act(async () => {
+      eventsRequest.resolve(eventResponse([]));
+    });
+
+    await screen.findByText('等待第一次扫描');
+    expect(screen.getByRole('alert')).toHaveTextContent('来源加载失败');
+  });
+
   it('switches between tabs and searches collected articles', async () => {
     const fetchMock = appFetchMock({ keywords: [keyword], scanRuns: [scanRun], articles: [article] });
     vi.stubGlobal('fetch', fetchMock);

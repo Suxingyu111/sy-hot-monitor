@@ -78,7 +78,6 @@ export function App() {
       const nextEvents = await fetchEvents();
       if (requestId !== latestEventsRequestId.current) return;
       setEvents(nextEvents);
-      setError(null);
       setLastUpdatedLabel(formatLastUpdated(new Date()));
     } catch (loadError) {
       if (requestId !== latestEventsRequestId.current) return;
