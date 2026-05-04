@@ -127,6 +127,17 @@ describe('scheduler', () => {
 });
 
 describe('serialized run scan', () => {
+  it('forwards arguments to the underlying scan function', async () => {
+    const runOnce = vi.fn().mockResolvedValue({ status: 'success' });
+    const runScan = createSerializedRunScan(runOnce);
+
+    await expect(runScan({ sourceId: 'source_1' })).resolves.toEqual({
+      status: 'success',
+    });
+
+    expect(runOnce).toHaveBeenCalledWith({ sourceId: 'source_1' });
+  });
+
   it('returns skipped while another scan is still running', async () => {
     let resolveFirstScan: (value: { status: string }) => void = () => {};
     const firstScan = new Promise<{ status: string }>((resolve) => {

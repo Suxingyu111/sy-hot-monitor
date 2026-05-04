@@ -142,6 +142,54 @@ describe('scan service', () => {
     }
   });
 
+  it('force scans a requested source even when it is not due', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const sources = createSourcesRepository(db);
+      const source = sources.create({
+        name: 'Tavily',
+        type: 'search',
+        platform: 'tavily',
+        url: 'tavily://news',
+        authorityLevel: 'trusted',
+        scanIntervalMinutes: 60,
+        enabled: true,
+      });
+      sources.markSuccess(source.id, {
+        scannedAt: '2026-05-04T00:00:00.000Z',
+        cursorJson: {},
+      });
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({ items: [], nextCursor: {} }),
+      };
+      const analyzer = { analyze: vi.fn() };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce({ sourceId: source.id });
+
+      expect(result.status).toBe('success');
+      expect(collectorRegistry.collect).toHaveBeenCalledWith(expect.objectContaining({
+        source: expect.objectContaining({ id: source.id }),
+        keyword: expect.objectContaining({ value: 'OpenAI' }),
+      }));
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
   it('isolates a failing source and continues scanning other sources', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));

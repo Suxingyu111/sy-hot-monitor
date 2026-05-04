@@ -21,7 +21,10 @@ import {
   createSerializedRunScan,
   startScheduler,
 } from './scheduler/scheduler.js';
-import { createScanService } from './scanner/scanService.js';
+import {
+  createScanService,
+  type ScanRunOptions,
+} from './scanner/scanService.js';
 import { createDatabase, migrateDatabase } from './storage/database.js';
 import { createScanRunsRepository } from './storage/scanRunsRepository.js';
 
@@ -105,7 +108,9 @@ const notifier = createEmailNotifier({
   appBaseUrl: 'http://localhost:5173',
 });
 const scanService = createScanService({ db, collectorRegistry, analyzer, notifier });
-const runScan = createSerializedRunScan(() => scanService.runOnce());
+const runScan = createSerializedRunScan((options?: ScanRunOptions) =>
+  scanService.runOnce(options),
+);
 const email = config.status.smtpConfigured
   ? {
       transporter,

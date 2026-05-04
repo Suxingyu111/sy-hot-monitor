@@ -21,12 +21,12 @@ function validateIntervalMinutes(intervalMinutes: number): void {
   }
 }
 
-export function createSerializedRunScan<T>(
-  runScan: () => Promise<T>,
-): () => Promise<T | ScanSkippedResult> {
+export function createSerializedRunScan<Args extends unknown[], T>(
+  runScan: (...args: Args) => Promise<T>,
+): (...args: Args) => Promise<T | ScanSkippedResult> {
   let running = false;
 
-  return async () => {
+  return async (...args: Args) => {
     if (running) {
       return { status: 'skipped', reason: 'scan_in_progress' };
     }
@@ -34,7 +34,7 @@ export function createSerializedRunScan<T>(
     running = true;
 
     try {
-      return await runScan();
+      return await runScan(...args);
     } finally {
       running = false;
     }
