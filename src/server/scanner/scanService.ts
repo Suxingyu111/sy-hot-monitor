@@ -1,10 +1,18 @@
-import type { Collector } from '../collector/types.js';
 import { groupCandidates } from '../analysis/dedupe.js';
 import type {
   AnalysisInput,
   AnalysisResult,
 } from '../analysis/openRouterAnalyzer.js';
-import type { RawCandidate } from '../../shared/types.js';
+import type {
+  Keyword,
+  RawCandidate,
+  SourceConfig,
+  SourcePlatform,
+} from '../../shared/types.js';
+import type {
+  SourceCollectInput,
+  SourceCollectResult,
+} from '../collector/sourceCollector.js';
 import type { AppDatabase } from '../storage/database.js';
 import {
   createEventsRepository,
@@ -16,6 +24,7 @@ import {
   createScanRunsRepository,
   type ScanRunRecord,
 } from '../storage/scanRunsRepository.js';
+import { createSourcesRepository } from '../storage/sourcesRepository.js';
 
 export interface AnalyzerLike {
   analyze(input: AnalysisInput): Promise<AnalysisResult>;
@@ -25,9 +34,31 @@ export interface NotifierLike {
   notifyImmediateEvents(): Promise<number>;
 }
 
+export interface CollectorRegistryLike {
+  collect(input: SourceCollectInput): Promise<SourceCollectResult>;
+}
+
+export interface ScanRunOptions {
+  sourceId?: string;
+}
+
 export interface ScanServiceDependencies {
   db: AppDatabase;
-  collector: Collector;
+  collectorRegistry: CollectorRegistryLike;
+  analyzer: AnalyzerLike;
+  notifier: NotifierLike;
+}
+
+interface LegacyCollectorLike {
+  collect(input: {
+    keyword: { id: string; value: string };
+    recentHours: number;
+  }): Promise<RawCandidate[]>;
+}
+
+interface LegacyScanServiceDependencies {
+  db: AppDatabase;
+  collector: LegacyCollectorLike;
   analyzer: AnalyzerLike;
   notifier: NotifierLike;
 }
@@ -66,43 +97,179 @@ function keywordValuesForGroup(items: RawCandidate[]): string[] {
   return [...values];
 }
 
-export function createScanService({
-  db,
-  collector,
-  analyzer,
-  notifier,
-}: ScanServiceDependencies) {
+const sourceOnlyPlatforms = new Set<SourcePlatform>([
+  'rss',
+  'github',
+  'hacker_news',
+]);
+
+function isSourceOnlyPlatform(platform: SourcePlatform): boolean {
+  return sourceOnlyPlatforms.has(platform);
+}
+
+function shouldProbeUnsupportedPlatformWithoutKeyword(
+  platform: SourcePlatform,
+): boolean {
+  return platform === 'x';
+}
+
+function createFallbackSource(now: string): SourceConfig {
+  return {
+    id: 'source_legacy_tavily',
+    name: 'Tavily News',
+    type: 'search',
+    platform: 'tavily',
+    url: 'tavily://news',
+    authorityLevel: 'trusted',
+    scanIntervalMinutes: 120,
+    configJson: {},
+    cursorJson: {},
+    errorCount: 0,
+    lastErrorMessage: '',
+    enabled: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function createLegacyCollectorRegistry(
+  collector: LegacyCollectorLike,
+): CollectorRegistryLike {
+  return {
+    async collect(input: SourceCollectInput): Promise<SourceCollectResult> {
+      if (!input.keyword) {
+        return { items: [] };
+      }
+
+      const items = await collector.collect({
+        keyword: {
+          id: input.keyword.id,
+          value: input.keyword.value,
+        },
+        recentHours: input.recentHours,
+      });
+
+      return { items };
+    },
+  };
+}
+
+function resolveCollectorRegistry(
+  dependencies: ScanServiceDependencies | LegacyScanServiceDependencies,
+): CollectorRegistryLike {
+  if ('collectorRegistry' in dependencies) {
+    return dependencies.collectorRegistry;
+  }
+
+  return createLegacyCollectorRegistry(dependencies.collector);
+}
+
+function collectKeywordsForSource(
+  source: SourceConfig,
+  enabledKeywords: Keyword[],
+): Array<Keyword | undefined> {
+  if (enabledKeywords.length > 0) {
+    return enabledKeywords;
+  }
+
+  if (
+    isSourceOnlyPlatform(source.platform) ||
+    shouldProbeUnsupportedPlatformWithoutKeyword(source.platform)
+  ) {
+    return [undefined];
+  }
+
+  return [];
+}
+
+function candidateWithSourceAndKeyword(
+  candidate: RawCandidate,
+  source: SourceConfig,
+  keyword: Keyword | undefined,
+): RawCandidate {
+  return {
+    ...candidate,
+    sourceId: candidate.sourceId ?? source.id,
+    sourceType: candidate.sourceType ?? source.type,
+    platform: candidate.platform ?? source.platform,
+    authorityLevel: candidate.authorityLevel ?? source.authorityLevel,
+    rawJson: {
+      ...candidate.rawJson,
+      ...(keyword
+        ? {
+            keywordId: keyword.id,
+            keywordValue: keyword.value,
+          }
+        : {}),
+    },
+  };
+}
+
+export function createScanService(
+  dependencies: ScanServiceDependencies | LegacyScanServiceDependencies,
+) {
+  const { db, analyzer, notifier } = dependencies;
+  const collectorRegistry = resolveCollectorRegistry(dependencies);
   const keywords = createKeywordsRepository(db);
   const rawItems = createRawItemsRepository(db);
   const events = createEventsRepository(db);
   const scanRuns = createScanRunsRepository(db);
+  const sources = createSourcesRepository(db);
 
   return {
-    async runOnce(): Promise<ScanRunRecord> {
+    async runOnce(options: ScanRunOptions = {}): Promise<ScanRunRecord> {
       const scanRun = scanRuns.start();
 
       try {
+        const now = new Date();
+        const scannedAt = now.toISOString();
         const enabledKeywords = keywords.listEnabled();
+        const enabledSources = sources.listEnabled();
+        const dueSources =
+          enabledSources.length === 0 && !options.sourceId
+            ? [createFallbackSource(scannedAt)]
+            : sources.listDue(scannedAt, { forceSourceId: options.sourceId });
         const savedCandidates: RawCandidate[] = [];
 
-        for (const keyword of enabledKeywords) {
-          const candidates = await collector.collect({
-            keyword: {
-              id: keyword.id,
-              value: keyword.value,
-            },
-            recentHours: recentNewsWindowHours,
-          });
-          const candidatesForKeyword = candidates.map((candidate) => ({
-            ...candidate,
-            rawJson: {
-              ...candidate.rawJson,
-              keywordId: keyword.id,
-              keywordValue: keyword.value,
-            },
-          }));
+        for (const source of dueSources) {
+          const keywordsToCollect = collectKeywordsForSource(source, enabledKeywords);
+          if (keywordsToCollect.length === 0) {
+            continue;
+          }
 
-          savedCandidates.push(...rawItems.saveMany(candidatesForKeyword));
+          const sourceCandidates: RawCandidate[] = [];
+          let nextCursor: Record<string, unknown> | undefined;
+
+          try {
+            for (const keyword of keywordsToCollect) {
+              const result = await collectorRegistry.collect({
+                source,
+                keyword,
+                now,
+                recentHours: recentNewsWindowHours,
+              });
+              nextCursor = result.nextCursor ?? nextCursor;
+              sourceCandidates.push(
+                ...result.items.map((candidate) =>
+                  candidateWithSourceAndKeyword(candidate, source, keyword),
+                ),
+              );
+            }
+
+            if (sourceCandidates.length > 0) {
+              savedCandidates.push(...rawItems.saveMany(sourceCandidates));
+            }
+
+            sources.markSuccess(source.id, {
+              scannedAt,
+              cursorJson: nextCursor ?? source.cursorJson,
+            });
+          } catch (error) {
+            sources.markFailure(source.id, {
+              scannedAt,
+              errorMessage: toErrorMessage(error),
+            });
+          }
         }
 
         const eventInputs: CreateEventInput[] = [];

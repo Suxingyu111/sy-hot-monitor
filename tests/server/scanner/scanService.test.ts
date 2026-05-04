@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { SourceCollectInput } from '../../../src/server/collector/sourceCollector';
+import type { Collector } from '../../../src/server/collector/types';
 import { createScanService } from '../../../src/server/scanner/scanService';
 import {
   createDatabase,
@@ -9,7 +11,29 @@ import {
   type CreateEventInput,
 } from '../../../src/server/storage/eventsRepository';
 import { createKeywordsRepository } from '../../../src/server/storage/keywordsRepository';
+import { createSourcesRepository } from '../../../src/server/storage/sourcesRepository';
 import { createTopicsRepository } from '../../../src/server/storage/topicsRepository';
+
+function createLegacyCollectorRegistry(collector: Collector) {
+  return {
+    collect: vi.fn(async ({ keyword }: SourceCollectInput) => {
+      if (!keyword) {
+        return { items: [], nextCursor: {} };
+      }
+
+      return {
+        items: await collector.collect({
+          keyword: {
+            id: keyword.id,
+            value: keyword.value,
+          },
+          recentHours: 2,
+        }),
+        nextCursor: {},
+      };
+    }),
+  };
+}
 
 function createEventInput(
   overrides: Partial<CreateEventInput> = {},
@@ -38,6 +62,142 @@ function createEventInput(
 }
 
 describe('scan service', () => {
+  it('collects due sources through registry and updates source health', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const sources = createSourcesRepository(db);
+      const source = sources.create({
+        name: 'HN',
+        type: 'community',
+        platform: 'hacker_news',
+        url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 10,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({
+          items: [
+            {
+              sourceId: source.id,
+              sourceType: 'community',
+              platform: 'hacker_news',
+              authorityLevel: 'community',
+              url: 'https://news.ycombinator.com/item?id=1',
+              title: 'OpenAI releases new model',
+              content: 'Discussion',
+              collectedAt: '2026-05-04T00:00:00.000Z',
+              score: 0.8,
+              rawJson: {},
+            },
+          ],
+          nextCursor: { seen: ['1'] },
+        }),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'medium',
+          heatScore: 60,
+          spoofRisk: 'low',
+          shouldNotify: true,
+          notificationLevel: 'digest',
+          summary: 'OpenAI 讨论升温。',
+          evidence: ['HN discussion'],
+        }),
+      };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(1);
+      expect(collectorRegistry.collect).toHaveBeenCalledWith(expect.objectContaining({
+        source: expect.objectContaining({ id: source.id }),
+        keyword: expect.objectContaining({ value: 'OpenAI' }),
+        recentHours: 2,
+      }));
+      expect(sources.list()[0]).toMatchObject({
+        cursorJson: { seen: ['1'] },
+        lastScannedAt: '2026-05-04T00:00:00.000Z',
+        lastSuccessAt: '2026-05-04T00:00:00.000Z',
+        errorCount: 0,
+      });
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
+  it('isolates a failing source and continues scanning other sources', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const sources = createSourcesRepository(db);
+      const failing = sources.create({
+        name: 'X placeholder',
+        type: 'community',
+        platform: 'x',
+        url: 'x://recent-search',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 10,
+        enabled: true,
+      });
+      const working = sources.create({
+        name: 'Tavily',
+        type: 'search',
+        platform: 'tavily',
+        url: 'tavily://news',
+        authorityLevel: 'trusted',
+        scanIntervalMinutes: 60,
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi
+          .fn()
+          .mockRejectedValueOnce(new Error('Collector for platform "x" is not enabled'))
+          .mockResolvedValueOnce({ items: [], nextCursor: {} }),
+      };
+      const analyzer = { analyze: vi.fn() };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(0);
+      expect(sources.list().find((item) => item.id === failing.id)).toMatchObject({
+        errorCount: 1,
+        lastErrorMessage: 'Collector for platform "x" is not enabled',
+      });
+      expect(sources.list().find((item) => item.id === working.id)).toMatchObject({
+        errorCount: 0,
+        lastErrorMessage: '',
+      });
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
   it('collects enabled standalone keywords with a two-hour news window and skips disabled keywords', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);
@@ -85,11 +245,17 @@ describe('scan service', () => {
         notifyImmediateEvents: vi.fn().mockResolvedValue(1),
       };
 
-      const service = createScanService({ db, collector, analyzer, notifier });
+      const collectorRegistry = createLegacyCollectorRegistry(collector);
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
       const result = await service.runOnce();
 
       expect(result.status).toBe('success');
       expect(result.candidateCount).toBe(1);
+      expect(collectorRegistry.collect).toHaveBeenCalledWith(expect.objectContaining({
+        source: expect.objectContaining({ id: 'source_legacy_tavily' }),
+        keyword: expect.objectContaining({ value: 'Claude Code' }),
+        recentHours: 2,
+      }));
       expect(collector.collect).toHaveBeenCalledOnce();
       expect(collector.collect).toHaveBeenCalledWith({
         keyword: {
@@ -158,7 +324,8 @@ describe('scan service', () => {
         notifyImmediateEvents: vi.fn().mockResolvedValue(1),
       };
 
-      const service = createScanService({ db, collector, analyzer, notifier });
+      const collectorRegistry = createLegacyCollectorRegistry(collector);
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
       const result = await service.runOnce();
 
       expect(result.status).toBe('success');
@@ -222,7 +389,8 @@ describe('scan service', () => {
         notifyImmediateEvents: vi.fn().mockResolvedValue(0),
       };
 
-      const service = createScanService({ db, collector, analyzer, notifier });
+      const collectorRegistry = createLegacyCollectorRegistry(collector);
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
 
       const firstResult = await service.runOnce();
       const secondResult = await service.runOnce();
@@ -319,7 +487,8 @@ describe('scan service', () => {
         notifyImmediateEvents: vi.fn().mockResolvedValue(0),
       };
 
-      const service = createScanService({ db, collector, analyzer, notifier });
+      const collectorRegistry = createLegacyCollectorRegistry(collector);
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
       const result = await service.runOnce();
 
       expect(result.status).toBe('success');
@@ -399,7 +568,8 @@ describe('scan service', () => {
         notifyImmediateEvents: vi.fn().mockResolvedValue(0),
       };
 
-      const service = createScanService({ db, collector, analyzer, notifier });
+      const collectorRegistry = createLegacyCollectorRegistry(collector);
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
       const result = await service.runOnce();
 
       expect(result.status).toBe('failed');
@@ -449,7 +619,8 @@ describe('scan service', () => {
         notifyImmediateEvents: vi.fn().mockResolvedValue(0),
       };
 
-      const service = createScanService({ db, collector, analyzer, notifier });
+      const collectorRegistry = createLegacyCollectorRegistry(collector);
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
       const result = await service.runOnce();
 
       expect(result.status).toBe('success');
@@ -513,7 +684,8 @@ describe('scan service', () => {
         notifyImmediateEvents: vi.fn().mockResolvedValue(3),
       };
 
-      const service = createScanService({ db, collector, analyzer, notifier });
+      const collectorRegistry = createLegacyCollectorRegistry(collector);
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
       const result = await service.runOnce();
 
       expect(result.status).toBe('success');
@@ -580,7 +752,8 @@ describe('scan service', () => {
         notifyImmediateEvents: vi.fn().mockResolvedValue(0),
       };
 
-      const service = createScanService({ db, collector, analyzer, notifier });
+      const collectorRegistry = createLegacyCollectorRegistry(collector);
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
       const result = await service.runOnce();
 
       expect(result.status).toBe('success');
