@@ -106,6 +106,10 @@ function renderQuery(template: string, keyword: string, recentHours: number): st
     .trim();
 }
 
+function booleanConfig(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
 function enumStringConfig(
   value: unknown,
   allowed: readonly string[],
@@ -160,6 +164,43 @@ function dedupeKey(result: TavilyResult): string {
   } catch {
     return rawUrl.trim().toLowerCase();
   }
+}
+
+function keywordTokens(keyword: string): string[] {
+  const normalizedKeyword = keyword.trim().toLowerCase();
+  if (!normalizedKeyword) {
+    return [];
+  }
+
+  const tokens = normalizedKeyword
+    .split(/[^a-z0-9\u4e00-\u9fff]+/i)
+    .map((token) => token.trim().toLowerCase())
+    .filter((token) => token.length > 0);
+
+  return tokens.length > 0 ? tokens : [normalizedKeyword];
+}
+
+function hasKeywordSignal(result: TavilyResult, keyword: string): boolean {
+  const normalizedKeyword = keyword.trim().toLowerCase();
+  if (!normalizedKeyword) {
+    return true;
+  }
+
+  const haystack = [
+    result.title,
+    result.url,
+    result.content,
+    result.rawContent,
+  ]
+    .map((value) => String(value ?? '').toLowerCase())
+    .join('\n');
+
+  if (haystack.includes(normalizedKeyword)) {
+    return true;
+  }
+
+  const tokens = keywordTokens(keyword);
+  return tokens.length > 0 && tokens.every((token) => haystack.includes(token));
 }
 
 function errorSummary(error: unknown): string {
@@ -269,6 +310,7 @@ async function collectSourceAware(
   const config = input.source.configJson;
   const recentHours = positiveInteger(config.windowHours, input.recentHours);
   const options = sourceSearchOptions(config, recentHours);
+  const requireKeywordMatch = booleanConfig(config.requireKeywordMatch, true);
   const collectedAt = input.now.toISOString();
   const seen = new Set<string>();
   const items: RawCandidate[] = [];
@@ -297,6 +339,10 @@ async function collectSourceAware(
       }
 
       if (!isWithinRecentWindow(result.publishedDate, recentHours, input.now.getTime())) {
+        continue;
+      }
+
+      if (requireKeywordMatch && !hasKeywordSignal(result, keyword.value)) {
         continue;
       }
 

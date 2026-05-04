@@ -46,6 +46,7 @@ interface SourceRow {
 
 interface SourceRepositoryOptions {
   forceSourceId?: string;
+  forceAllSources?: boolean;
 }
 
 function toBoolean(value: number): boolean {
@@ -230,11 +231,13 @@ export function createSourcesRepository(db: AppDatabase) {
         .all({ enabled: 1 }) as SourceRow[];
 
       const sources = rows.map(mapSource);
-      const dueSources = options.forceSourceId
-        ? sources.filter((source) => source.id === options.forceSourceId)
-        : sources.filter(
-            (source) =>
-              minutesElapsed(source.lastScannedAt, now) >= source.scanIntervalMinutes,
+      const dueSources = options.forceAllSources
+        ? sources
+        : options.forceSourceId
+          ? sources.filter((source) => source.id === options.forceSourceId)
+          : sources.filter(
+              (source) =>
+                minutesElapsed(source.lastScannedAt, now) >= source.scanIntervalMinutes,
           );
 
       return dueSources.map(updateCreatedSourceCache);

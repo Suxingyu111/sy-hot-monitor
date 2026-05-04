@@ -212,6 +212,72 @@ describe('scan service', () => {
     }
   });
 
+  it('force scans all enabled sources even when they are not due', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const sources = createSourcesRepository(db);
+      const firstSource = sources.create({
+        name: 'Tavily',
+        type: 'search',
+        platform: 'tavily',
+        url: 'tavily://news',
+        authorityLevel: 'trusted',
+        scanIntervalMinutes: 60,
+        enabled: true,
+      });
+      const secondSource = sources.create({
+        name: 'HN',
+        type: 'community',
+        platform: 'hacker_news',
+        url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 30,
+        enabled: true,
+      });
+      sources.markSuccess(firstSource.id, {
+        scannedAt: '2026-05-04T00:00:00.000Z',
+        cursorJson: {},
+      });
+      sources.markSuccess(secondSource.id, {
+        scannedAt: '2026-05-04T00:00:00.000Z',
+        cursorJson: {},
+      });
+      createKeywordsRepository(db).create({
+        value: 'DeepSeek',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({ items: [], nextCursor: {} }),
+      };
+      const analyzer = { analyze: vi.fn() };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce({ forceAllSources: true });
+
+      expect(result.status).toBe('success');
+      expect(collectorRegistry.collect).toHaveBeenCalledTimes(2);
+      expect(collectorRegistry.collect).toHaveBeenCalledWith(expect.objectContaining({
+        source: expect.objectContaining({ id: firstSource.id }),
+        keyword: expect.objectContaining({ value: 'DeepSeek' }),
+      }));
+      expect(collectorRegistry.collect).toHaveBeenCalledWith(expect.objectContaining({
+        source: expect.objectContaining({ id: secondSource.id }),
+        keyword: expect.objectContaining({ value: 'DeepSeek' }),
+      }));
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
   it('isolates a failing source and continues scanning other sources', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));

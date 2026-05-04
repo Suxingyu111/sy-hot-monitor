@@ -34,7 +34,7 @@ describe('scan routes', () => {
     }
   });
 
-  it('triggers scans without options for empty body or blank sourceId', async () => {
+  it('force scans all sources for empty body or blank sourceId', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);
 
@@ -48,13 +48,13 @@ describe('scan routes', () => {
 
       const emptyBodyResponse = await request(app).post('/api/scans').send({});
       expect(emptyBodyResponse.status).toBe(202);
-      expect(runScan).toHaveBeenNthCalledWith(1, undefined);
+      expect(runScan).toHaveBeenNthCalledWith(1, { forceAllSources: true });
 
       const blankSourceResponse = await request(app)
         .post('/api/scans')
         .send({ sourceId: '   ' });
       expect(blankSourceResponse.status).toBe(202);
-      expect(runScan).toHaveBeenNthCalledWith(2, undefined);
+      expect(runScan).toHaveBeenNthCalledWith(2, { forceAllSources: true });
     } finally {
       db.close();
     }

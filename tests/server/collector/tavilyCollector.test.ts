@@ -339,6 +339,77 @@ describe('tavily collector', () => {
     expect(result.items[0].title).toBe('OpenAI release notes');
   });
 
+  it('filters source-aware Tavily results without visible keyword signal by default', async () => {
+    const search = vi.fn().mockResolvedValue({
+      results: [
+        {
+          title: 'Unrelated sports headline',
+          url: 'https://example.com/sports',
+          content: 'A story that does not mention the monitored product.',
+          score: 0.95,
+        },
+        {
+          title: 'Enterprise model update',
+          url: 'https://example.com/deepseek-update',
+          content: 'Fresh DeepSeek deployment details.',
+          score: 0.3,
+        },
+      ],
+    });
+    const collector = createTavilyCollector({ search });
+
+    const result = await collector.collect({
+      source: createSource({
+        queryTemplates: ['"{keyword}" release'],
+      }),
+      keyword: {
+        id: 'keyword_1',
+        value: 'DeepSeek',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T00:00:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(result.items.map((item) => item.title)).toEqual(['Enterprise model update']);
+  });
+
+  it('can keep source-aware Tavily results without literal keyword signal when configured', async () => {
+    const search = vi.fn().mockResolvedValue({
+      results: [
+        {
+          title: 'Related semantic result',
+          url: 'https://example.com/semantic',
+          content: 'No literal product name here.',
+          score: 0.7,
+        },
+      ],
+    });
+    const collector = createTavilyCollector({ search });
+
+    const result = await collector.collect({
+      source: createSource({
+        queryTemplates: ['"{keyword}" release'],
+        requireKeywordMatch: false,
+      }),
+      keyword: {
+        id: 'keyword_1',
+        value: 'DeepSeek',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T00:00:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(result.items.map((item) => item.title)).toEqual(['Related semantic result']);
+  });
+
   it('keeps successful source-aware query results when another query fails', async () => {
     const search = vi
       .fn()
@@ -406,13 +477,13 @@ describe('tavily collector', () => {
         {
           title: 'Yesterday date-only release',
           url: 'https://example.com/yesterday',
-          content: 'Yesterday',
+          content: 'Yesterday OpenAI release',
           publishedDate: '2026-05-03',
         },
         {
           title: 'Today date-only release',
           url: 'https://example.com/today',
-          content: 'Today',
+          content: 'Today OpenAI release',
           publishedDate: '2026-05-04',
         },
       ],
@@ -447,13 +518,13 @@ describe('tavily collector', () => {
         {
           title: 'Yesterday midnight edge release',
           url: 'https://example.com/yesterday-midnight',
-          content: 'Yesterday',
+          content: 'Yesterday OpenAI release',
           publishedDate: '2026-05-03',
         },
         {
           title: 'Today midnight edge release',
           url: 'https://example.com/today-midnight',
-          content: 'Today',
+          content: 'Today OpenAI release',
           publishedDate: '2026-05-04',
         },
       ],

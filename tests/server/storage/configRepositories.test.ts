@@ -273,6 +273,10 @@ describe('configuration repositories', () => {
     expect(sources.listDue('2026-05-04T00:39:00.000Z', { forceSourceId: fresh.id })).toEqual([
       fresh,
     ]);
+    expect(sources.listDue('2026-05-04T00:39:00.000Z', { forceAllSources: true })).toEqual([
+      due,
+      fresh,
+    ]);
 
     db.close();
   });

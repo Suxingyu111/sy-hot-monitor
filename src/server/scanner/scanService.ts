@@ -40,6 +40,7 @@ export interface CollectorRegistryLike {
 
 export interface ScanRunOptions {
   sourceId?: string;
+  forceAllSources?: boolean;
 }
 
 export interface ScanServiceDependencies {
@@ -153,6 +154,7 @@ export function createScanService({
         const enabledKeywords = keywords.listEnabled();
         const dueSources = sources.listDue(scannedAt, {
           forceSourceId: options.sourceId,
+          forceAllSources: options.forceAllSources,
         });
         const savedCandidates: RawCandidate[] = [];
 

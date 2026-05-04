@@ -4,6 +4,7 @@ import { createScanRunsRepository } from '../storage/scanRunsRepository.js';
 
 export interface RunScanOptions {
   sourceId?: string;
+  forceAllSources?: boolean;
 }
 
 export function createScansRoutes(
@@ -20,7 +21,7 @@ export function createScansRoutes(
   router.post('/', async (req, res) => {
     const sourceId =
       typeof req.body?.sourceId === 'string' ? req.body.sourceId.trim() : undefined;
-    const result = await runScan(sourceId ? { sourceId } : undefined);
+    const result = await runScan(sourceId ? { sourceId } : { forceAllSources: true });
     res.status(202).json(result);
   });
 

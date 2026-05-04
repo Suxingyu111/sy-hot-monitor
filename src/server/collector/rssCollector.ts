@@ -191,6 +191,23 @@ function matchesKeyword(item: NormalizedFeedItem, keywordValue: string | undefin
   );
 }
 
+function isWithinRecentWindow(
+  publishedAt: string | undefined,
+  recentHours: number,
+  now: number,
+): boolean {
+  if (!publishedAt) {
+    return true;
+  }
+
+  const parsedAt = Date.parse(publishedAt);
+  if (!Number.isFinite(parsedAt)) {
+    return true;
+  }
+
+  return parsedAt >= now - recentHours * 60 * 60 * 1000;
+}
+
 function normalizeFeedItems(feed: FeedNode): NormalizedFeedItem[] {
   return [
     ...rssItems(feed).map(normalizeRssItem),
@@ -248,11 +265,16 @@ export function createRssCollector(
       const existingSeen = stringArray(input.source.cursorJson.seen);
       const existingSeenSet = new Set(existingSeen);
       const collectedAt = input.now.toISOString();
+      const nowMs = input.now.getTime();
       const newSeen: string[] = [];
       const items: RawCandidate[] = [];
 
       for (const feedItem of normalizeFeedItems(feed)) {
         if (existingSeenSet.has(feedItem.externalId)) {
+          continue;
+        }
+
+        if (!isWithinRecentWindow(feedItem.publishedAt, input.recentHours, nowMs)) {
           continue;
         }
 

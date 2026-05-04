@@ -317,6 +317,58 @@ describe('rss collector', () => {
     expect(result.items).toEqual([]);
   });
 
+  it('keeps RSS items inside the recent window and skips older dated items', async () => {
+    const fetchFeed = vi.fn().mockResolvedValue(`<?xml version="1.0"?>
+      <rss version="2.0">
+        <channel>
+          <item>
+            <guid>recent-item</guid>
+            <title>OpenAI recent update</title>
+            <link>https://example.com/recent</link>
+            <description>Fresh update</description>
+            <pubDate>Mon, 04 May 2026 00:04:00 GMT</pubDate>
+          </item>
+          <item>
+            <guid>old-item</guid>
+            <title>OpenAI old update</title>
+            <link>https://example.com/old</link>
+            <description>Old update</description>
+            <pubDate>Sun, 03 May 2026 20:00:00 GMT</pubDate>
+          </item>
+        </channel>
+      </rss>`);
+    const collector = createRssCollector({
+      fetchText: fetchFeed,
+      resolveHostname: resolvePublicHost,
+    });
+
+    const result = await collector.collect({
+      source: {
+        id: 'source_recent',
+        name: 'Recent RSS',
+        type: 'official',
+        platform: 'rss',
+        url: 'https://example.com/feed.xml',
+        authorityLevel: 'official',
+        scanIntervalMinutes: 15,
+        configJson: {},
+        cursorJson: {},
+        errorCount: 0,
+        lastErrorMessage: '',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      keyword: { id: 'keyword_1', value: 'OpenAI', matchMode: 'semantic', enabled: true, createdAt: '', updatedAt: '' },
+      now: new Date('2026-05-04T00:05:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].externalId).toBe('recent-item');
+    expect(result.nextCursor).toEqual({ seen: ['recent-item'] });
+  });
+
   it('rejects redirects to private URLs before following them', async () => {
     const fetchImpl = vi.fn().mockResolvedValueOnce(
       new Response('', {
