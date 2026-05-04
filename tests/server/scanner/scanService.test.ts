@@ -279,6 +279,60 @@ describe('scan service', () => {
     }
   });
 
+  it('scans platform-only feeds once even when keywords are enabled', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const sources = createSourcesRepository(db);
+      const source = sources.create({
+        name: 'Weibo Hot',
+        type: 'community',
+        platform: 'weibo_hot',
+        url: 'https://weibo.com/ajax/statuses/hot_band',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 60,
+        configJson: {},
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        value: 'Claude',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({ items: [], nextCursor: { hot: true } }),
+      };
+      const analyzer = { analyze: vi.fn() };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(collectorRegistry.collect).toHaveBeenCalledOnce();
+      expect(collectorRegistry.collect).toHaveBeenCalledWith(expect.objectContaining({
+        source: expect.objectContaining({ id: source.id }),
+        keyword: undefined,
+      }));
+      expect(sources.list().find((item) => item.id === source.id)?.cursorJson).toEqual({
+        hot: true,
+      });
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
   it('passes accumulated source cursors between keyword-driven collector calls', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));

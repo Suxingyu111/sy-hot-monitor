@@ -53,6 +53,12 @@ const sourcePlatforms = [
   'hacker_news',
   'tavily',
   'x',
+  'search_rss',
+  'searxng',
+  'duckduckgo_lite',
+  'sogou_weixin',
+  'bilibili',
+  'weibo_hot',
 ] as const satisfies readonly SourceConfig['platform'][];
 
 function isRecord(data: unknown): data is Record<string, unknown> {

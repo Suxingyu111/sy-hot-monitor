@@ -1,6 +1,6 @@
 # AI 热点监控
 
-AI 热点监控是一个面向单用户的 AI 热点监控工具，用于围绕自定义搜索关键字持续收集、筛选和查看热点信息。项目支持关键字开关配置、RSS/GitHub/Hacker News/Tavily/X 多源采集、OpenRouter 结构化判定、SQLite 本地存储、邮件通知、React 热点信息流，以及 Agent Skill 查询、扫描、报告入口。
+AI 热点监控是一个面向单用户的 AI 热点监控工具，用于围绕自定义搜索关键字持续收集、筛选和查看热点信息。项目支持关键字开关配置、RSS/GitHub/Hacker News/Tavily/X、搜索 RSS、SearXNG、DuckDuckGo Lite、搜狗微信、Bilibili、微博热搜多源采集、OpenRouter 结构化判定、SQLite 本地存储、邮件通知、React 热点信息流，以及 Agent Skill 查询、扫描、报告入口。
 
 ## 本地启动
 
@@ -34,13 +34,20 @@ MAIL_FROM=
 MAIL_TO=
 ```
 
-其中 `TAVILY_API_KEY` 用于 Tavily 广域搜索与 24 小时补漏；缺少该配置时服务仍会启动，RSS、GitHub、Hacker News 和已配置 key 的 X/Twitter 来源仍可运行，Tavily 来源会在扫描时记录配置错误。`GITHUB_TOKEN` 用于提升 GitHub API 额度；不配置时 GitHub 来源会使用未认证公共请求。`TWITTERAPI_IO_API_KEY` 用于通过 twitterapi.io 查询 X/Twitter；如果你已把 twitterapi.io key 填在旧的 `X_BEARER_TOKEN`，系统也会兼容读取。缺少这两个配置时 X/Twitter 来源会记录配置错误但不影响其他来源。`OPENROUTER_API_KEY` 和 `OPENROUTER_MODELS` 用于 OpenRouter 结构化热点判定。SMTP 配置用于邮件通知；如果 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASS`、`MAIL_FROM`、`MAIL_TO` 不完整，邮件通知将不可用，但不影响本地 Web 页面和 CLI 的基础使用。
+其中 `TAVILY_API_KEY` 用于 Tavily 广域搜索与 24 小时补漏；缺少该配置时服务仍会启动，RSS、GitHub、Hacker News、搜索 RSS、DuckDuckGo Lite、搜狗微信、Bilibili、微博热搜和已配置 key 的 X/Twitter 来源仍可运行，Tavily 来源会在扫描时记录配置错误。`GITHUB_TOKEN` 用于提升 GitHub API 额度；不配置时 GitHub 来源会使用未认证公共请求。`TWITTERAPI_IO_API_KEY` 用于通过 twitterapi.io 查询 X/Twitter；如果你已把 twitterapi.io key 填在旧的 `X_BEARER_TOKEN`，系统也会兼容读取。缺少这两个配置时 X/Twitter 来源会记录配置错误但不影响其他来源。`OPENROUTER_API_KEY` 和 `OPENROUTER_MODELS` 用于 OpenRouter 结构化热点判定。SMTP 配置用于邮件通知；如果 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASS`、`MAIL_FROM`、`MAIL_TO` 不完整，邮件通知将不可用，但不影响本地 Web 页面和 CLI 的基础使用。
 
 ## 多源采集
 
-系统支持 RSS、GitHub、Hacker News、Tavily 和 X/Twitter 五类来源。RSS/GitHub/HN 用于官方和社区的较高频扫描，Tavily 用于广域搜索和 24 小时补漏，X/Twitter 用于捕捉社区早期信号。X/Twitter 当前通过 twitterapi.io 的 `GET /twitter/tweet/advanced_search` 查询，使用 `X-API-Key` 鉴权，默认走可信账号白名单而不是开放关键词搜索，并会为每条 X 候选计算可靠性分数。
+系统支持 RSS、GitHub、Hacker News、Tavily、X/Twitter、搜索 RSS、SearXNG、DuckDuckGo Lite、搜狗微信、Bilibili 和微博热搜。RSS/GitHub/HN 用于官方和社区的较高频扫描，Tavily 用于广域搜索和 24 小时补漏，X/Twitter 用于捕捉社区早期信号；新增的无 key 来源用于搜索引擎、论文和国内内容补漏。X/Twitter 当前通过 twitterapi.io 的 `GET /twitter/tweet/advanced_search` 查询，使用 `X-API-Key` 鉴权，默认走可信账号白名单而不是开放关键词搜索，并会为每条 X 候选计算可靠性分数。
 
-首次启动且 `sources` 表为空时，系统会创建一组可编辑默认来源：OpenAI、Hugging Face、Google DeepMind RSS，Hacker News AI，GitHub AI Watchlist，两条 Tavily 搜索来源，以及默认关闭的 X/Twitter Early Signals。Anthropic 官方新闻来源也会保留为可编辑配置，但由于当前未发现稳定 RSS，默认关闭，避免一启动就产生来源健康错误。启用 X/Twitter 来源前需要先填写 `TWITTERAPI_IO_API_KEY`，或继续使用兼容的 `X_BEARER_TOKEN`。
+首次启动且 `sources` 表为空时，系统会创建一组可编辑默认来源：OpenAI、Hugging Face、Google DeepMind RSS，Hacker News AI，GitHub AI Watchlist，两条 Tavily 搜索来源，默认关闭的 X/Twitter Early Signals，以及 Bing News、Google News、arXiv、SearXNG、DuckDuckGo Lite、搜狗微信、Bilibili、微博热搜。Anthropic 官方新闻来源也会保留为可编辑配置，但由于当前未发现稳定 RSS，默认关闭，避免一启动就产生来源健康错误。启用 X/Twitter 来源前需要先填写 `TWITTERAPI_IO_API_KEY`，或继续使用兼容的 `X_BEARER_TOKEN`。
+
+无 key 来源默认策略：
+
+- `search_rss`：默认开启 Bing News、Google News 和 arXiv。它通过 `urlTemplate` 和 `queryTemplates` 生成 RSS/Atom 查询，解析结果后进入同一条候选流水线。
+- `searxng`：默认关闭。需要先自建或指定可访问的 SearXNG 实例，再把来源配置里的 `baseUrl` 改成实际地址。
+- `duckduckgo_lite`、`sogou_weixin`、`bilibili`、`weibo_hot`：默认关闭，作为低权重补漏来源。它们不需要 API key，但平台可能限频或风控；系统会把验证码、voucher 或接口异常记录到来源健康状态，不影响其他来源扫描。
+- `bilibili`：使用公开 WBI 搜索接口，运行时会自动获取 `buvid3` cookie 和 WBI key 并生成签名。若平台返回 `v_voucher`，表示当前请求被风控，需要稍后重试或手动降低频率。
 
 每个来源都有自己的平台、扫描频率、配置、游标、最近扫描时间、最近成功时间、错误次数和错误消息。扫描任务会按 `sources` 表中的 enabled/due 状态调度；禁用或删除来源后，系统不会再隐式回退到旧的 Tavily-only 采集。前端设置页和状态栏会展示来源平台、扫描频率、最近成功时间与错误状态，文章卡片会显示来源平台标签。X/Twitter 候选会按可靠性阈值降噪：低于 `minStoreReliabilityScore` 的内容不入库，低于 `minAnalysisReliabilityScore` 的内容只进入文章缓存；如果内容可信度中等但互动动量极高，且达到 `minMomentumAnalysisScore` 与 `minPriorityAnalysisScore`，则会作为高传播观察信号送 OpenRouter 分析。
 

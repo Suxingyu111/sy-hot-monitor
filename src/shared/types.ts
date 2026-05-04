@@ -3,7 +3,18 @@ export type SpoofRisk = 'high' | 'medium' | 'low';
 export type NotificationLevel = 'immediate' | 'digest' | 'none';
 export type EventStatus = 'active' | 'pending_analysis' | 'dismissed';
 export type SourceAuthorityLevel = 'official' | 'trusted' | 'community';
-export type SourcePlatform = 'rss' | 'github' | 'hacker_news' | 'tavily' | 'x';
+export type SourcePlatform =
+  | 'rss'
+  | 'github'
+  | 'hacker_news'
+  | 'tavily'
+  | 'x'
+  | 'search_rss'
+  | 'searxng'
+  | 'duckduckgo_lite'
+  | 'sogou_weixin'
+  | 'bilibili'
+  | 'weibo_hot';
 
 export interface Topic {
   id: string;

@@ -225,16 +225,163 @@ const defaultSources: CreateSourceInput[] = [
     },
     enabled: false,
   },
+  {
+    name: 'Bing News RSS Search',
+    type: 'search',
+    platform: 'search_rss',
+    url: 'https://www.bing.com/news/search',
+    authorityLevel: 'trusted',
+    scanIntervalMinutes: 60,
+    configJson: {
+      provider: 'bing_news',
+      windowHours: 24,
+      maxResults: 10,
+      urlTemplate: 'https://www.bing.com/news/search?q={query}&format=rss',
+      queryTemplates: [
+        '"{keyword}" AI announcement',
+        '"{keyword}" release',
+        '"{keyword}" launch',
+        '"{keyword}" benchmark',
+      ],
+    },
+    enabled: true,
+  },
+  {
+    name: 'Google News RSS Search',
+    type: 'search',
+    platform: 'search_rss',
+    url: 'https://news.google.com/rss/search',
+    authorityLevel: 'trusted',
+    scanIntervalMinutes: 60,
+    configJson: {
+      provider: 'google_news',
+      windowHours: 24,
+      maxResults: 10,
+      urlTemplate: 'https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en',
+      queryTemplates: [
+        '"{keyword}" AI when:1d',
+        '"{keyword}" announcement when:1d',
+        '"{keyword}" release when:1d',
+        '"{keyword}" benchmark when:1d',
+      ],
+    },
+    enabled: true,
+  },
+  {
+    name: 'arXiv AI Search',
+    type: 'official',
+    platform: 'search_rss',
+    url: 'https://export.arxiv.org/api/query',
+    authorityLevel: 'trusted',
+    scanIntervalMinutes: 240,
+    configJson: {
+      provider: 'arxiv',
+      windowHours: 168,
+      maxResults: 10,
+      urlTemplate:
+        'https://export.arxiv.org/api/query?search_query={query}&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending',
+      queryTemplates: [
+        'all:"{keyword}"',
+        'ti:"{keyword}"',
+      ],
+    },
+    enabled: true,
+  },
+  {
+    name: 'SearXNG Meta Search',
+    type: 'search',
+    platform: 'searxng',
+    url: 'http://127.0.0.1:8080/search',
+    authorityLevel: 'community',
+    scanIntervalMinutes: 60,
+    configJson: {
+      baseUrl: 'http://127.0.0.1:8080',
+      engines: ['duckduckgo', 'bing'],
+      categories: ['general', 'news'],
+      language: 'en',
+      timeRange: 'day',
+      pages: 1,
+      maxResults: 10,
+      queryTemplates: [
+        '"{keyword}" AI',
+        '"{keyword}" release',
+        '"{keyword}" announcement',
+      ],
+    },
+    enabled: false,
+  },
+  {
+    name: 'DuckDuckGo Lite Backfill',
+    type: 'search',
+    platform: 'duckduckgo_lite',
+    url: 'https://lite.duckduckgo.com/lite/',
+    authorityLevel: 'community',
+    scanIntervalMinutes: 120,
+    configJson: {
+      maxResults: 10,
+      queryTemplates: [
+        '"{keyword}" AI',
+        '"{keyword}" release',
+        '"{keyword}" announcement',
+      ],
+    },
+    enabled: false,
+  },
+  {
+    name: 'Sogou Weixin Articles',
+    type: 'search',
+    platform: 'sogou_weixin',
+    url: 'https://weixin.sogou.com/weixin',
+    authorityLevel: 'community',
+    scanIntervalMinutes: 180,
+    configJson: {
+      pages: 1,
+      maxResults: 10,
+    },
+    enabled: false,
+  },
+  {
+    name: 'Bilibili AI Videos',
+    type: 'community',
+    platform: 'bilibili',
+    url: 'https://api.bilibili.com/x/web-interface/wbi/search/type',
+    authorityLevel: 'community',
+    scanIntervalMinutes: 120,
+    configJson: {
+      searchType: 'video',
+      order: 'pubdate',
+      pages: 1,
+      maxResults: 10,
+      duration: 0,
+      tids: 0,
+    },
+    enabled: false,
+  },
+  {
+    name: 'Weibo Hot Search',
+    type: 'community',
+    platform: 'weibo_hot',
+    url: 'https://weibo.com/ajax/statuses/hot_band',
+    authorityLevel: 'community',
+    scanIntervalMinutes: 60,
+    configJson: {
+      maxResults: 50,
+      sourceOnly: true,
+    },
+    enabled: false,
+  },
 ];
 
 export function seedDefaultSources(db: AppDatabase): void {
   const sources = createSourcesRepository(db);
-
-  if (sources.list().length !== 0) {
-    return;
-  }
+  const existingNames = new Set(sources.list().map((source) => source.name));
 
   for (const source of defaultSources) {
+    if (existingNames.has(source.name)) {
+      continue;
+    }
+
     sources.create(source);
+    existingNames.add(source.name);
   }
 }

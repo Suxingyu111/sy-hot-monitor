@@ -6,11 +6,17 @@ import {
 import {
   createConfiguredTavilyCollector,
 } from './collector/tavilyCollector.js';
+import { createBilibiliCollector } from './collector/bilibiliCollector.js';
 import { createConfiguredXCollector } from './collector/xCollector.js';
 import { createCollectorRegistry } from './collector/collectorRegistry.js';
+import { createDuckDuckGoLiteCollector } from './collector/duckDuckGoLiteCollector.js';
 import { createGitHubCollector } from './collector/githubCollector.js';
 import { createHackerNewsCollector } from './collector/hackerNewsCollector.js';
 import { createRssCollector } from './collector/rssCollector.js';
+import { createSearchRssCollector } from './collector/searchRssCollector.js';
+import { createSearxngCollector } from './collector/searxngCollector.js';
+import { createSogouWeixinCollector } from './collector/sogouWeixinCollector.js';
+import { createWeiboHotCollector } from './collector/weiboHotCollector.js';
 import { getServerConfig, loadDotenv } from './config/env.js';
 import {
   createEmailNotifier,
@@ -61,12 +67,24 @@ const githubCollector = createGitHubCollector({ token: config.github.token });
 const hackerNewsCollector = createHackerNewsCollector();
 const tavilyCollector = createConfiguredTavilyCollector(config.tavily.apiKey);
 const xCollector = createConfiguredXCollector(config.x.apiKey);
+const searchRssCollector = createSearchRssCollector();
+const searxngCollector = createSearxngCollector();
+const duckDuckGoLiteCollector = createDuckDuckGoLiteCollector();
+const sogouWeixinCollector = createSogouWeixinCollector();
+const bilibiliCollector = createBilibiliCollector();
+const weiboHotCollector = createWeiboHotCollector();
 const collectorRegistry = createCollectorRegistry([
   rssCollector,
   githubCollector,
   hackerNewsCollector,
   tavilyCollector,
   xCollector,
+  searchRssCollector,
+  searxngCollector,
+  duckDuckGoLiteCollector,
+  sogouWeixinCollector,
+  bilibiliCollector,
+  weiboHotCollector,
 ]);
 const analyzer = createOpenRouterAnalyzer(
   createOpenRouterClient({

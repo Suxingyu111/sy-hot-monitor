@@ -90,6 +90,9 @@ const sourceOnlyPlatforms = new Set<SourcePlatform>([
   'github',
   'hacker_news',
 ]);
+const alwaysSourceOnlyPlatforms = new Set<SourcePlatform>([
+  'weibo_hot',
+]);
 
 function isSourceOnlyPlatform(platform: SourcePlatform): boolean {
   return sourceOnlyPlatforms.has(platform);
@@ -99,6 +102,13 @@ function collectKeywordsForSource(
   source: SourceConfig,
   enabledKeywords: Keyword[],
 ): Array<Keyword | undefined> {
+  if (
+    source.configJson.sourceOnly === true ||
+    alwaysSourceOnlyPlatforms.has(source.platform)
+  ) {
+    return [undefined];
+  }
+
   if (enabledKeywords.length > 0) {
     return enabledKeywords;
   }

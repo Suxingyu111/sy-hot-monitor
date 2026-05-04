@@ -27,6 +27,12 @@ const sourcePlatforms = [
   'hacker_news',
   'tavily',
   'x',
+  'search_rss',
+  'searxng',
+  'duckduckgo_lite',
+  'sogou_weixin',
+  'bilibili',
+  'weibo_hot',
 ] as const satisfies readonly SourceConfig['platform'][];
 
 function optionalJsonObject(value: unknown): Record<string, unknown> | undefined {

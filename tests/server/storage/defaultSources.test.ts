@@ -26,6 +26,14 @@ describe('default sources seeding', () => {
         'Tavily AI News',
         'Tavily 24h Backfill',
         'X/Twitter Early Signals',
+        'Bing News RSS Search',
+        'Google News RSS Search',
+        'arXiv AI Search',
+        'SearXNG Meta Search',
+        'DuckDuckGo Lite Backfill',
+        'Sogou Weixin Articles',
+        'Bilibili AI Videos',
+        'Weibo Hot Search',
       ]);
       expect(sources.map((source) => source.platform)).toEqual([
         'rss',
@@ -37,6 +45,14 @@ describe('default sources seeding', () => {
         'tavily',
         'tavily',
         'x',
+        'search_rss',
+        'search_rss',
+        'search_rss',
+        'searxng',
+        'duckduckgo_lite',
+        'sogou_weixin',
+        'bilibili',
+        'weibo_hot',
       ]);
 
       const openAiSource = sources.find((source) => source.name === 'OpenAI Blog RSS');
@@ -124,9 +140,107 @@ describe('default sources seeding', () => {
         ),
       ).toBe(true);
 
+      const bingSource = sources.find((source) => source.name === 'Bing News RSS Search');
+      expect(bingSource).toMatchObject({
+        platform: 'search_rss',
+        url: 'https://www.bing.com/news/search',
+        enabled: true,
+      });
+      expect(bingSource?.configJson).toMatchObject({
+        provider: 'bing_news',
+        urlTemplate: 'https://www.bing.com/news/search?q={query}&format=rss',
+      });
+
+      const googleSource = sources.find((source) => source.name === 'Google News RSS Search');
+      expect(googleSource?.configJson).toMatchObject({
+        provider: 'google_news',
+        urlTemplate: 'https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en',
+      });
+
+      const arxivSource = sources.find((source) => source.name === 'arXiv AI Search');
+      expect(arxivSource?.configJson).toMatchObject({
+        provider: 'arxiv',
+        urlTemplate:
+          'https://export.arxiv.org/api/query?search_query={query}&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending',
+      });
+
+      const searxngSource = sources.find((source) => source.name === 'SearXNG Meta Search');
+      expect(searxngSource).toMatchObject({
+        platform: 'searxng',
+        enabled: false,
+      });
+
+      const duckDuckGoSource = sources.find((source) => source.name === 'DuckDuckGo Lite Backfill');
+      expect(duckDuckGoSource).toMatchObject({
+        platform: 'duckduckgo_lite',
+        enabled: false,
+      });
+
+      const sogouSource = sources.find((source) => source.name === 'Sogou Weixin Articles');
+      expect(sogouSource).toMatchObject({
+        platform: 'sogou_weixin',
+        enabled: false,
+      });
+
+      const bilibiliSource = sources.find((source) => source.name === 'Bilibili AI Videos');
+      expect(bilibiliSource).toMatchObject({
+        platform: 'bilibili',
+        enabled: false,
+      });
+
+      const weiboSource = sources.find((source) => source.name === 'Weibo Hot Search');
+      expect(weiboSource).toMatchObject({
+        platform: 'weibo_hot',
+        enabled: false,
+      });
+      expect(weiboSource?.configJson.sourceOnly).toBe(true);
+
       seedDefaultSources(db);
 
-      expect(createSourcesRepository(db).list()).toHaveLength(9);
+      expect(createSourcesRepository(db).list()).toHaveLength(17);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('backfills missing default sources without duplicating existing defaults', () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const sources = createSourcesRepository(db);
+      sources.create({
+        name: 'OpenAI Blog RSS',
+        type: 'official',
+        platform: 'rss',
+        url: 'https://openai.com/news/rss.xml',
+        authorityLevel: 'official',
+        scanIntervalMinutes: 60,
+        configJson: {
+          feedUrl: 'https://openai.com/news/rss.xml',
+        },
+        enabled: true,
+      });
+      sources.create({
+        name: 'Custom Private Feed',
+        type: 'official',
+        platform: 'rss',
+        url: 'https://example.com/private.xml',
+        authorityLevel: 'trusted',
+        scanIntervalMinutes: 60,
+        enabled: true,
+      });
+
+      seedDefaultSources(db);
+
+      const seededSources = createSourcesRepository(db).list();
+      expect(
+        seededSources.filter((source) => source.name === 'OpenAI Blog RSS'),
+      ).toHaveLength(1);
+      expect(seededSources.some((source) => source.name === 'Custom Private Feed')).toBe(true);
+      expect(seededSources.some((source) => source.name === 'Bing News RSS Search')).toBe(true);
+      expect(seededSources.some((source) => source.name === 'Weibo Hot Search')).toBe(true);
+      expect(seededSources).toHaveLength(18);
     } finally {
       db.close();
     }
