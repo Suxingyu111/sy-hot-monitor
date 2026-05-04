@@ -64,8 +64,6 @@ function toSummary(...values: Array<string | null>): string {
 }
 
 function toSearchArticle(row: RawItemRow): SearchArticle {
-  parseJsonObject(row.engagement_json);
-
   return {
     id: row.id,
     sourceId: row.source_id ?? undefined,
@@ -73,6 +71,8 @@ function toSearchArticle(row: RawItemRow): SearchArticle {
     sourceType: row.source_type,
     platform: row.platform,
     authorityLevel: row.authority_level,
+    externalId: row.external_id ?? undefined,
+    engagementJson: parseJsonObject(row.engagement_json),
     url: row.url,
     title: row.title,
     summary: toSummary(row.raw_summary, row.content_excerpt),

@@ -96,6 +96,8 @@ export interface SearchArticle {
   sourceType?: 'official' | 'community' | 'search';
   platform?: SourcePlatform;
   authorityLevel?: SourceAuthorityLevel;
+  externalId?: string;
+  engagementJson?: Record<string, unknown>;
   url: string;
   title: string;
   summary: string;

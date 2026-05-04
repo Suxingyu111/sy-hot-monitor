@@ -256,6 +256,28 @@ describe('raw items repository', () => {
       engagement_json: JSON.stringify({ comments: 3 }),
     });
 
+    expect(rawItems.list()).toEqual([
+      expect.objectContaining({
+        sourceType: 'official',
+        platform: 'rss',
+        authorityLevel: 'official',
+        externalId: 'guid-1',
+        engagementJson: { comments: 3 },
+      }),
+    ]);
+
+    db.prepare('UPDATE raw_items SET engagement_json = @engagementJson WHERE id = @id').run({
+      id: saved[0].id,
+      engagementJson: '{malformed',
+    });
+
+    expect(rawItems.list()).toEqual([
+      expect.objectContaining({
+        externalId: 'guid-1',
+        engagementJson: {},
+      }),
+    ]);
+
     db.close();
   });
 
