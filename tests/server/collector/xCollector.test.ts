@@ -1,0 +1,606 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createConfiguredXCollector,
+  createXCollector,
+} from '../../../src/server/collector/xCollector';
+import type { SourceCollectInput } from '../../../src/server/collector/sourceCollector';
+import type { SourceConfig } from '../../../src/shared/types';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function xSource(overrides: Partial<SourceConfig> = {}): SourceConfig {
+  return {
+    id: 'source_x',
+    name: 'X Early Signals',
+    type: 'community',
+    platform: 'x',
+    url: 'x://recent-search',
+    authorityLevel: 'community',
+    scanIntervalMinutes: 15,
+    configJson: {},
+    cursorJson: {},
+    errorCount: 0,
+    lastErrorMessage: '',
+    enabled: true,
+    createdAt: '',
+    updatedAt: '',
+    ...overrides,
+  };
+}
+
+function collectInput(
+  sourceOverrides: Partial<SourceConfig> = {},
+): SourceCollectInput {
+  return {
+    source: xSource(sourceOverrides),
+    keyword: {
+      id: 'keyword_openai',
+      value: 'OpenAI',
+      matchMode: 'semantic',
+      enabled: true,
+      createdAt: '',
+      updatedAt: '',
+    },
+    now: new Date('2026-05-04T00:05:00.000Z'),
+    recentHours: 2,
+  };
+}
+
+describe('X collector', () => {
+  it('builds trusted account queries and attaches high reliability metadata for official linked posts', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '201',
+          url: 'https://x.com/OpenAI/status/201',
+          text: 'OpenAI announces Codex improvements https://t.co/official',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          retweetCount: 4,
+          replyCount: 2,
+          likeCount: 50,
+          quoteCount: 1,
+          viewCount: 12000,
+          author: {
+            id: 'u_openai',
+            name: 'OpenAI',
+            userName: 'OpenAI',
+            isBlueVerified: true,
+            followers: 10_000_000,
+          },
+          entities: {
+            urls: [
+              {
+                expanded_url: 'https://openai.com/news/codex-update',
+                display_url: 'openai.com/news/codex-update',
+              },
+            ],
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'trusted_accounts',
+          accounts: [
+            { handle: 'OpenAI', tier: 'official', domains: ['openai.com'] },
+            { handle: '@AnthropicAI', tier: 'official', domains: ['anthropic.com'] },
+            { handle: 'bad handle!', tier: 'official' },
+          ],
+          requireLinks: true,
+          excludeReplies: true,
+          language: 'en',
+          maxResults: 10,
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledWith(expect.objectContaining({
+      query: '(from:OpenAI OR from:AnthropicAI) "OpenAI" has:links -is:retweet -is:reply lang:en since_time:1777845900',
+      queryType: 'Latest',
+      cursor: '',
+    }));
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.engagementJson).toEqual(expect.objectContaining({
+      reliabilityScore: expect.any(Number),
+      sourceTrustTier: 'official',
+      reliabilityLevel: 'high',
+    }));
+    expect(result.items[0]?.rawJson.reliability).toEqual(expect.objectContaining({
+      provider: 'twitterapi.io',
+      score: expect.any(Number),
+      sourceTrustTier: 'official',
+      evidenceLevel: 'official_link',
+      matchedTrustedDomains: ['openai.com'],
+      linkedDomains: ['openai.com'],
+    }));
+    expect((result.items[0]?.rawJson.reliability as { score: number }).score)
+      .toBeGreaterThanOrEqual(85);
+  });
+
+  it('expands trusted account keyword aliases to avoid missing official product posts', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'trusted_accounts',
+          accounts: [
+            { handle: 'OpenAI', tier: 'official', domains: ['openai.com'] },
+          ],
+          keywordAliases: {
+            OpenAI: ['ChatGPT', 'GPT', 'Codex'],
+          },
+          requireLinks: true,
+          excludeReplies: true,
+          language: 'en',
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledWith(expect.objectContaining({
+      query: '(from:OpenAI) ("OpenAI" OR "ChatGPT" OR "GPT" OR "Codex") has:links -is:retweet -is:reply lang:en since_time:1777845900',
+    }));
+  });
+
+  it('scores trusted non-official accounts high enough for analysis when they cite reliable links', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '251',
+          url: 'https://x.com/sama/status/251',
+          text: 'ChatGPT Advanced Account Security is now available https://t.co/openai',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          retweetCount: 10,
+          replyCount: 5,
+          likeCount: 120,
+          quoteCount: 3,
+          viewCount: 50000,
+          author: {
+            id: 'u_sama',
+            name: 'Sam Altman',
+            userName: 'sama',
+            isBlueVerified: true,
+            followers: 3_000_000,
+          },
+          entities: {
+            urls: [
+              {
+                expanded_url: 'https://openai.com/news/account-security',
+                display_url: 'openai.com/news/account-security',
+              },
+            ],
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'trusted_accounts',
+          accounts: [
+            { handle: 'sama', tier: 'staff', domains: ['openai.com'] },
+          ],
+          keywordAliases: {
+            OpenAI: ['ChatGPT'],
+          },
+          requireLinks: true,
+          excludeReplies: true,
+          language: 'en',
+          minAnalysisReliabilityScore: 65,
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledWith(expect.objectContaining({
+      query: '(from:sama) ("OpenAI" OR "ChatGPT") has:links -is:retweet -is:reply lang:en since_time:1777845900',
+    }));
+    expect(result.items[0]?.rawJson.reliability).toEqual(expect.objectContaining({
+      sourceTrustTier: 'staff',
+      matchedTrustedDomains: ['openai.com'],
+    }));
+    expect((result.items[0]?.rawJson.reliability as { score: number }).score)
+      .toBeGreaterThanOrEqual(65);
+  });
+
+  it('hardens discovery search with verification, link, reply, and retweet filters', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '301',
+          url: 'https://x.com/random_ai/status/301',
+          text: 'OpenAI rumor with a link https://t.co/noise',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          author: {
+            id: 'u_random',
+            name: 'Random AI',
+            userName: 'random_ai',
+            isBlueVerified: true,
+            followers: 800,
+          },
+          entities: {
+            urls: [
+              {
+                expanded_url: 'https://example.com/rumor',
+                display_url: 'example.com/rumor',
+              },
+            ],
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'discovery_search',
+          queryTemplates: ['{keyword}'],
+          language: 'en',
+          maxResults: 10,
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledWith(expect.objectContaining({
+      query: 'OpenAI is:verified has:links -is:retweet -is:reply lang:en since_time:1777845900',
+      queryType: 'Top',
+      cursor: '',
+    }));
+    expect(result.items[0]?.rawJson.reliability).toEqual(expect.objectContaining({
+      sourceTrustTier: 'verified',
+      evidenceLevel: 'external_link',
+      linkedDomains: ['example.com'],
+    }));
+    expect((result.items[0]?.rawJson.reliability as { score: number }).score)
+      .toBeLessThan(65);
+  });
+
+  it('computes viral momentum without increasing reliability for untrusted posts', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '351',
+          url: 'https://x.com/viral_ai/status/351',
+          text: 'OpenAI rumor with a link https://t.co/noise',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          retweetCount: 4_000,
+          replyCount: 3_000,
+          likeCount: 20_000,
+          quoteCount: 800,
+          viewCount: 2_000_000,
+          bookmarkCount: 900,
+          author: {
+            id: 'u_viral',
+            name: 'Viral AI',
+            userName: 'viral_ai',
+            isBlueVerified: true,
+            followers: 50_000,
+          },
+          entities: {
+            urls: [
+              {
+                expanded_url: 'https://example.com/rumor',
+                display_url: 'example.com/rumor',
+              },
+            ],
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'discovery_search',
+          queryTemplates: ['{keyword}'],
+          language: 'en',
+          maxResults: 10,
+        },
+      }),
+    );
+
+    expect(result.items[0]?.rawJson.reliability).toEqual(expect.objectContaining({
+      sourceTrustTier: 'verified',
+    }));
+    expect((result.items[0]?.rawJson.reliability as { score: number }).score)
+      .toBeLessThan(65);
+    expect(result.items[0]?.rawJson.momentum).toEqual(expect.objectContaining({
+      score: expect.any(Number),
+      velocityScore: expect.any(Number),
+      engagementPattern: 'fast_spreading',
+      minMomentumAnalysisScore: 85,
+      minPriorityAnalysisScore: 55,
+    }));
+    expect(result.items[0]?.engagementJson).toEqual(expect.objectContaining({
+      momentumScore: expect.any(Number),
+      priorityScore: expect.any(Number),
+    }));
+    expect((result.items[0]?.rawJson.momentum as { score: number }).score)
+      .toBeGreaterThanOrEqual(85);
+    expect((result.items[0]?.engagementJson as { priorityScore: number }).priorityScore)
+      .toBeLessThan(65);
+  });
+
+  it('marks reply-heavy engagement as high discussion controversy', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '352',
+          url: 'https://x.com/argument_ai/status/352',
+          text: 'OpenAI claim with lots of arguments https://t.co/noise',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          retweetCount: 30,
+          replyCount: 2_000,
+          likeCount: 120,
+          quoteCount: 40,
+          viewCount: 120_000,
+          author: {
+            id: 'u_argument',
+            name: 'Argument AI',
+            userName: 'argument_ai',
+            isBlueVerified: true,
+            followers: 20_000,
+          },
+          entities: {
+            urls: [
+              {
+                expanded_url: 'https://example.com/claim',
+                display_url: 'example.com/claim',
+              },
+            ],
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'discovery_search',
+          queryTemplates: ['{keyword}'],
+          language: 'en',
+          maxResults: 10,
+        },
+      }),
+    );
+
+    expect(result.items[0]?.rawJson.momentum).toEqual(expect.objectContaining({
+      controversyScore: expect.any(Number),
+      engagementPattern: 'high_discussion',
+    }));
+    expect((result.items[0]?.rawJson.momentum as { controversyScore: number }).controversyScore)
+      .toBeGreaterThanOrEqual(70);
+  });
+
+  it('collects recent search posts through twitterapi.io advanced search', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '101',
+          url: 'https://x.com/OpenAI/status/101',
+          text: 'OpenAI launches a new coding agent',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          retweetCount: 2,
+          replyCount: 3,
+          likeCount: 10,
+          quoteCount: 4,
+          viewCount: 1000,
+          author: {
+            id: 'u1',
+            name: 'OpenAI',
+            userName: 'OpenAI',
+            isBlueVerified: true,
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['"{keyword}" (launch OR release)'],
+          maxResults: 20,
+        },
+        cursorJson: {
+          newestIdsByQuery: {
+            '"OpenAI" (launch OR release) -is:retweet': '99',
+          },
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledWith(expect.objectContaining({
+      query: '"OpenAI" (launch OR release) -filter:retweets since_time:1777845900',
+      queryType: 'Latest',
+      cursor: '',
+    }));
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({
+      sourceId: 'source_x',
+      sourceType: 'community',
+      platform: 'x',
+      authorityLevel: 'community',
+      externalId: '101',
+      url: 'https://x.com/OpenAI/status/101',
+      title: '@OpenAI: OpenAI launches a new coding agent',
+      content: 'OpenAI launches a new coding agent',
+      publishedAt: '2026-05-04T00:00:00.000Z',
+      collectedAt: '2026-05-04T00:05:00.000Z',
+      engagementJson: {
+        retweets: 2,
+        replies: 3,
+        likes: 10,
+        quotes: 4,
+        views: 1000,
+        authorUsername: 'OpenAI',
+        authorVerified: true,
+      },
+      rawJson: expect.objectContaining({
+        keywordId: 'keyword_openai',
+        keywordValue: 'OpenAI',
+      }),
+    });
+    expect(result.items[0]?.score).toBeGreaterThan(1);
+    expect(result.nextCursor).toEqual({
+      lastQueryAt: '2026-05-04T00:05:00.000Z',
+    });
+  });
+
+  it('builds watchlist account queries and ignores invalid handles', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      data: [],
+      meta: { result_count: 0 },
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'watchlist_accounts',
+          accounts: ['OpenAI', 'sama', 'bad handle!'],
+          maxResults: 10,
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledWith(expect.objectContaining({
+      query: '(from:OpenAI OR from:sama) "OpenAI" -filter:retweets since_time:1777845900',
+      queryType: 'Latest',
+      cursor: '',
+    }));
+    expect(result).toEqual({
+      items: [],
+      nextCursor: {
+        lastQueryAt: '2026-05-04T00:05:00.000Z',
+      },
+    });
+  });
+
+  it('returns the existing cursor without requesting when watchlist accounts are empty', async () => {
+    const requestJson = vi.fn();
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: { mode: 'watchlist_accounts', accounts: [] },
+        cursorJson: { lastQueryAt: '2026-05-04T00:00:00.000Z' },
+      }),
+    );
+
+    expect(requestJson).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      items: [],
+      nextCursor: { lastQueryAt: '2026-05-04T00:00:00.000Z' },
+    });
+  });
+
+  it('uses twitterapi.io api key headers in the default requester', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ status: 'success', tweets: [] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const collector = createXCollector({ apiKey: 'twitterapi-secret' });
+
+    await collector.collect(collectInput());
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('https://api.twitterapi.io/twitter/tweet/advanced_search?');
+    expect(String(url)).toContain('query=OpenAI+-filter%3Aretweets+since_time%3A');
+    expect(String(url)).toContain('queryType=Latest');
+    expect(String(url)).toContain('cursor=');
+    expect(init).toEqual({
+      headers: {
+        Accept: 'application/json',
+        'X-API-Key': 'twitterapi-secret',
+      },
+    });
+  });
+
+  it('throws a clear non-2xx error without exposing the twitterapi.io key', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      statusText: 'Too Many Requests twitterapi-secret',
+    }));
+    const collector = createXCollector({ apiKey: 'twitterapi-secret' });
+
+    await expect(collector.collect(collectInput())).rejects.toThrow(
+      'TwitterAPI.io request failed for /twitter/tweet/advanced_search: 429 Too Many Requests [redacted]',
+    );
+    await expect(collector.collect(collectInput())).rejects.not.toThrow('twitterapi-secret');
+  });
+
+  it('throws API-level twitterapi.io errors clearly', async () => {
+    const collector = createXCollector({
+      requestJson: vi.fn().mockResolvedValue({
+        status: 'error',
+        msg: 'invalid query',
+      }),
+    });
+
+    await expect(collector.collect(collectInput())).rejects.toThrow(
+      'TwitterAPI.io returned error for query "OpenAI -filter:retweets since_time:1777845900": invalid query',
+    );
+  });
+});
+
+describe('configured X collector', () => {
+  it('keeps x registered as a source-aware failing collector without twitterapi.io api key', async () => {
+    const collector = createConfiguredXCollector(undefined);
+
+    expect(collector.platform).toBe('x');
+    await expect(collector.collect(collectInput())).rejects.toThrow(
+      'TWITTERAPI_IO_API_KEY 或 X_BEARER_TOKEN 未配置，X/Twitter 来源暂不可用',
+    );
+  });
+
+  it('creates the real X collector when twitterapi.io api key is configured', async () => {
+    const requestJson = vi.fn().mockResolvedValue({ status: 'success', tweets: [] });
+    const collector = createConfiguredXCollector('twitterapi-secret', { requestJson });
+
+    const result = await collector.collect(collectInput());
+
+    expect(result).toEqual({
+      items: [],
+      nextCursor: { lastQueryAt: '2026-05-04T00:05:00.000Z' },
+    });
+    expect(requestJson).toHaveBeenCalled();
+  });
+});

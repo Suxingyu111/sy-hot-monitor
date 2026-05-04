@@ -5,6 +5,7 @@ import type {
 } from '../analysis/openRouterAnalyzer.js';
 import type {
   Keyword,
+  NotificationLevel,
   RawCandidate,
   SourceConfig,
   SourcePlatform,
@@ -132,6 +133,123 @@ function candidateWithSourceAndKeyword(
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function numberValue(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function xReliability(candidate: RawCandidate): {
+  score: number;
+  minStoreScore: number;
+  minAnalysisScore: number;
+} | undefined {
+  if (candidate.platform !== 'x' || !isRecord(candidate.rawJson.reliability)) {
+    return undefined;
+  }
+
+  const score = numberValue(candidate.rawJson.reliability.score);
+  if (score === undefined) {
+    return undefined;
+  }
+
+  return {
+    score,
+    minStoreScore: numberValue(candidate.rawJson.reliability.minStoreScore) ?? 45,
+    minAnalysisScore: numberValue(candidate.rawJson.reliability.minAnalysisScore) ?? 65,
+  };
+}
+
+function xMomentum(candidate: RawCandidate): {
+  score: number;
+  priorityScore: number;
+  minMomentumAnalysisScore: number;
+  minPriorityAnalysisScore: number;
+} | undefined {
+  if (candidate.platform !== 'x' || !isRecord(candidate.rawJson.momentum)) {
+    return undefined;
+  }
+
+  const score = numberValue(candidate.rawJson.momentum.score);
+  const priorityScore =
+    numberValue(candidate.rawJson.momentum.priorityScore) ??
+    numberValue(candidate.engagementJson?.priorityScore);
+
+  if (score === undefined || priorityScore === undefined) {
+    return undefined;
+  }
+
+  return {
+    score,
+    priorityScore,
+    minMomentumAnalysisScore:
+      numberValue(candidate.rawJson.momentum.minMomentumAnalysisScore) ?? 85,
+    minPriorityAnalysisScore:
+      numberValue(candidate.rawJson.momentum.minPriorityAnalysisScore) ?? 55,
+  };
+}
+
+function shouldStoreCandidate(candidate: RawCandidate): boolean {
+  const reliability = xReliability(candidate);
+  return reliability ? reliability.score >= reliability.minStoreScore : true;
+}
+
+function shouldAnalyzeCandidate(candidate: RawCandidate): boolean {
+  const reliability = xReliability(candidate);
+  if (!reliability) {
+    return true;
+  }
+
+  if (reliability.score >= reliability.minAnalysisScore) {
+    return true;
+  }
+
+  const momentum = xMomentum(candidate);
+  return Boolean(
+    momentum &&
+    reliability.score >= reliability.minStoreScore &&
+    momentum.score >= momentum.minMomentumAnalysisScore &&
+    momentum.priorityScore >= momentum.minPriorityAnalysisScore,
+  );
+}
+
+function notificationLevelForGroup(
+  notificationLevel: NotificationLevel,
+  items: RawCandidate[],
+): NotificationLevel {
+  const xOnlySignal = items.length > 0 && items.every((item) => item.platform === 'x');
+  const hasOfficialXSignal =
+    items.some((item) => item.authorityLevel === 'official') ||
+    hasHighReliabilityOfficialXSignal(items);
+
+  if (xOnlySignal && notificationLevel === 'immediate' && !hasOfficialXSignal) {
+    return 'digest';
+  }
+
+  return notificationLevel;
+}
+
+function hasHighReliabilityOfficialXSignal(items: RawCandidate[]): boolean {
+  return items.some((item) => {
+    if (item.platform !== 'x' || !isRecord(item.rawJson.reliability)) {
+      return false;
+    }
+
+    const reliability = item.rawJson.reliability;
+    const score = numberValue(reliability.score);
+    const minAnalysisScore = numberValue(reliability.minAnalysisScore) ?? 65;
+
+    return (
+      reliability.sourceTrustTier === 'official' &&
+      reliability.evidenceLevel === 'official_link' &&
+      score !== undefined &&
+      score >= Math.max(85, minAnalysisScore)
+    );
+  });
+}
+
 export function createScanService({
   db,
   collectorRegistry,
@@ -157,6 +275,7 @@ export function createScanService({
           forceAllSources: options.forceAllSources,
         });
         const savedCandidates: RawCandidate[] = [];
+        const analysisCandidates: RawCandidate[] = [];
 
         for (const source of dueSources) {
           const keywordsToCollect = collectKeywordsForSource(source, enabledKeywords);
@@ -165,17 +284,22 @@ export function createScanService({
           }
 
           const sourceCandidates: RawCandidate[] = [];
-          let nextCursor: Record<string, unknown> | undefined;
+          let sourceForCollection = source;
+          let nextCursor: Record<string, unknown> = source.cursorJson;
 
           try {
             for (const keyword of keywordsToCollect) {
               const result = await collectorRegistry.collect({
-                source,
+                source: sourceForCollection,
                 keyword,
                 now,
                 recentHours: recentNewsWindowHours,
               });
               nextCursor = result.nextCursor ?? nextCursor;
+              sourceForCollection = {
+                ...sourceForCollection,
+                cursorJson: nextCursor,
+              };
               sourceCandidates.push(
                 ...result.items.map((candidate) =>
                   candidateWithSourceAndKeyword(candidate, source, keyword),
@@ -184,12 +308,17 @@ export function createScanService({
             }
 
             if (sourceCandidates.length > 0) {
-              savedCandidates.push(...rawItems.saveMany(sourceCandidates));
+              const storableCandidates = sourceCandidates.filter(shouldStoreCandidate);
+              const savedSourceCandidates = rawItems.saveMany(storableCandidates);
+              savedCandidates.push(...savedSourceCandidates);
+              analysisCandidates.push(
+                ...savedSourceCandidates.filter(shouldAnalyzeCandidate),
+              );
             }
 
             sources.markSuccess(source.id, {
               scannedAt,
-              cursorJson: nextCursor ?? source.cursorJson,
+              cursorJson: nextCursor,
             });
           } catch (error) {
             sources.markFailure(source.id, {
@@ -202,7 +331,7 @@ export function createScanService({
         const eventInputs: CreateEventInput[] = [];
         const pendingGroupKeys = new Set<string>();
         let analyzedGroupCount = 0;
-        const candidateGroups = groupCandidates(savedCandidates).sort(
+        const candidateGroups = groupCandidates(analysisCandidates).sort(
           (left, right) => groupScore(right.items) - groupScore(left.items),
         );
 
@@ -246,7 +375,10 @@ export function createScanService({
             confidence: analysis.confidence,
             heatScore: analysis.heatScore,
             spoofRisk: analysis.spoofRisk,
-            notificationLevel: analysis.notificationLevel,
+            notificationLevel: notificationLevelForGroup(
+              analysis.notificationLevel,
+              group.items,
+            ),
             status: 'active',
             evidence: group.items.map((item, index) => ({
               rawItemId: item.id,

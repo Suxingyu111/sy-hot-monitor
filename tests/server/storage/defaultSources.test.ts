@@ -25,6 +25,7 @@ describe('default sources seeding', () => {
         'Hacker News AI',
         'Tavily AI News',
         'Tavily 24h Backfill',
+        'X/Twitter Early Signals',
       ]);
       expect(sources.map((source) => source.platform)).toEqual([
         'rss',
@@ -35,6 +36,7 @@ describe('default sources seeding', () => {
         'hacker_news',
         'tavily',
         'tavily',
+        'x',
       ]);
 
       const openAiSource = sources.find((source) => source.name === 'OpenAI Blog RSS');
@@ -71,9 +73,60 @@ describe('default sources seeding', () => {
       expect(backfillSource?.scanIntervalMinutes).toBe(1440);
       expect(backfillSource?.configJson.windowHours).toBe(24);
 
+      const xSource = sources.find((source) => source.name === 'X/Twitter Early Signals');
+      expect(xSource).toMatchObject({
+        enabled: false,
+        platform: 'x',
+        url: 'x://trusted-accounts',
+        scanIntervalMinutes: 15,
+      });
+      expect(xSource?.configJson).toMatchObject({
+        mode: 'trusted_accounts',
+        maxResults: 10,
+        requireLinks: true,
+        excludeReplies: true,
+        minStoreReliabilityScore: 45,
+        minAnalysisReliabilityScore: 65,
+        minMomentumAnalysisScore: 85,
+        minPriorityAnalysisScore: 55,
+      });
+      expect(xSource?.configJson.accounts).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          handle: 'OpenAI',
+          tier: 'official',
+          domains: ['openai.com'],
+        }),
+        expect.objectContaining({
+          handle: 'AnthropicAI',
+          tier: 'official',
+          domains: ['anthropic.com'],
+        }),
+        expect.objectContaining({
+          handle: 'sama',
+          tier: 'staff',
+        }),
+        expect.objectContaining({
+          handle: 'TechCrunch',
+          tier: 'media',
+        }),
+        expect.objectContaining({
+          handle: 'MIT_CSAIL',
+          tier: 'research',
+        }),
+        expect.objectContaining({
+          handle: 'karpathy',
+          tier: 'trusted',
+        }),
+      ]));
+      expect(
+        (xSource?.configJson.accounts as Array<{ tier: string }>).some(
+          (account) => account.tier !== 'official',
+        ),
+      ).toBe(true);
+
       seedDefaultSources(db);
 
-      expect(createSourcesRepository(db).list()).toHaveLength(8);
+      expect(createSourcesRepository(db).list()).toHaveLength(9);
     } finally {
       db.close();
     }

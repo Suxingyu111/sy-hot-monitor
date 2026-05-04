@@ -36,7 +36,7 @@ describe('collector registry', () => {
     expect(tavily.collect).toHaveBeenCalledOnce();
   });
 
-  it('throws a recoverable unsupported platform error for x in phase one', async () => {
+  it('throws a recoverable unsupported platform error when no x collector is registered', async () => {
     const registry = createCollectorRegistry([]);
 
     await expect(registry.collect({

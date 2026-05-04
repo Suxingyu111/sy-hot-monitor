@@ -134,13 +134,37 @@ describe('OpenRouter analyzer', () => {
       items: [
         {
           sourceType: 'official',
+          platform: 'x',
+          authorityLevel: 'community',
           url: 'https://openai.com/news/model',
           title: 'OpenAI model update',
           content: 'Official update',
           publishedAt: '2026-05-02T00:00:00.000Z',
           collectedAt: '2026-05-03T00:00:00.000Z',
           score: 0.95,
-          rawJson: {},
+          engagementJson: {
+            likes: 1200,
+            replies: 80,
+            retweets: 240,
+            quotes: 35,
+            reliabilityScore: 92,
+            sourceTrustTier: 'official',
+            momentumScore: 76,
+            priorityScore: 86,
+          },
+          rawJson: {
+            reliability: {
+              score: 92,
+              sourceTrustTier: 'official',
+              evidenceLevel: 'official_link',
+            },
+            momentum: {
+              score: 76,
+              velocityScore: 82,
+              controversyScore: 12,
+              engagementPattern: 'fast_spreading',
+            },
+          },
         },
       ],
     });
@@ -184,11 +208,34 @@ describe('OpenRouter analyzer', () => {
       items: [
         {
           sourceType: 'official',
+          platform: 'x',
+          authorityLevel: 'community',
           url: 'https://openai.com/news/model',
           title: 'OpenAI model update',
           content: 'Official update',
           publishedAt: '2026-05-02T00:00:00.000Z',
           score: 0.95,
+          engagement: {
+            likes: 1200,
+            replies: 80,
+            retweets: 240,
+            quotes: 35,
+            reliabilityScore: 92,
+            sourceTrustTier: 'official',
+            momentumScore: 76,
+            priorityScore: 86,
+          },
+          reliability: {
+            score: 92,
+            sourceTrustTier: 'official',
+            evidenceLevel: 'official_link',
+          },
+          momentum: {
+            score: 76,
+            velocityScore: 82,
+            controversyScore: 12,
+            engagementPattern: 'fast_spreading',
+          },
         },
       ],
     });

@@ -6,6 +6,7 @@ import {
 import {
   createConfiguredTavilyCollector,
 } from './collector/tavilyCollector.js';
+import { createConfiguredXCollector } from './collector/xCollector.js';
 import { createCollectorRegistry } from './collector/collectorRegistry.js';
 import { createGitHubCollector } from './collector/githubCollector.js';
 import { createHackerNewsCollector } from './collector/hackerNewsCollector.js';
@@ -42,6 +43,10 @@ if (!config.status.githubConfigured) {
   console.warn('GITHUB_TOKEN 未配置，GitHub 来源会使用未认证请求或受限于公共 API 限额');
 }
 
+if (!config.status.xConfigured) {
+  console.warn('TWITTERAPI_IO_API_KEY 或 X_BEARER_TOKEN 未配置，仅 X/Twitter 来源会记录配置错误，其他来源仍可运行');
+}
+
 if (!config.status.smtpConfigured) {
   console.warn('SMTP 未完整配置，邮件通知会失败直到配置完成');
 }
@@ -55,11 +60,13 @@ const rssCollector = createRssCollector();
 const githubCollector = createGitHubCollector({ token: config.github.token });
 const hackerNewsCollector = createHackerNewsCollector();
 const tavilyCollector = createConfiguredTavilyCollector(config.tavily.apiKey);
+const xCollector = createConfiguredXCollector(config.x.apiKey);
 const collectorRegistry = createCollectorRegistry([
   rssCollector,
   githubCollector,
   hackerNewsCollector,
   tavilyCollector,
+  xCollector,
 ]);
 const analyzer = createOpenRouterAnalyzer(
   createOpenRouterClient({

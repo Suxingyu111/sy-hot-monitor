@@ -12,6 +12,7 @@ import {
   type CreateEventInput,
 } from '../../../src/server/storage/eventsRepository';
 import { createKeywordsRepository } from '../../../src/server/storage/keywordsRepository';
+import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRepository';
 import { createSourcesRepository } from '../../../src/server/storage/sourcesRepository';
 import { createTopicsRepository } from '../../../src/server/storage/topicsRepository';
 
@@ -274,6 +275,424 @@ describe('scan service', () => {
       }));
     } finally {
       vi.useRealTimers();
+      db.close();
+    }
+  });
+
+  it('passes accumulated source cursors between keyword-driven collector calls', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const sources = createSourcesRepository(db);
+      const source = sources.create({
+        name: 'X Early Signals',
+        type: 'community',
+        platform: 'x',
+        url: 'x://recent-search',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 15,
+        configJson: {},
+        cursorJson: { newestIdsByQuery: { existing: '50' } },
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        value: 'Claude',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn(async ({ source: collectSource, keyword }: SourceCollectInput) => ({
+          items: [],
+          nextCursor: {
+            newestIdsByQuery: {
+              ...(collectSource.cursorJson.newestIdsByQuery as Record<string, string>),
+              [keyword?.value ?? 'source-only']: keyword?.value === 'OpenAI' ? '101' : '202',
+            },
+          },
+        })),
+      };
+      const analyzer = { analyze: vi.fn() };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(collectorRegistry.collect).toHaveBeenCalledTimes(2);
+      const firstKeyword = collectorRegistry.collect.mock.calls[0]?.[0].keyword?.value;
+      const firstCursorValue = firstKeyword === 'OpenAI' ? '101' : '202';
+      expect(collectorRegistry.collect.mock.calls[1]?.[0].source.cursorJson).toEqual({
+        newestIdsByQuery: {
+          existing: '50',
+          [firstKeyword ?? '']: firstCursorValue,
+        },
+      });
+      expect(sources.list().find((item) => item.id === source.id)?.cursorJson).toEqual({
+        newestIdsByQuery: {
+          existing: '50',
+          OpenAI: '101',
+          Claude: '202',
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
+  it('downgrades x-only early signals from immediate notifications to digest', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createSourcesRepository(db).create({
+        name: 'X Early Signals',
+        type: 'community',
+        platform: 'x',
+        url: 'x://recent-search',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 15,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({
+          items: [
+            {
+              sourceType: 'community',
+              platform: 'x',
+              authorityLevel: 'community',
+              url: 'https://x.com/example/status/101',
+              title: '@example: OpenAI launch rumor',
+              content: 'OpenAI launch rumor',
+              collectedAt: '2026-05-04T00:00:00.000Z',
+              score: 1.4,
+              rawJson: {},
+            },
+          ],
+          nextCursor: {},
+        }),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'high',
+          heatScore: 90,
+          spoofRisk: 'low',
+          shouldNotify: true,
+          notificationLevel: 'immediate',
+          summary: 'X 上出现早期发布信号。',
+          evidence: ['X post'],
+        }),
+      };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(createEventsRepository(db).list({ limit: 10 })[0]?.notificationLevel).toBe('digest');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps immediate notifications for high-reliability official x signals', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createSourcesRepository(db).create({
+        name: 'X Official Signals',
+        type: 'community',
+        platform: 'x',
+        url: 'x://trusted-accounts',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 15,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({
+          items: [
+            {
+              sourceType: 'community',
+              platform: 'x',
+              authorityLevel: 'community',
+              url: 'https://x.com/OpenAI/status/201',
+              title: '@OpenAI: ChatGPT Advanced Account Security',
+              content: 'ChatGPT Advanced Account Security is available',
+              collectedAt: '2026-05-04T00:00:00.000Z',
+              score: 2.5,
+              rawJson: {
+                reliability: {
+                  score: 100,
+                  sourceTrustTier: 'official',
+                  evidenceLevel: 'official_link',
+                  minStoreScore: 45,
+                  minAnalysisScore: 65,
+                },
+              },
+            },
+          ],
+          nextCursor: {},
+        }),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'high',
+          heatScore: 88,
+          spoofRisk: 'low',
+          shouldNotify: true,
+          notificationLevel: 'immediate',
+          summary: 'OpenAI 官方账号确认产品更新。',
+          evidence: ['OpenAI official X post'],
+        }),
+      };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(1) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(createEventsRepository(db).list({ limit: 10 })[0]?.notificationLevel)
+        .toBe('immediate');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('drops very low reliability x-only candidates before storage and analysis', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createSourcesRepository(db).create({
+        name: 'X Discovery',
+        type: 'community',
+        platform: 'x',
+        url: 'x://discovery-search',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 15,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({
+          items: [
+            {
+              sourceType: 'community',
+              platform: 'x',
+              authorityLevel: 'community',
+              url: 'https://x.com/random/status/101',
+              title: '@random: OpenAI rumor',
+              content: 'OpenAI rumor with no evidence',
+              collectedAt: '2026-05-04T00:00:00.000Z',
+              score: 1,
+              rawJson: {
+                reliability: {
+                  score: 30,
+                  sourceTrustTier: 'unknown',
+                  minStoreScore: 45,
+                  minAnalysisScore: 65,
+                },
+              },
+            },
+          ],
+          nextCursor: {},
+        }),
+      };
+      const analyzer = { analyze: vi.fn() };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(0);
+      expect(createRawItemsRepository(db).list()).toHaveLength(0);
+      expect(analyzer.analyze).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('stores medium reliability x candidates but keeps them out of event analysis', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createSourcesRepository(db).create({
+        name: 'X Discovery',
+        type: 'community',
+        platform: 'x',
+        url: 'x://discovery-search',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 15,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({
+          items: [
+            {
+              sourceType: 'community',
+              platform: 'x',
+              authorityLevel: 'community',
+              url: 'https://x.com/verified/status/101',
+              title: '@verified: OpenAI link',
+              content: 'OpenAI link from a verified but untrusted account',
+              collectedAt: '2026-05-04T00:00:00.000Z',
+              score: 1,
+              rawJson: {
+                reliability: {
+                  score: 55,
+                  sourceTrustTier: 'verified',
+                  minStoreScore: 45,
+                  minAnalysisScore: 65,
+                },
+              },
+            },
+          ],
+          nextCursor: {},
+        }),
+      };
+      const analyzer = { analyze: vi.fn() };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(1);
+      expect(result.eventCount).toBe(0);
+      expect(createRawItemsRepository(db).list()).toHaveLength(1);
+      expect(analyzer.analyze).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('analyzes high-momentum medium-reliability x candidates as watch signals', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createSourcesRepository(db).create({
+        name: 'X Discovery',
+        type: 'community',
+        platform: 'x',
+        url: 'x://discovery-search',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 15,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({
+          items: [
+            {
+              sourceType: 'community',
+              platform: 'x',
+              authorityLevel: 'community',
+              url: 'https://x.com/viral/status/101',
+              title: '@viral: OpenAI link spreading fast',
+              content: 'OpenAI link from a verified but untrusted account',
+              collectedAt: '2026-05-04T00:00:00.000Z',
+              score: 95,
+              engagementJson: {
+                likes: 20_000,
+                replies: 3_000,
+                retweets: 4_000,
+                quotes: 800,
+                views: 2_000_000,
+                momentumScore: 95,
+                priorityScore: 69,
+              },
+              rawJson: {
+                reliability: {
+                  score: 55,
+                  sourceTrustTier: 'verified',
+                  minStoreScore: 45,
+                  minAnalysisScore: 65,
+                },
+                momentum: {
+                  score: 95,
+                  priorityScore: 69,
+                  engagementPattern: 'fast_spreading',
+                },
+              },
+            },
+          ],
+          nextCursor: {},
+        }),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'rumor_watch',
+          confidence: 'medium',
+          heatScore: 72,
+          spoofRisk: 'medium',
+          shouldNotify: true,
+          notificationLevel: 'immediate',
+          summary: 'X 上有高传播但中等可信信号，需要观察。',
+          evidence: ['High-momentum X post'],
+        }),
+      };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(1);
+      expect(result.eventCount).toBe(1);
+      expect(analyzer.analyze).toHaveBeenCalledOnce();
+      const event = createEventsRepository(db).list({ limit: 10 })[0];
+      expect(event).toMatchObject({
+        eventType: 'rumor_watch',
+        notificationLevel: 'digest',
+      });
+    } finally {
       db.close();
     }
   });

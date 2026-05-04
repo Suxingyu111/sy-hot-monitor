@@ -18,6 +18,8 @@ function clearConfigEnv(): void {
     'SCAN_INTERVAL_MINUTES',
     'TAVILY_API_KEY',
     'GITHUB_TOKEN',
+    'TWITTERAPI_IO_API_KEY',
+    'X_BEARER_TOKEN',
     'OPENROUTER_API_KEY',
     'OPENROUTER_MODELS',
     'OPENROUTER_SITE_URL',
@@ -56,6 +58,7 @@ describe('getServerConfig', () => {
     vi.stubEnv('SCAN_INTERVAL_MINUTES', '90');
     vi.stubEnv('TAVILY_API_KEY', 'tvly-test');
     vi.stubEnv('GITHUB_TOKEN', 'ghp_test');
+    vi.stubEnv('TWITTERAPI_IO_API_KEY', 'twitterapi-test');
     vi.stubEnv('OPENROUTER_API_KEY', 'or-test');
     vi.stubEnv('OPENROUTER_MODELS', 'anthropic/claude-sonnet-4.5,openai/gpt-5-mini');
     vi.stubEnv('SMTP_HOST', 'smtp.example.com');
@@ -79,17 +82,20 @@ describe('getServerConfig', () => {
     expect(config.status).toEqual({
       tavilyConfigured: true,
       githubConfigured: true,
+      xConfigured: true,
       openRouterConfigured: true,
       smtpConfigured: true,
     });
     expect(Object.keys(config.status)).toEqual([
       'tavilyConfigured',
       'githubConfigured',
+      'xConfigured',
       'openRouterConfigured',
       'smtpConfigured',
     ]);
     expect(JSON.stringify(config.status)).not.toContain('tvly-test');
     expect(JSON.stringify(config.status)).not.toContain('ghp_test');
+    expect(JSON.stringify(config.status)).not.toContain('twitterapi-test');
     expect(JSON.stringify(config.status)).not.toContain('or-test');
     expect(JSON.stringify(config.status)).not.toContain('smtp-pass');
   });
@@ -106,6 +112,7 @@ describe('getServerConfig', () => {
     expect(config.status).toEqual({
       tavilyConfigured: false,
       githubConfigured: false,
+      xConfigured: false,
       openRouterConfigured: false,
       smtpConfigured: false,
     });
@@ -123,6 +130,33 @@ describe('getServerConfig', () => {
       githubConfigured: true,
     }));
     expect(JSON.stringify(config.status)).not.toContain('ghp_test');
+  });
+
+  it('reads optional TwitterAPI.io key without exposing it in status', async () => {
+    clearConfigEnv();
+    vi.stubEnv('TWITTERAPI_IO_API_KEY', 'twitterapi-test');
+
+    const { getServerConfig } = await loadConfigModule();
+    const config = getServerConfig();
+
+    expect(config.x).toEqual({ apiKey: 'twitterapi-test' });
+    expect(config.status).toEqual(expect.objectContaining({
+      xConfigured: true,
+    }));
+    expect(JSON.stringify(config.status)).not.toContain('twitterapi-test');
+  });
+
+  it('keeps X_BEARER_TOKEN as a backwards-compatible TwitterAPI.io key fallback', async () => {
+    clearConfigEnv();
+    vi.stubEnv('X_BEARER_TOKEN', 'legacy-twitterapi-key');
+
+    const { getServerConfig } = await loadConfigModule();
+    const config = getServerConfig();
+
+    expect(config.x).toEqual({ apiKey: 'legacy-twitterapi-key' });
+    expect(config.status).toEqual(expect.objectContaining({
+      xConfigured: true,
+    }));
   });
 
   it('parses SMTP_SECURE=true as true', async () => {

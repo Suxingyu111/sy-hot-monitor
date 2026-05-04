@@ -232,6 +232,22 @@ function normalizeHeatScore(value: unknown): number {
   return Math.round(Math.min(100, Math.max(0, numericValue)));
 }
 
+function reliabilityForItem(item: RawCandidate): Record<string, unknown> | undefined {
+  return isRecord(item.rawJson.reliability)
+    ? item.rawJson.reliability
+    : undefined;
+}
+
+function momentumForItem(item: RawCandidate): Record<string, unknown> | undefined {
+  return isRecord(item.rawJson.momentum)
+    ? item.rawJson.momentum
+    : undefined;
+}
+
+function engagementForItem(item: RawCandidate): Record<string, unknown> | undefined {
+  return isRecord(item.engagementJson) ? item.engagementJson : undefined;
+}
+
 function simplifyItem(item: RawCandidate): Record<string, unknown> {
   return {
     title: item.title,
@@ -239,7 +255,12 @@ function simplifyItem(item: RawCandidate): Record<string, unknown> {
     content: item.content.slice(0, maxAnalysisContentCharacters),
     score: item.score,
     sourceType: item.sourceType,
+    platform: item.platform,
+    authorityLevel: item.authorityLevel,
     publishedAt: item.publishedAt,
+    engagement: engagementForItem(item),
+    reliability: reliabilityForItem(item),
+    momentum: momentumForItem(item),
   };
 }
 
@@ -301,7 +322,7 @@ export function createOpenRouterAnalyzer(
             {
               role: 'system',
               content:
-                '你是 AI 热点监控系统的分析器。只返回一个 JSON 对象，字段必须是：isRelevant(boolean), eventType(string), confidence("high"|"medium"|"low"), heatScore(number), spoofRisk("high"|"medium"|"low"), shouldNotify(boolean), summary(string), evidence(string[])。evidence 必须是字符串数组。请保守识别假冒或转述内容，只有高可信来源才建议通知。',
+                '你是 AI 热点监控系统的分析器。只返回一个 JSON 对象，字段必须是：isRelevant(boolean), eventType(string), confidence("high"|"medium"|"low"), heatScore(number), spoofRisk("high"|"medium"|"low"), shouldNotify(boolean), summary(string), evidence(string[])。evidence 必须是字符串数组。请保守识别假冒或转述内容，只有高可信来源才建议通知。engagement 和 momentum 只代表传播热度与争议度，不代表事实可信度；高传播低可信的 X 内容应谨慎归为观察或传闻风险。',
             },
             {
               role: 'user',

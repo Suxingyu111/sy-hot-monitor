@@ -13,6 +13,6 @@ export interface SourceCollectResult {
 }
 
 export interface SourceCollector {
-  platform: Exclude<SourcePlatform, 'x'>;
+  platform: SourcePlatform;
   collect(input: SourceCollectInput): Promise<SourceCollectResult>;
 }

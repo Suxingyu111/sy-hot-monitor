@@ -256,6 +256,7 @@ describe('configuration routes', () => {
       expect(response.body).toEqual({
         tavilyConfigured: expect.any(Boolean),
         githubConfigured: expect.any(Boolean),
+        xConfigured: expect.any(Boolean),
         openRouterConfigured: expect.any(Boolean),
         smtpConfigured: expect.any(Boolean),
       });

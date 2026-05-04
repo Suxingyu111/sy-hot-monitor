@@ -135,6 +135,96 @@ const defaultSources: CreateSourceInput[] = [
     },
     enabled: true,
   },
+  {
+    name: 'X/Twitter Early Signals',
+    type: 'community',
+    platform: 'x',
+    url: 'x://trusted-accounts',
+    authorityLevel: 'community',
+    scanIntervalMinutes: 15,
+    configJson: {
+      mode: 'trusted_accounts',
+      windowHours: 2,
+      maxResults: 10,
+      requireLinks: true,
+      excludeReplies: true,
+      minStoreReliabilityScore: 45,
+      minAnalysisReliabilityScore: 65,
+      minMomentumAnalysisScore: 85,
+      minPriorityAnalysisScore: 55,
+      keywordAliases: {
+        OpenAI: ['ChatGPT', 'GPT', 'Codex'],
+        Anthropic: ['Claude'],
+        'Google DeepMind': ['Gemini', 'DeepMind'],
+        Mistral: ['Le Chat', 'Mixtral'],
+        'Hugging Face': ['Transformers', 'Gradio', 'smolagents'],
+      },
+      accounts: [
+        {
+          handle: 'OpenAI',
+          tier: 'official',
+          domains: ['openai.com'],
+        },
+        {
+          handle: 'AnthropicAI',
+          tier: 'official',
+          domains: ['anthropic.com'],
+        },
+        {
+          handle: 'GoogleDeepMind',
+          tier: 'official',
+          domains: ['deepmind.google', 'googleblog.com'],
+        },
+        {
+          handle: 'MistralAI',
+          tier: 'official',
+          domains: ['mistral.ai'],
+        },
+        {
+          handle: 'huggingface',
+          tier: 'official',
+          domains: ['huggingface.co'],
+        },
+        {
+          handle: 'sama',
+          tier: 'staff',
+          domains: ['openai.com'],
+        },
+        {
+          handle: 'gdb',
+          tier: 'staff',
+          domains: ['openai.com'],
+        },
+        {
+          handle: 'karpathy',
+          tier: 'trusted',
+          domains: ['karpathy.ai', 'github.io'],
+        },
+        {
+          handle: 'TechCrunch',
+          tier: 'media',
+          domains: ['techcrunch.com'],
+        },
+        {
+          handle: 'verge',
+          tier: 'media',
+          domains: ['theverge.com'],
+        },
+        {
+          handle: 'MIT_CSAIL',
+          tier: 'research',
+          domains: ['csail.mit.edu', 'mit.edu'],
+        },
+        {
+          handle: 'StanfordHAI',
+          tier: 'research',
+          domains: ['hai.stanford.edu', 'stanford.edu'],
+        },
+      ],
+      exampleAccounts: ['OpenAI', 'sama', 'TechCrunch', 'MIT_CSAIL'],
+    },
+    enabled: false,
+  },
 ];
 
 export function seedDefaultSources(db: AppDatabase): void {
