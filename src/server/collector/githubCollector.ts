@@ -218,6 +218,22 @@ function candidateFromEvent(
   };
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error && error.message.trim().length > 0
+    ? error.message.trim()
+    : String(error);
+}
+
+function redactToken(message: string, token?: string): string {
+  let redactedMessage = message.replace(/Bearer\s+[^\s,;)}\]]+/g, 'Bearer [redacted]');
+
+  if (token) {
+    redactedMessage = redactedMessage.split(token).join('[redacted]');
+  }
+
+  return redactedMessage;
+}
+
 async function defaultRequestJson(path: string, token?: string): Promise<unknown> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
@@ -228,15 +244,29 @@ async function defaultRequestJson(path: string, token?: string): Promise<unknown
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${GITHUB_API_BASE_URL}${path}`, { headers });
+  let response: Response;
 
-  if (!response.ok) {
+  try {
+    response = await fetch(`${GITHUB_API_BASE_URL}${path}`, { headers });
+  } catch (error) {
     throw new Error(
-      `GitHub request failed for ${path}: ${response.status} ${response.statusText}`.trim(),
+      `GitHub request failed for ${path}: ${redactToken(errorMessage(error), token)}`,
     );
   }
 
-  return response.json();
+  if (!response.ok) {
+    throw new Error(
+      `GitHub request failed for ${path}: ${response.status} ${redactToken(response.statusText, token)}`.trim(),
+    );
+  }
+
+  try {
+    return await response.json();
+  } catch (error) {
+    throw new Error(
+      `GitHub response JSON parse failed for ${path}: ${redactToken(errorMessage(error), token)}`,
+    );
+  }
 }
 
 export function createGitHubCollector(deps: GitHubCollectorDeps = {}): SourceCollector {
