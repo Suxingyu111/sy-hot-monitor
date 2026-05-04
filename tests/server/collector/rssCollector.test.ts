@@ -90,4 +90,113 @@ describe('rss collector', () => {
     expect(result.items).toEqual([]);
     expect(result.nextCursor).toEqual({ seen: ['tag:example.com,2026:model'] });
   });
+
+  it('matches keyword inside nested Atom XHTML content and keeps nested text as content', async () => {
+    const fetchFeed = vi.fn().mockResolvedValue(`<?xml version="1.0"?>
+      <feed>
+        <entry>
+          <id>tag:example.com,2026:nested</id>
+          <title>Release notes</title>
+          <link href="https://example.com/releases/nested" />
+          <content type="xhtml">
+            <div xmlns="http://www.w3.org/1999/xhtml">
+              <p>Official nested keyword details</p>
+              <p>Second paragraph</p>
+            </div>
+          </content>
+          <updated>2026-05-04T00:00:00.000Z</updated>
+        </entry>
+      </feed>`);
+
+    const collector = createRssCollector({ fetchText: fetchFeed });
+    const result = await collector.collect({
+      source: {
+        id: 'source_atom_nested',
+        name: 'Example Releases',
+        type: 'official',
+        platform: 'rss',
+        url: 'https://example.com/feed.xml',
+        authorityLevel: 'official',
+        scanIntervalMinutes: 15,
+        configJson: {},
+        cursorJson: {},
+        errorCount: 0,
+        lastErrorMessage: '',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      keyword: {
+        id: 'keyword_nested',
+        value: 'NESTED KEYWORD',
+        matchMode: 'exact',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T00:05:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.content).toContain('Official nested keyword details');
+    expect(result.items[0]?.content).toContain('Second paragraph');
+    expect(result.nextCursor).toEqual({ seen: ['tag:example.com,2026:nested'] });
+  });
+
+  it('does not advance seen cursor for items filtered out by keyword', async () => {
+    const fetchFeed = vi.fn().mockResolvedValue(`<?xml version="1.0"?>
+      <rss version="2.0">
+        <channel>
+          <item>
+            <guid>unmatched-1</guid>
+            <title>Unrelated release</title>
+            <link>https://example.com/releases/unrelated</link>
+            <description>No requested phrase here</description>
+            <pubDate>Mon, 04 May 2026 00:00:00 GMT</pubDate>
+          </item>
+          <item>
+            <guid>matched-1</guid>
+            <title>New MODEL capability</title>
+            <link>https://example.com/releases/model</link>
+            <description>Release details</description>
+            <pubDate>Mon, 04 May 2026 00:01:00 GMT</pubDate>
+          </item>
+        </channel>
+      </rss>`);
+
+    const collector = createRssCollector({ fetchText: fetchFeed });
+    const result = await collector.collect({
+      source: {
+        id: 'source_rss_keyword',
+        name: 'Example RSS',
+        type: 'official',
+        platform: 'rss',
+        url: 'https://example.com/rss.xml',
+        authorityLevel: 'official',
+        scanIntervalMinutes: 15,
+        configJson: {},
+        cursorJson: {},
+        errorCount: 0,
+        lastErrorMessage: '',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      keyword: {
+        id: 'keyword_model',
+        value: 'model',
+        matchMode: 'exact',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T00:05:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.externalId).toBe('matched-1');
+    expect(result.nextCursor).toEqual({ seen: ['matched-1'] });
+  });
 });

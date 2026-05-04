@@ -40,20 +40,28 @@ function asArray<T>(value: T | T[] | undefined): T[] {
   return Array.isArray(value) ? value : [value];
 }
 
-function nodeText(value: unknown): string {
+function textFragments(value: unknown): string[] {
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return String(value).trim();
+    const text = String(value).trim();
+    return text.length > 0 ? [text] : [];
+  }
+
+  if (Array.isArray(value)) {
+    return value.flatMap(textFragments);
   }
 
   const record = asRecord(value);
   if (!record) {
-    return '';
+    return [];
   }
 
-  const textValue = record['#text'];
-  return typeof textValue === 'string' || typeof textValue === 'number' || typeof textValue === 'boolean'
-    ? String(textValue).trim()
-    : '';
+  return Object.entries(record).flatMap(([key, item]) =>
+    key.startsWith('@_') ? [] : textFragments(item),
+  );
+}
+
+function nodeText(value: unknown): string {
+  return textFragments(value).join(' ');
 }
 
 function stringValue(value: unknown): string | undefined {
@@ -238,11 +246,11 @@ export function createRssCollector(
           continue;
         }
 
-        newSeen.push(feedItem.externalId);
-
         if (!matchesKeyword(feedItem, input.keyword?.value)) {
           continue;
         }
+
+        newSeen.push(feedItem.externalId);
 
         items.push({
           sourceId: input.source.id,
