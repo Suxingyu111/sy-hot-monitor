@@ -168,6 +168,75 @@ describe('tavily collector', () => {
 
     expect(candidates.map((candidate) => candidate.title)).toEqual(['Recent OpenAI release']);
   });
+
+  it('runs source-aware query templates with include domains', async () => {
+    const search = vi.fn().mockResolvedValue({
+      results: [
+        {
+          title: 'OpenAI release notes',
+          url: 'https://openai.com/news/release-notes',
+          content: 'Release notes',
+          score: 0.8,
+        },
+      ],
+    });
+    const collector = createTavilyCollector({ search });
+
+    const result = await collector.collect({
+      source: {
+        id: 'source_tavily',
+        name: 'Tavily Official Domains',
+        type: 'search',
+        platform: 'tavily',
+        url: 'tavily://official-domains',
+        authorityLevel: 'trusted',
+        scanIntervalMinutes: 60,
+        configJson: {
+          queryTemplates: ['"{keyword}" release', '"{keyword}" changelog'],
+          includeDomains: ['openai.com'],
+          maxResults: 5,
+          topic: 'news',
+          searchDepth: 'basic',
+          windowHours: 2,
+        },
+        cursorJson: {},
+        errorCount: 0,
+        lastErrorMessage: '',
+        enabled: true,
+        createdAt: '2026-05-04T00:00:00.000Z',
+        updatedAt: '2026-05-04T00:00:00.000Z',
+      },
+      keyword: {
+        id: 'keyword_1',
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T00:00:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(search).toHaveBeenNthCalledWith(
+      1,
+      '"OpenAI" release',
+      expect.objectContaining({
+        topic: 'news',
+        searchDepth: 'basic',
+        maxResults: 5,
+        includeDomains: ['openai.com'],
+      }),
+    );
+    expect(result.items[0]).toMatchObject({
+      sourceId: 'source_tavily',
+      sourceType: 'search',
+      platform: 'tavily',
+      authorityLevel: 'trusted',
+    });
+    expect(result.nextCursor).toEqual({ lastQueryAt: '2026-05-04T00:00:00.000Z' });
+  });
 });
 
 describe('raw items repository', () => {
