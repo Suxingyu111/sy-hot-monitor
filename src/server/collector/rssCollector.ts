@@ -1,5 +1,11 @@
 import { XMLParser } from 'fast-xml-parser';
 import type { RawCandidate } from '../../shared/types.js';
+import {
+  assertSafeRssFeedUrl,
+  safeFetchRssText,
+  type FetchImpl,
+  type ResolveHostname,
+} from '../security/safeUrl.js';
 import { stringArray } from './sourceConfig.js';
 import type {
   SourceCollectInput,
@@ -212,22 +218,26 @@ function nextSeenIds(existingSeen: string[], newSeen: string[]): string[] {
   return next;
 }
 
-async function defaultFetchText(url: string): Promise<string> {
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error(
-      `RSS feed request failed for ${url}: ${response.status} ${response.statusText}`.trim(),
-    );
-  }
-
-  return response.text();
-}
-
 export function createRssCollector(
-  deps: { fetchText?: (url: string) => Promise<string> } = {},
+  deps: {
+    fetchImpl?: FetchImpl;
+    fetchText?: (url: string) => Promise<string>;
+    resolveHostname?: ResolveHostname;
+  } = {},
 ): SourceCollector {
-  const fetchText = deps.fetchText ?? defaultFetchText;
+  const injectedFetchText = deps.fetchText;
+  const fetchText = injectedFetchText
+    ? async (url: string) => {
+        await assertSafeRssFeedUrl(url, {
+          resolveHostname: deps.resolveHostname,
+        });
+        return injectedFetchText(url);
+      }
+    : (url: string) =>
+        safeFetchRssText(url, {
+          fetchImpl: deps.fetchImpl,
+          resolveHostname: deps.resolveHostname,
+        });
 
   return {
     platform: 'rss',

@@ -156,6 +156,96 @@ describe('configuration routes', () => {
     }
   });
 
+  it('rejects obvious unsafe RSS source URLs while keeping non-RSS URLs allowed', async () => {
+    const { app, db } = createTestApp();
+
+    try {
+      const unsafeRssResponse = await request(app)
+        .post('/api/sources')
+        .send({
+          name: 'Unsafe RSS',
+          type: 'official',
+          platform: 'rss',
+          url: 'http://127.0.0.1/feed.xml',
+          authorityLevel: 'official',
+        });
+
+      expect(unsafeRssResponse.status).toBe(400);
+      expect(unsafeRssResponse.body.error.code).toBe('VALIDATION_ERROR');
+
+      const unsafeFeedUrlResponse = await request(app)
+        .post('/api/sources')
+        .send({
+          name: 'Unsafe RSS Config',
+          type: 'official',
+          platform: 'rss',
+          url: 'https://example.com/feed.xml',
+          authorityLevel: 'official',
+          configJson: { feedUrl: 'http://169.254.169.254/latest/meta-data' },
+        });
+
+      expect(unsafeFeedUrlResponse.status).toBe(400);
+      expect(unsafeFeedUrlResponse.body.error.code).toBe('VALIDATION_ERROR');
+
+      const tavilyResponse = await request(app)
+        .post('/api/sources')
+        .send({
+          name: 'Tavily News',
+          type: 'search',
+          platform: 'tavily',
+          url: 'tavily://news',
+          authorityLevel: 'trusted',
+        });
+
+      expect(tavilyResponse.status).toBe(201);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('rejects PATCH updates that would leave an RSS source with an unsafe URL', async () => {
+    const { app, db } = createTestApp();
+
+    try {
+      const createResponse = await request(app)
+        .post('/api/sources')
+        .send({
+          name: 'Safe RSS',
+          type: 'official',
+          platform: 'rss',
+          url: 'https://example.com/feed.xml',
+          authorityLevel: 'official',
+        });
+      expect(createResponse.status).toBe(201);
+
+      const unsafeUrlResponse = await request(app)
+        .patch(`/api/sources/${createResponse.body.id}`)
+        .send({ url: 'http://localhost/feed.xml' });
+
+      expect(unsafeUrlResponse.status).toBe(400);
+      expect(unsafeUrlResponse.body.error.code).toBe('VALIDATION_ERROR');
+
+      const unsafeFeedUrlResponse = await request(app)
+        .patch(`/api/sources/${createResponse.body.id}`)
+        .send({ configJson: { feedUrl: 'http://10.0.0.1/feed.xml' } });
+
+      expect(unsafeFeedUrlResponse.status).toBe(400);
+      expect(unsafeFeedUrlResponse.body.error.code).toBe('VALIDATION_ERROR');
+
+      const tavilyResponse = await request(app)
+        .patch(`/api/sources/${createResponse.body.id}`)
+        .send({ platform: 'tavily', url: 'tavily://news' });
+
+      expect(tavilyResponse.status).toBe(200);
+      expect(tavilyResponse.body).toMatchObject({
+        platform: 'tavily',
+        url: 'tavily://news',
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it('returns configuration status without sensitive fields', async () => {
     const { app, db } = createTestApp();
 

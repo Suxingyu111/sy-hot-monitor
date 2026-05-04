@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createRssCollector } from '../../../src/server/collector/rssCollector';
 
+const resolvePublicHost = vi.fn().mockResolvedValue(['93.184.216.34']);
+
 describe('rss collector', () => {
   it('maps RSS items into official raw candidates and advances seen cursor', async () => {
     const fetchFeed = vi.fn().mockResolvedValue(`<?xml version="1.0"?>
@@ -16,7 +18,10 @@ describe('rss collector', () => {
         </channel>
       </rss>`);
 
-    const collector = createRssCollector({ fetchText: fetchFeed });
+    const collector = createRssCollector({
+      fetchText: fetchFeed,
+      resolveHostname: resolvePublicHost,
+    });
     const result = await collector.collect({
       source: {
         id: 'source_rss',
@@ -65,7 +70,10 @@ describe('rss collector', () => {
         </entry>
       </feed>`);
 
-    const collector = createRssCollector({ fetchText: fetchFeed });
+    const collector = createRssCollector({
+      fetchText: fetchFeed,
+      resolveHostname: resolvePublicHost,
+    });
     const result = await collector.collect({
       source: {
         id: 'source_atom',
@@ -108,7 +116,10 @@ describe('rss collector', () => {
         </entry>
       </feed>`);
 
-    const collector = createRssCollector({ fetchText: fetchFeed });
+    const collector = createRssCollector({
+      fetchText: fetchFeed,
+      resolveHostname: resolvePublicHost,
+    });
     const result = await collector.collect({
       source: {
         id: 'source_atom_nested',
@@ -165,7 +176,10 @@ describe('rss collector', () => {
         </channel>
       </rss>`);
 
-    const collector = createRssCollector({ fetchText: fetchFeed });
+    const collector = createRssCollector({
+      fetchText: fetchFeed,
+      resolveHostname: resolvePublicHost,
+    });
     const result = await collector.collect({
       source: {
         id: 'source_rss_keyword',
@@ -198,5 +212,149 @@ describe('rss collector', () => {
     expect(result.items).toHaveLength(1);
     expect(result.items[0]?.externalId).toBe('matched-1');
     expect(result.nextCursor).toEqual({ seen: ['matched-1'] });
+  });
+
+  it.each([
+    'http://127.0.0.1/feed.xml',
+    'http://localhost/feed.xml',
+    'http://169.254.169.254/latest/meta-data',
+  ])('rejects unsafe feed URL %s before calling injected fetchText', async (url) => {
+    const fetchFeed = vi.fn().mockResolvedValue('<rss><channel /></rss>');
+    const collector = createRssCollector({
+      fetchText: fetchFeed,
+      resolveHostname: resolvePublicHost,
+    });
+
+    await expect(
+      collector.collect({
+        source: {
+          id: 'source_unsafe',
+          name: 'Unsafe RSS',
+          type: 'official',
+          platform: 'rss',
+          url,
+          authorityLevel: 'official',
+          scanIntervalMinutes: 15,
+          configJson: {},
+          cursorJson: {},
+          errorCount: 0,
+          lastErrorMessage: '',
+          enabled: true,
+          createdAt: '',
+          updatedAt: '',
+        },
+        now: new Date('2026-05-04T00:05:00.000Z'),
+        recentHours: 2,
+      }),
+    ).rejects.toThrow(/RSS feed URL 不安全/);
+
+    expect(fetchFeed).not.toHaveBeenCalled();
+  });
+
+  it('rejects feed URLs whose DNS result resolves to a private address', async () => {
+    const fetchFeed = vi.fn().mockResolvedValue('<rss><channel /></rss>');
+    const resolvePrivateHost = vi.fn().mockResolvedValue(['10.0.0.1']);
+    const collector = createRssCollector({
+      fetchText: fetchFeed,
+      resolveHostname: resolvePrivateHost,
+    });
+
+    await expect(
+      collector.collect({
+        source: {
+          id: 'source_private_dns',
+          name: 'Private DNS RSS',
+          type: 'official',
+          platform: 'rss',
+          url: 'https://feeds.example.com/rss.xml',
+          authorityLevel: 'official',
+          scanIntervalMinutes: 15,
+          configJson: {},
+          cursorJson: {},
+          errorCount: 0,
+          lastErrorMessage: '',
+          enabled: true,
+          createdAt: '',
+          updatedAt: '',
+        },
+        now: new Date('2026-05-04T00:05:00.000Z'),
+        recentHours: 2,
+      }),
+    ).rejects.toThrow(/RSS feed URL 不安全/);
+
+    expect(fetchFeed).not.toHaveBeenCalled();
+  });
+
+  it('fetches a legal RSS URL after safety validation', async () => {
+    const fetchFeed = vi.fn().mockResolvedValue('<rss><channel /></rss>');
+    const collector = createRssCollector({
+      fetchText: fetchFeed,
+      resolveHostname: resolvePublicHost,
+    });
+
+    const result = await collector.collect({
+      source: {
+        id: 'source_safe',
+        name: 'Safe RSS',
+        type: 'official',
+        platform: 'rss',
+        url: 'https://example.com/feed.xml',
+        authorityLevel: 'official',
+        scanIntervalMinutes: 15,
+        configJson: {},
+        cursorJson: {},
+        errorCount: 0,
+        lastErrorMessage: '',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T00:05:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(fetchFeed).toHaveBeenCalledWith('https://example.com/feed.xml');
+    expect(result.items).toEqual([]);
+  });
+
+  it('rejects redirects to private URLs before following them', async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(
+      new Response('', {
+        status: 302,
+        headers: { Location: 'http://127.0.0.1/feed.xml' },
+      }),
+    );
+    const collector = createRssCollector({
+      fetchImpl,
+      resolveHostname: resolvePublicHost,
+    });
+
+    await expect(
+      collector.collect({
+        source: {
+          id: 'source_redirect',
+          name: 'Redirect RSS',
+          type: 'official',
+          platform: 'rss',
+          url: 'https://example.com/feed.xml',
+          authorityLevel: 'official',
+          scanIntervalMinutes: 15,
+          configJson: {},
+          cursorJson: {},
+          errorCount: 0,
+          lastErrorMessage: '',
+          enabled: true,
+          createdAt: '',
+          updatedAt: '',
+        },
+        now: new Date('2026-05-04T00:05:00.000Z'),
+        recentHours: 2,
+      }),
+    ).rejects.toThrow(/RSS feed URL 不安全/);
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith('https://example.com/feed.xml', {
+      redirect: 'manual',
+    });
   });
 });

@@ -31,7 +31,7 @@ loadDotenv();
 const config = getServerConfig();
 
 if (!config.status.tavilyConfigured) {
-  console.warn('TAVILY_API_KEY 未配置，扫描会失败直到配置完成');
+  console.warn('TAVILY_API_KEY 未配置，仅 Tavily 来源会记录配置错误，RSS/GitHub/HN 仍可运行');
 }
 
 if (!config.status.openRouterConfigured) {

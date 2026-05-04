@@ -51,6 +51,27 @@ function createConfiguredEmailOptions(
   };
 }
 
+function createCorsOriginPolicy(config: ServerConfig) {
+  const allowedOrigins = new Set([
+    'http://127.0.0.1:5173',
+    'http://localhost:5173',
+    `http://127.0.0.1:${config.port}`,
+    `http://localhost:${config.port}`,
+  ]);
+
+  return (
+    origin: string | undefined,
+    callback: (err: Error | null, allow?: boolean) => void,
+  ) => {
+    if (!origin || allowedOrigins.has(origin)) {
+      callback(null, true);
+      return;
+    }
+
+    callback(null, false);
+  };
+}
+
 export function createApp(deps: AppDependencies = {}) {
   const config = getServerConfig();
   const app = express();
@@ -62,7 +83,7 @@ export function createApp(deps: AppDependencies = {}) {
     seedDefaultSources(db);
   }
 
-  app.use(cors());
+  app.use(cors({ origin: createCorsOriginPolicy(config) }));
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {

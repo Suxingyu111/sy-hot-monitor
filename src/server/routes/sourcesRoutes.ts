@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import type { SourceConfig } from '../../shared/types.js';
+import { isRssFeedUrlBasicallySafe } from '../security/safeUrl.js';
 import type { AppDatabase } from '../storage/database.js';
 import { createSourcesRepository } from '../storage/sourcesRepository.js';
 import {
@@ -33,6 +34,23 @@ function optionalJsonObject(value: unknown): Record<string, unknown> | undefined
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+function isValidRssSourceUrlConfig(
+  platform: SourceConfig['platform'],
+  url: string,
+  configJson: Record<string, unknown> | undefined,
+): boolean {
+  if (platform !== 'rss') {
+    return true;
+  }
+
+  if (!isRssFeedUrlBasicallySafe(url)) {
+    return false;
+  }
+
+  const feedUrl = configJson?.feedUrl;
+  return typeof feedUrl === 'string' ? isRssFeedUrlBasicallySafe(feedUrl) : true;
 }
 
 export function createSourcesRoutes(db: AppDatabase) {
@@ -71,6 +89,17 @@ export function createSourcesRoutes(db: AppDatabase) {
       scanIntervalMinutes === undefined ||
       typeof enabled !== 'boolean' ||
       (body.configJson !== undefined && configJson === undefined)
+    ) {
+      sendValidationError(res, validationMessages.invalid);
+      return;
+    }
+
+    if (
+      !isValidRssSourceUrlConfig(
+        platform as SourceConfig['platform'],
+        url,
+        configJson,
+      )
     ) {
       sendValidationError(res, validationMessages.invalid);
       return;
@@ -166,6 +195,26 @@ export function createSourcesRoutes(db: AppDatabase) {
         return;
       }
       input.enabled = body.enabled;
+    }
+
+    const existingSource = sources.list().find((source) => source.id === req.params.id);
+
+    if (!existingSource) {
+      res.status(404).json({
+        error: { code: 'NOT_FOUND', message: '来源不存在' },
+      });
+      return;
+    }
+
+    if (
+      !isValidRssSourceUrlConfig(
+        input.platform ?? existingSource.platform,
+        input.url ?? existingSource.url,
+        input.configJson ?? existingSource.configJson,
+      )
+    ) {
+      sendValidationError(res, validationMessages.invalid);
+      return;
     }
 
     const source = sources.update(req.params.id, input);
