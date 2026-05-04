@@ -7,11 +7,10 @@ import {
   createTavilyClient,
   createTavilyCollector,
 } from './collector/tavilyCollector.js';
-import type {
-  SourceCollectInput,
-  SourceCollectResult,
-} from './collector/sourceCollector.js';
-import type { Collector } from './collector/types.js';
+import { createCollectorRegistry } from './collector/collectorRegistry.js';
+import { createGitHubCollector } from './collector/githubCollector.js';
+import { createHackerNewsCollector } from './collector/hackerNewsCollector.js';
+import { createRssCollector } from './collector/rssCollector.js';
 import { getServerConfig, loadDotenv } from './config/env.js';
 import {
   createEmailNotifier,
@@ -26,6 +25,7 @@ import {
   type ScanRunOptions,
 } from './scanner/scanService.js';
 import { createDatabase, migrateDatabase } from './storage/database.js';
+import { seedDefaultSources } from './storage/defaultSources.js';
 import { createScanRunsRepository } from './storage/scanRunsRepository.js';
 
 loadDotenv();
@@ -39,52 +39,31 @@ if (!config.status.openRouterConfigured) {
   console.warn('OPENROUTER_API_KEY 未配置，扫描会失败直到配置完成');
 }
 
+if (!config.status.githubConfigured) {
+  console.warn('GITHUB_TOKEN 未配置，GitHub 来源会使用未认证请求或受限于公共 API 限额');
+}
+
 if (!config.status.smtpConfigured) {
   console.warn('SMTP 未完整配置，邮件通知会失败直到配置完成');
 }
 
-function createConfiguredCollector(): Collector {
-  try {
-    return createTavilyCollector(
-      createTavilyClient(config.tavily.apiKey ?? ''),
-    );
-  } catch (error) {
-    console.warn('Tavily 采集器初始化失败，扫描会失败直到配置完成', error);
-
-    return {
-      async collect() {
-        throw error;
-      },
-    };
-  }
-}
-
-function adaptCollectorToRegistry(collector: Collector) {
-  return {
-    async collect(input: SourceCollectInput): Promise<SourceCollectResult> {
-      if (!input.keyword) {
-        return { items: [] };
-      }
-
-      const items = await collector.collect({
-        keyword: {
-          id: input.keyword.id,
-          value: input.keyword.value,
-        },
-        recentHours: input.recentHours,
-      });
-
-      return { items };
-    },
-  };
-}
-
 const db = createDatabase(config.databasePath);
 migrateDatabase(db);
+seedDefaultSources(db);
 createScanRunsRepository(db).failRunning('服务重启前扫描未完成');
 
-const collector = createConfiguredCollector();
-const collectorRegistry = adaptCollectorToRegistry(collector);
+const rssCollector = createRssCollector();
+const githubCollector = createGitHubCollector({ token: config.github.token });
+const hackerNewsCollector = createHackerNewsCollector();
+const tavilyCollector = createTavilyCollector(
+  createTavilyClient(config.tavily.apiKey ?? ''),
+);
+const collectorRegistry = createCollectorRegistry([
+  rssCollector,
+  githubCollector,
+  hackerNewsCollector,
+  tavilyCollector,
+]);
 const analyzer = createOpenRouterAnalyzer(
   createOpenRouterClient({
     apiKey: config.openRouter.apiKey ?? '',

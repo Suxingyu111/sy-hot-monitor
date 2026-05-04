@@ -165,6 +165,7 @@ describe('configuration routes', () => {
       expect(response.status).toBe(200);
       expect(response.body).toEqual({
         tavilyConfigured: expect.any(Boolean),
+        githubConfigured: expect.any(Boolean),
         openRouterConfigured: expect.any(Boolean),
         smtpConfigured: expect.any(Boolean),
       });

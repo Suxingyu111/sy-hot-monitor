@@ -8,6 +8,7 @@ import {
   migrateDatabase,
   type AppDatabase,
 } from './storage/database.js';
+import { seedDefaultSources } from './storage/defaultSources.js';
 
 interface AppErrorLike {
   status?: number;
@@ -58,6 +59,7 @@ export function createApp(deps: AppDependencies = {}) {
 
   if (!deps.db) {
     migrateDatabase(db);
+    seedDefaultSources(db);
   }
 
   app.use(cors());
