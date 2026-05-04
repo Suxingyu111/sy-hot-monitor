@@ -196,6 +196,11 @@ function isSearchArticle(data: unknown): data is SearchArticle {
     typeof data.id === 'string' &&
     isOptionalString(data.topicId) &&
     isOptionalString(data.sourceId) &&
+    (data.sourceType === undefined || isSourceType(data.sourceType)) &&
+    (data.platform === undefined || isSourcePlatform(data.platform)) &&
+    (data.authorityLevel === undefined || isSourceAuthorityLevel(data.authorityLevel)) &&
+    isOptionalString(data.externalId) &&
+    (data.engagementJson === undefined || isJsonObject(data.engagementJson)) &&
     typeof data.url === 'string' &&
     typeof data.title === 'string' &&
     typeof data.summary === 'string' &&

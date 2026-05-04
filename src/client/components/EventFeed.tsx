@@ -108,7 +108,12 @@ export function EventFeed({ events, loading }: EventFeedProps) {
                   const sourceContent = (
                     <>
                       <Link2 aria-hidden="true" size={15} />
-                      <span>{evidence.title}</span>
+                      <span className="source-link__text">
+                        <span>{evidence.title}</span>
+                        {evidence.reason ? (
+                          <span className="source-link__reason">{evidence.reason}</span>
+                        ) : null}
+                      </span>
                     </>
                   );
 

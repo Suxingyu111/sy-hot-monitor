@@ -1,9 +1,21 @@
-import { Clock3, DatabaseZap, ListFilter, MailCheck, Radar, RotateCw, ShieldX } from 'lucide-react';
+import {
+  Clock3,
+  DatabaseZap,
+  ListFilter,
+  MailCheck,
+  Radar,
+  RadioTower,
+  RotateCw,
+  ShieldX,
+  TriangleAlert,
+} from 'lucide-react';
+import type { SourceConfig } from '../../shared/types';
 import { HoverBorderGradient } from './ui/aceternity';
 
 interface StatusPanelProps {
   eventCount: number;
   onScan: () => void;
+  sources: SourceConfig[];
   scanning?: boolean;
   lastUpdatedLabel?: string;
 }
@@ -11,9 +23,19 @@ interface StatusPanelProps {
 export function StatusPanel({
   eventCount,
   onScan,
+  sources,
   scanning = false,
   lastUpdatedLabel = '尚未同步',
 }: StatusPanelProps) {
+  const enabledSourceCount = sources.filter((source) => source.enabled).length;
+  const errorSourceCount = sources.filter((source) => source.errorCount > 0).length;
+  const latestSourceSuccess =
+    sources
+      .map((source) => source.lastSuccessAt)
+      .filter((lastSuccessAt): lastSuccessAt is string => Boolean(lastSuccessAt))
+      .sort()
+      .at(-1) ?? '尚未成功扫描';
+
   return (
     <aside className="status-panel" aria-label="扫描状态">
       <div className="status-panel__header">
@@ -39,6 +61,30 @@ export function StatusPanel({
           <strong>{lastUpdatedLabel}</strong>
         </div>
       </div>
+
+      <section className="source-health-summary" aria-label="来源健康概览">
+        <div className="source-health-summary__item">
+          <RadioTower aria-hidden="true" size={17} />
+          <div>
+            <span className="status-metric__label">启用来源</span>
+            <strong>{enabledSourceCount} / {sources.length}</strong>
+          </div>
+        </div>
+        <div className="source-health-summary__item source-health-summary__item--warning">
+          <TriangleAlert aria-hidden="true" size={17} />
+          <div>
+            <span className="status-metric__label">异常来源</span>
+            <strong>{errorSourceCount}</strong>
+          </div>
+        </div>
+        <div className="source-health-summary__item">
+          <Clock3 aria-hidden="true" size={17} />
+          <div>
+            <span className="status-metric__label">最近来源成功</span>
+            <strong>{latestSourceSuccess}</strong>
+          </div>
+        </div>
+      </section>
 
       <section className="policy-panel" aria-label="基本通知策略状态">
         <span className="policy-panel__title">基本通知策略</span>

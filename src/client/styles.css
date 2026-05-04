@@ -667,6 +667,7 @@ p {
 }
 
 .source-link {
+  align-items: flex-start;
   min-height: 44px;
   min-width: 0;
   max-width: 100%;
@@ -680,9 +681,26 @@ p {
   transition: background 180ms ease, border-color 180ms ease, color 180ms ease;
 }
 
-.source-link span {
+.source-link svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.source-link span,
+.source-link__text {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.source-link__text {
+  display: grid;
+  gap: 2px;
+}
+
+.source-link__reason {
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.35;
 }
 
 .source-link:hover {
@@ -886,6 +904,37 @@ p {
 .policy-signal--silent {
   border-left-color: var(--color-watching);
   color: var(--color-watching);
+}
+
+.source-health-summary {
+  display: grid;
+  gap: 10px;
+  border-bottom: 1px solid rgba(43, 51, 39, 0.72);
+  padding: var(--space-md) 0;
+}
+
+.source-health-summary__item {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 10px;
+  color: var(--color-cold);
+}
+
+.source-health-summary__item--warning {
+  color: var(--color-watching);
+}
+
+.source-health-summary__item > div {
+  min-width: 0;
+}
+
+.source-health-summary__item strong {
+  display: block;
+  color: var(--color-on-primary);
+  font-size: 14px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .scan-button {
@@ -1106,6 +1155,98 @@ p {
   font-family: "Fira Code", ui-monospace, SFMono-Regular, monospace;
   font-size: 12px;
   font-weight: 700;
+}
+
+.source-switchboard {
+  gap: var(--space-sm);
+}
+
+.source-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.source-list__item {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  border: 1px solid rgba(109, 246, 194, 0.18);
+  border-radius: var(--radius-panel);
+  background: rgba(8, 9, 6, 0.46);
+  padding: 11px 12px;
+}
+
+.source-list__topline,
+.source-list__meta {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: var(--space-sm);
+}
+
+.source-list__topline {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.source-list__topline strong {
+  min-width: 0;
+  color: var(--color-on-primary);
+  font-size: 14px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.source-list__meta {
+  color: var(--color-muted);
+  font-family: "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.source-list__meta span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.source-platform {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid rgba(113, 225, 255, 0.32);
+  border-radius: var(--radius-panel);
+  background: rgba(113, 225, 255, 0.08);
+  color: var(--color-cold);
+  padding: 4px 7px;
+  font-family: "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.source-error {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 6px;
+  margin: 0;
+  border-left: 2px solid var(--color-watching);
+  color: #ffe3a0;
+  padding-left: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.source-error svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
 }
 
 .ops-empty,

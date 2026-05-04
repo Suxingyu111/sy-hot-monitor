@@ -121,6 +121,9 @@ export function ArticlesPanel({ articles, query, onSearch }: ArticlesPanelProps)
                     <Clock3 aria-hidden="true" size={14} />
                     {article.publishedAt ?? article.collectedAt}
                   </span>
+                  {article.platform ? (
+                    <span className="source-platform">{article.platform}</span>
+                  ) : null}
                   <span>
                     <Gauge aria-hidden="true" size={14} />
                     {article.score.toFixed(2)}

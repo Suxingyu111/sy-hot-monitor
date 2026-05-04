@@ -47,6 +47,8 @@ const source = {
   scanIntervalMinutes: 10,
   configJson: { list: 'newstories', maxItems: 30 },
   cursorJson: {},
+  lastScannedAt: '2026-05-04T00:05:00.000Z',
+  lastSuccessAt: '2026-05-04T00:00:00.000Z',
   errorCount: 0,
   lastErrorMessage: '',
   enabled: true,
@@ -63,6 +65,7 @@ const article = {
   collectedAt: '2026-05-03T08:00:00.000Z',
   score: 0.92,
   keywordValue: 'OpenAI',
+  platform: 'hacker_news',
 };
 
 describe('client api', () => {
@@ -278,6 +281,30 @@ describe('client api', () => {
             },
           ],
         }),
+      }),
+    );
+
+    await expect(fetchArticles()).rejects.toThrow('文章加载失败');
+  });
+
+  it('rejects article responses with malformed optional source platform', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ items: [{ ...article, platform: 'mastodon' }] }),
+      }),
+    );
+
+    await expect(fetchArticles()).rejects.toThrow('文章加载失败');
+  });
+
+  it('rejects article responses with non-object engagement JSON', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ items: [{ ...article, engagementJson: [] }] }),
       }),
     );
 

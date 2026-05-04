@@ -15,6 +15,7 @@ import {
   fetchEvents,
   fetchKeywords,
   fetchScanRuns,
+  fetchSources,
   triggerScan,
   updateKeywordEnabled,
 } from './api';
@@ -25,7 +26,7 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { StatusPanel } from './components/StatusPanel';
 import { BackgroundBeams, Spotlight } from './components/ui/aceternity';
 import type { ScanRun } from './api';
-import type { HotEvent, Keyword, SearchArticle } from '../shared/types';
+import type { HotEvent, Keyword, SearchArticle, SourceConfig } from '../shared/types';
 
 type ActiveTab = 'feed' | 'settings' | 'scans' | 'articles';
 
@@ -55,6 +56,7 @@ export function App() {
   const [keywords, setKeywords] = useState<Keyword[]>([]);
   const [scanRuns, setScanRuns] = useState<ScanRun[]>([]);
   const [articles, setArticles] = useState<SearchArticle[]>([]);
+  const [sources, setSources] = useState<SourceConfig[]>([]);
   const [articleQuery, setArticleQuery] = useState('');
   const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
   const [loading, setLoading] = useState(true);
@@ -65,6 +67,7 @@ export function App() {
   const latestKeywordsRequestId = useRef(0);
   const latestScanRunsRequestId = useRef(0);
   const latestArticlesRequestId = useRef(0);
+  const latestSourcesRequestId = useRef(0);
   const scanInFlightRef = useRef(false);
 
   const loadEvents = useCallback(async () => {
@@ -124,12 +127,26 @@ export function App() {
     }
   }, []);
 
+  const loadSources = useCallback(async () => {
+    const requestId = latestSourcesRequestId.current + 1;
+    latestSourcesRequestId.current = requestId;
+    try {
+      const nextSources = await fetchSources();
+      if (requestId !== latestSourcesRequestId.current) return;
+      setSources(nextSources);
+    } catch (loadError) {
+      if (requestId !== latestSourcesRequestId.current) return;
+      setError(loadError instanceof Error ? loadError.message : '来源加载失败');
+    }
+  }, []);
+
   useEffect(() => {
     void loadEvents();
     void loadKeywords();
     void loadScanRuns();
     void loadArticles();
-  }, [loadArticles, loadEvents, loadKeywords, loadScanRuns]);
+    void loadSources();
+  }, [loadArticles, loadEvents, loadKeywords, loadScanRuns, loadSources]);
 
   async function handleScan() {
     if (scanning || scanInFlightRef.current) return;
@@ -138,7 +155,7 @@ export function App() {
     setError(null);
     try {
       await triggerScan();
-      await Promise.all([loadEvents(), loadScanRuns(), loadArticles(articleQuery)]);
+      await Promise.all([loadEvents(), loadScanRuns(), loadArticles(articleQuery), loadSources()]);
     } catch (scanError) {
       setError(scanError instanceof Error ? scanError.message : '扫描触发失败');
     } finally {
@@ -180,6 +197,7 @@ export function App() {
           keywords={keywords}
           onCreateKeyword={handleCreateKeyword}
           onToggleKeyword={handleToggleKeyword}
+          sources={sources}
         />
       );
     }
@@ -291,6 +309,7 @@ export function App() {
           lastUpdatedLabel={lastUpdatedLabel}
           onScan={handleScan}
           scanning={scanning}
+          sources={sources}
         />
       </div>
     </main>

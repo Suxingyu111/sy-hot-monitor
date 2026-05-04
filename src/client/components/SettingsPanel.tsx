@@ -1,15 +1,17 @@
-import { KeyRound, Plus, SlidersHorizontal } from 'lucide-react';
+import { KeyRound, Plus, RadioTower, SlidersHorizontal, TriangleAlert } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
-import type { Keyword } from '../../shared/types';
+import type { Keyword, SourceConfig } from '../../shared/types';
 
 interface SettingsPanelProps {
   keywords: Keyword[];
+  sources: SourceConfig[];
   onCreateKeyword: (value: string) => void | Promise<void>;
   onToggleKeyword: (id: string, enabled: boolean) => void | Promise<void>;
 }
 
 export function SettingsPanel({
   keywords,
+  sources,
   onCreateKeyword,
   onToggleKeyword,
 }: SettingsPanelProps) {
@@ -93,6 +95,41 @@ export function SettingsPanel({
             </ul>
           ) : (
             <p className="keyword-empty">暂无关键字</p>
+          )}
+        </div>
+
+        <div className="control-block source-switchboard" aria-label="来源健康状态">
+          <div className="control-block__header">
+            <RadioTower aria-hidden="true" size={18} />
+            <span>来源健康</span>
+          </div>
+          {sources.length > 0 ? (
+            <ul className="source-list">
+              {sources.map((source) => (
+                <li className="source-list__item" key={source.id}>
+                  <div className="source-list__topline">
+                    <strong>{source.name}</strong>
+                    <span className="source-platform">{source.platform}</span>
+                  </div>
+                  <div className="source-list__meta">
+                    <span>{source.scanIntervalMinutes} 分钟</span>
+                    <span>
+                      {source.lastSuccessAt
+                        ? `最近成功 ${source.lastSuccessAt}`
+                        : '尚未成功扫描'}
+                    </span>
+                  </div>
+                  {source.errorCount > 0 ? (
+                    <p className="source-error">
+                      <TriangleAlert aria-hidden="true" size={15} />
+                      {source.lastErrorMessage || `${source.errorCount} 次来源错误`}
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="keyword-empty">暂无来源</p>
           )}
         </div>
       </div>

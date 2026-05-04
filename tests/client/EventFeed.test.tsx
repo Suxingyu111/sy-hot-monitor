@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/client/App';
 import { EventFeed } from '../../src/client/components/EventFeed';
 import { StatusPanel } from '../../src/client/components/StatusPanel';
-import type { HotEvent, Keyword, SearchArticle } from '../../src/shared/types';
+import type { HotEvent, Keyword, SearchArticle, SourceConfig } from '../../src/shared/types';
 
 const event: HotEvent = {
   id: 'event_1',
@@ -41,6 +41,25 @@ const keyword: Keyword = {
   updatedAt: '2026-05-03T00:00:00.000Z',
 };
 
+const source: SourceConfig = {
+  id: 'source_1',
+  name: 'HN',
+  type: 'community',
+  platform: 'hacker_news',
+  url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
+  authorityLevel: 'community',
+  scanIntervalMinutes: 10,
+  configJson: { list: 'newstories' },
+  cursorJson: {},
+  lastScannedAt: '2026-05-04T00:05:00.000Z',
+  lastSuccessAt: '2026-05-04T00:00:00.000Z',
+  errorCount: 0,
+  lastErrorMessage: '',
+  enabled: true,
+  createdAt: '2026-05-03T00:00:00.000Z',
+  updatedAt: '2026-05-03T00:00:00.000Z',
+};
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((nextResolve) => {
@@ -57,6 +76,13 @@ function eventResponse(items: HotEvent[]) {
 }
 
 function keywordResponse(items: Keyword[]) {
+  return {
+    ok: true,
+    json: vi.fn().mockResolvedValue(items),
+  };
+}
+
+function sourcesResponse(items: SourceConfig[]) {
   return {
     ok: true,
     json: vi.fn().mockResolvedValue(items),
@@ -82,6 +108,7 @@ const article: SearchArticle = {
   collectedAt: '2026-05-03T08:00:00.000Z',
   score: 0.92,
   keywordValue: 'OpenAI',
+  platform: 'hacker_news',
 };
 
 const searchedArticle: SearchArticle = {
@@ -113,16 +140,19 @@ function appFetchMock({
   scanRuns = [],
   articles = [article],
   searchedArticles = [searchedArticle],
+  sources = [source],
 }: {
   events?: HotEvent[];
   keywords?: Keyword[];
   scanRuns?: typeof scanRun[];
   articles?: SearchArticle[];
   searchedArticles?: SearchArticle[];
+  sources?: SourceConfig[];
 } = {}) {
   return vi.fn((url: string, init?: RequestInit) => {
     if (url === '/api/events') return Promise.resolve(eventResponse(events));
     if (url === '/api/keywords') return Promise.resolve(keywordResponse(keywords));
+    if (url === '/api/sources') return Promise.resolve(sourcesResponse(sources));
     if (url === '/api/scans' && init?.method === 'POST') return Promise.resolve({ ok: true });
     if (url === '/api/scans') return Promise.resolve(scanRunsResponse(scanRuns));
     if (url === '/api/articles') return Promise.resolve(articlesResponse(articles));
@@ -143,6 +173,7 @@ describe('EventFeed', () => {
     expect(screen.getByText('OpenAI 发布新模型')).toBeInTheDocument();
     expect(screen.getByText('可信度：high')).toBeInTheDocument();
     expect(screen.getByText('邮件通知')).toBeInTheDocument();
+    expect(screen.getByText('官方来源')).toBeInTheDocument();
   });
 
   it('renders unsafe evidence URLs without clickable hrefs', () => {
@@ -167,7 +198,7 @@ describe('EventFeed', () => {
 
 describe('StatusPanel', () => {
   it('renders baseline notification policy signals', () => {
-    render(<StatusPanel eventCount={1} onScan={() => undefined} />);
+    render(<StatusPanel eventCount={1} onScan={() => undefined} sources={[]} />);
 
     expect(screen.getByText('高可信事件')).toBeInTheDocument();
     expect(screen.getByText('邮件通知')).toBeInTheDocument();
@@ -176,6 +207,34 @@ describe('StatusPanel', () => {
     expect(screen.getByText('假冒高风险')).toBeInTheDocument();
     expect(screen.getByText('静默过滤')).toBeInTheDocument();
   });
+
+  it('renders source health summary metrics', () => {
+    render(
+      <StatusPanel
+        eventCount={0}
+        onScan={() => undefined}
+        sources={[
+          source,
+          {
+            ...source,
+            id: 'source_2',
+            name: 'RSS',
+            platform: 'rss',
+            enabled: false,
+            errorCount: 3,
+            lastSuccessAt: '2026-05-03T00:00:00.000Z',
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('启用来源')).toBeInTheDocument();
+    expect(screen.getByText('1 / 2')).toBeInTheDocument();
+    expect(screen.getByText('异常来源')).toBeInTheDocument();
+    expect(screen.getByText('1')).toBeInTheDocument();
+    expect(screen.getByText('最近来源成功')).toBeInTheDocument();
+    expect(screen.getByText('2026-05-04T00:00:00.000Z')).toBeInTheDocument();
+  });
 });
 
 describe('App', () => {
@@ -183,6 +242,7 @@ describe('App', () => {
     const fetchMock = vi.fn((url: string) => {
       if (url === '/api/events') return Promise.resolve(eventResponse([]));
       if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
+      if (url === '/api/sources') return Promise.resolve(sourcesResponse([]));
       if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
       if (url === '/api/articles') return Promise.resolve(articlesResponse([]));
       throw new Error(`Unexpected URL: ${url}`);
@@ -216,6 +276,8 @@ describe('App', () => {
     expect(screen.getByLabelText('搜索关键字')).toBeInTheDocument();
     expect(screen.queryByLabelText('主题名称')).not.toBeInTheDocument();
     expect(screen.getByRole('switch', { name: '关闭 Claude Code 搜索' })).toBeChecked();
+    expect(screen.getByText('HN')).toBeInTheDocument();
+    expect(screen.getByText('最近成功 2026-05-04T00:00:00.000Z')).toBeInTheDocument();
 
     fireEvent.click(scansTab);
     expect(scansTab).toHaveAttribute('aria-pressed', 'true');
@@ -246,6 +308,7 @@ describe('App', () => {
     const initialEvents = deferred<ReturnType<typeof eventResponse>>();
     let eventRequestCount = 0;
     let scanRunRequestCount = 0;
+    let sourceRequestCount = 0;
     const staleEvent: HotEvent = { ...event, id: 'event_stale', title: '过期旧热点' };
     const freshEvent: HotEvent = { ...event, id: 'event_fresh', title: '扫描新热点' };
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
@@ -261,6 +324,10 @@ describe('App', () => {
         );
       }
       if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
+      if (url === '/api/sources') {
+        sourceRequestCount += 1;
+        return Promise.resolve(sourcesResponse([source]));
+      }
       if (url === '/api/articles') return Promise.resolve(articlesResponse([]));
       if (url !== '/api/events') throw new Error(`Unexpected URL: ${url}`);
       eventRequestCount += 1;
@@ -280,6 +347,7 @@ describe('App', () => {
 
     expect(screen.getByText('扫描新热点')).toBeInTheDocument();
     expect(screen.queryByText('过期旧热点')).not.toBeInTheDocument();
+    expect(sourceRequestCount).toBe(2);
 
     fireEvent.click(screen.getByRole('button', { name: '扫描记录' }));
     expect(screen.getByText('候选：12')).toBeInTheDocument();
@@ -292,6 +360,7 @@ describe('App', () => {
       if (url === '/api/scans' && init?.method === 'POST') return scanRequest.promise;
       if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
       if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
+      if (url === '/api/sources') return Promise.resolve(sourcesResponse([]));
       if (url === '/api/articles') return Promise.resolve(articlesResponse([]));
       if (url !== '/api/events') throw new Error(`Unexpected URL: ${url}`);
       return Promise.resolve(eventResponse([]));
