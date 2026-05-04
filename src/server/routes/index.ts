@@ -5,13 +5,16 @@ import { createConfigRoutes } from './configRoutes.js';
 import { createEmailRoutes } from './emailRoutes.js';
 import { createEventsRoutes } from './eventsRoutes.js';
 import { createKeywordsRoutes } from './keywordsRoutes.js';
-import { createScansRoutes } from './scansRoutes.js';
+import {
+  createScansRoutes,
+  type RunScanOptions,
+} from './scansRoutes.js';
 import { createSourcesRoutes } from './sourcesRoutes.js';
 import { createTopicsRoutes } from './topicsRoutes.js';
 import type { TransporterLike } from '../notifications/emailNotifier.js';
 
 export interface ApiRouterOptions {
-  runScan?: () => Promise<unknown>;
+  runScan?: (options?: RunScanOptions) => Promise<unknown>;
   email?: {
     transporter: TransporterLike;
     mailFrom: string;

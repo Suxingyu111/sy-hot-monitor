@@ -1,4 +1,10 @@
-import type { HotEvent, Keyword, SearchArticle, Topic } from '../shared/types';
+import type {
+  HotEvent,
+  Keyword,
+  SearchArticle,
+  SourceConfig,
+  Topic,
+} from '../shared/types';
 
 export interface ScanRun {
   id: string;
@@ -11,8 +17,36 @@ export interface ScanRun {
   errorMessage?: string;
 }
 
+export type CreateSourceInput = Pick<
+  SourceConfig,
+  'name' | 'type' | 'platform' | 'url' | 'authorityLevel'
+> &
+  Partial<Pick<SourceConfig, 'scanIntervalMinutes' | 'configJson' | 'enabled'>>;
+
+export type UpdateSourceInput = Partial<
+  Pick<
+    SourceConfig,
+    | 'name'
+    | 'type'
+    | 'platform'
+    | 'url'
+    | 'authorityLevel'
+    | 'scanIntervalMinutes'
+    | 'configJson'
+    | 'enabled'
+  >
+>;
+
+const sourceTypes = ['official', 'community', 'search'];
+const sourceAuthorityLevels = ['official', 'trusted', 'community'];
+const sourcePlatforms = ['rss', 'github', 'hacker_news', 'tavily', 'x'];
+
 function isRecord(data: unknown): data is Record<string, unknown> {
   return typeof data === 'object' && data !== null;
+}
+
+function isJsonObject(data: unknown): data is Record<string, unknown> {
+  return isRecord(data) && !Array.isArray(data);
 }
 
 function isEventsResponse(data: unknown): data is { items: HotEvent[] } {
@@ -29,6 +63,20 @@ function isOptionalString(data: unknown): data is string | undefined {
 
 function isOptionalNumber(data: unknown): data is number | undefined {
   return data === undefined || isFiniteNumber(data);
+}
+
+function isSourceType(value: unknown): value is SourceConfig['type'] {
+  return typeof value === 'string' && sourceTypes.includes(value);
+}
+
+function isSourceAuthorityLevel(
+  value: unknown,
+): value is SourceConfig['authorityLevel'] {
+  return typeof value === 'string' && sourceAuthorityLevels.includes(value);
+}
+
+function isSourcePlatform(value: unknown): value is SourceConfig['platform'] {
+  return typeof value === 'string' && sourcePlatforms.includes(value);
 }
 
 function isScanRun(data: unknown): data is ScanRun {
@@ -88,6 +136,34 @@ function isKeyword(data: unknown): data is Keyword {
 
 function isKeywordsResponse(data: unknown): data is Keyword[] {
   return Array.isArray(data) && data.every(isKeyword);
+}
+
+function isSourceConfig(data: unknown): data is SourceConfig {
+  if (!isRecord(data)) return false;
+
+  return (
+    typeof data.id === 'string' &&
+    typeof data.name === 'string' &&
+    isSourceType(data.type) &&
+    isSourcePlatform(data.platform) &&
+    typeof data.url === 'string' &&
+    isSourceAuthorityLevel(data.authorityLevel) &&
+    isFiniteNumber(data.scanIntervalMinutes) &&
+    data.scanIntervalMinutes > 0 &&
+    isJsonObject(data.configJson) &&
+    isJsonObject(data.cursorJson) &&
+    isOptionalString(data.lastScannedAt) &&
+    isOptionalString(data.lastSuccessAt) &&
+    isFiniteNumber(data.errorCount) &&
+    typeof data.lastErrorMessage === 'string' &&
+    typeof data.enabled === 'boolean' &&
+    typeof data.createdAt === 'string' &&
+    typeof data.updatedAt === 'string'
+  );
+}
+
+function isSourcesResponse(data: unknown): data is SourceConfig[] {
+  return Array.isArray(data) && data.every(isSourceConfig);
 }
 
 function isSearchArticle(data: unknown): data is SearchArticle {
@@ -193,9 +269,66 @@ export async function updateKeywordEnabled(id: string, enabled: boolean): Promis
   }
 }
 
-export async function triggerScan(): Promise<void> {
+export async function fetchSources(): Promise<SourceConfig[]> {
   try {
-    const response = await fetch('/api/scans', { method: 'POST' });
+    const response = await fetch('/api/sources');
+    if (!response.ok) throw new Error('来源加载失败');
+    const data = (await response.json()) as unknown;
+    if (!isSourcesResponse(data)) throw new Error('来源加载失败');
+    return data;
+  } catch {
+    throw new Error('来源加载失败');
+  }
+}
+
+export async function createSource(input: CreateSourceInput): Promise<SourceConfig> {
+  try {
+    const response = await fetch('/api/sources', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) throw new Error('来源创建失败');
+    const data = (await response.json()) as unknown;
+    if (!isSourceConfig(data)) throw new Error('来源创建失败');
+    return data;
+  } catch {
+    throw new Error('来源创建失败');
+  }
+}
+
+export async function updateSource(
+  id: string,
+  input: UpdateSourceInput,
+): Promise<SourceConfig> {
+  try {
+    const response = await fetch(`/api/sources/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) throw new Error('来源更新失败');
+    const data = (await response.json()) as unknown;
+    if (!isSourceConfig(data)) throw new Error('来源更新失败');
+    return data;
+  } catch {
+    throw new Error('来源更新失败');
+  }
+}
+
+export async function triggerScan(sourceId?: string): Promise<void> {
+  try {
+    const trimmedSourceId = sourceId?.trim();
+    const response = await fetch(
+      '/api/scans',
+      trimmedSourceId
+        ? {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sourceId: trimmedSourceId }),
+          }
+        : { method: 'POST' },
+    );
     if (!response.ok) throw new Error('扫描触发失败');
   } catch {
     throw new Error('扫描触发失败');

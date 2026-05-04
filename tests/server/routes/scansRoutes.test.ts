@@ -20,9 +20,11 @@ describe('scan routes', () => {
       app.use(express.json());
       app.use('/api/scans', createScansRoutes(db, runScan));
 
-      const postResponse = await request(app).post('/api/scans');
+      const postResponse = await request(app)
+        .post('/api/scans')
+        .send({ sourceId: 'source_1' });
       expect(postResponse.status).toBe(202);
-      expect(runScan).toHaveBeenCalledOnce();
+      expect(runScan).toHaveBeenCalledWith({ sourceId: 'source_1' });
 
       const listResponse = await request(app).get('/api/scans');
       expect(listResponse.status).toBe(200);

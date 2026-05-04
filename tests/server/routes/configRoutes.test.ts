@@ -81,6 +81,81 @@ describe('configuration routes', () => {
     }
   });
 
+  it('creates and updates source platform config and scan health fields', async () => {
+    const { app, db } = createTestApp();
+
+    try {
+      const createResponse = await request(app)
+        .post('/api/sources')
+        .send({
+          name: 'HN New',
+          type: 'community',
+          platform: 'hacker_news',
+          url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
+          authorityLevel: 'community',
+          scanIntervalMinutes: 10,
+          configJson: { list: 'newstories', maxItems: 30 },
+        });
+
+      expect(createResponse.status).toBe(201);
+      expect(createResponse.body).toMatchObject({
+        platform: 'hacker_news',
+        scanIntervalMinutes: 10,
+        configJson: { list: 'newstories', maxItems: 30 },
+        cursorJson: {},
+        errorCount: 0,
+      });
+
+      const patchResponse = await request(app)
+        .patch(`/api/sources/${createResponse.body.id}`)
+        .send({
+          enabled: false,
+          scanIntervalMinutes: 20,
+          configJson: { list: 'topstories', maxItems: 50 },
+        });
+
+      expect(patchResponse.status).toBe(200);
+      expect(patchResponse.body).toMatchObject({
+        enabled: false,
+        scanIntervalMinutes: 20,
+        configJson: { list: 'topstories', maxItems: 50 },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('accepts x as a configured platform but rejects unknown source platforms', async () => {
+    const { app, db } = createTestApp();
+
+    try {
+      const xResponse = await request(app)
+        .post('/api/sources')
+        .send({
+          name: 'X Early Signals',
+          type: 'community',
+          platform: 'x',
+          url: 'x://recent-search',
+          authorityLevel: 'community',
+        });
+      expect(xResponse.status).toBe(201);
+
+      const invalidResponse = await request(app)
+        .post('/api/sources')
+        .send({
+          name: 'Unknown',
+          type: 'community',
+          platform: 'mastodon',
+          url: 'https://example.com',
+          authorityLevel: 'community',
+        });
+      expect(invalidResponse.status).toBe(400);
+      expect(invalidResponse.body.error.code).toBe('VALIDATION_ERROR');
+    } finally {
+      db.close();
+    }
+  });
+
   it('returns configuration status without sensitive fields', async () => {
     const { app, db } = createTestApp();
 
@@ -204,6 +279,32 @@ describe('configuration routes', () => {
 
       expect(invalidAuthorityResponse.status).toBe(400);
       expect(invalidAuthorityResponse.body.error.code).toBe('VALIDATION_ERROR');
+
+      const invalidIntervalResponse = await request(app)
+        .post('/api/sources')
+        .send({
+          name: 'Tavily News',
+          type: 'search',
+          url: 'tavily://news',
+          authorityLevel: 'trusted',
+          scanIntervalMinutes: 0,
+        });
+
+      expect(invalidIntervalResponse.status).toBe(400);
+      expect(invalidIntervalResponse.body.error.code).toBe('VALIDATION_ERROR');
+
+      const invalidConfigResponse = await request(app)
+        .post('/api/sources')
+        .send({
+          name: 'Tavily News',
+          type: 'search',
+          url: 'tavily://news',
+          authorityLevel: 'trusted',
+          configJson: ['news'],
+        });
+
+      expect(invalidConfigResponse.status).toBe(400);
+      expect(invalidConfigResponse.body.error.code).toBe('VALIDATION_ERROR');
     } finally {
       db.close();
     }

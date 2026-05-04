@@ -1,14 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  createSource,
   createKeyword,
   createTopic,
   fetchArticles,
   fetchEvents,
   fetchKeywords,
   fetchScanRuns,
+  fetchSources,
   fetchTopics,
   triggerScan,
   updateKeywordEnabled,
+  updateSource,
 } from '../../src/client/api';
 
 afterEach(() => {
@@ -29,6 +32,23 @@ const keyword = {
   id: 'keyword_1',
   value: 'Claude Code',
   matchMode: 'semantic',
+  enabled: true,
+  createdAt: '2026-05-03T00:00:00.000Z',
+  updatedAt: '2026-05-03T00:00:00.000Z',
+};
+
+const source = {
+  id: 'source_1',
+  name: 'HN New',
+  type: 'community',
+  platform: 'hacker_news',
+  url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
+  authorityLevel: 'community',
+  scanIntervalMinutes: 10,
+  configJson: { list: 'newstories', maxItems: 30 },
+  cursorJson: {},
+  errorCount: 0,
+  lastErrorMessage: '',
   enabled: true,
   createdAt: '2026-05-03T00:00:00.000Z',
   updatedAt: '2026-05-03T00:00:00.000Z',
@@ -144,6 +164,18 @@ describe('client api', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
 
     await expect(triggerScan()).rejects.toThrow('扫描触发失败');
+  });
+
+  it('posts source-specific scan payload when sourceId is provided', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(triggerScan('source_1')).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith('/api/scans', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sourceId: 'source_1' }),
+    });
   });
 
   it('returns scan runs from a valid response', async () => {
@@ -421,5 +453,84 @@ describe('client api', () => {
     );
 
     await expect(updateKeywordEnabled('keyword_1', false)).rejects.toThrow('关键词更新失败');
+  });
+
+  it('returns sources with platform config and health metadata', async () => {
+    const sources = [source];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue(sources),
+      }),
+    );
+
+    await expect(fetchSources()).resolves.toBe(sources);
+  });
+
+  it('rejects malformed source arrays with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue([{ ...source, platform: 'mastodon' }]),
+      }),
+    );
+
+    await expect(fetchSources()).rejects.toThrow('来源加载失败');
+  });
+
+  it('posts source creation payload and validates the created source', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue(source),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const input = {
+      name: 'HN New',
+      type: 'community' as const,
+      platform: 'hacker_news' as const,
+      url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
+      authorityLevel: 'community' as const,
+      scanIntervalMinutes: 10,
+      configJson: { list: 'newstories', maxItems: 30 },
+      enabled: true,
+    };
+
+    await expect(createSource(input)).resolves.toBe(source);
+    expect(fetchMock).toHaveBeenCalledWith('/api/sources', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+  });
+
+  it('patches source config fields and validates the updated source', async () => {
+    const updatedSource = {
+      ...source,
+      enabled: false,
+      scanIntervalMinutes: 20,
+      configJson: { list: 'topstories', maxItems: 50 },
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue(updatedSource),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const input = {
+      enabled: false,
+      scanIntervalMinutes: 20,
+      configJson: { list: 'topstories', maxItems: 50 },
+    };
+
+    await expect(updateSource('source_1', input)).resolves.toBe(updatedSource);
+    expect(fetchMock).toHaveBeenCalledWith('/api/sources/source_1', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
   });
 });

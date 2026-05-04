@@ -4,6 +4,7 @@ import type { AppDatabase } from '../storage/database.js';
 import { createSourcesRepository } from '../storage/sourcesRepository.js';
 import {
   parseEnum,
+  parsePositiveInteger,
   requiredString,
   sendValidationError,
   validationMessages,
@@ -19,6 +20,20 @@ const authorityLevels = [
   'trusted',
   'community',
 ] as const satisfies readonly SourceConfig['authorityLevel'][];
+const sourcePlatforms = [
+  'rss',
+  'github',
+  'hacker_news',
+  'tavily',
+  'x',
+] as const satisfies readonly SourceConfig['platform'][];
+
+function optionalJsonObject(value: unknown): Record<string, unknown> | undefined {
+  if (value === undefined) return undefined;
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
 
 export function createSourcesRoutes(db: AppDatabase) {
   const router = Router();
@@ -34,15 +49,27 @@ export function createSourcesRoutes(db: AppDatabase) {
     const rawType = requiredString(body.type);
     const url = requiredString(body.url);
     const rawAuthorityLevel = requiredString(body.authorityLevel);
+    const platform = parseEnum(body.platform, sourcePlatforms, 'tavily');
     const type = parseEnum(rawType, sourceTypes);
     const authorityLevel = parseEnum(rawAuthorityLevel, authorityLevels);
+    const scanIntervalMinutes =
+      body.scanIntervalMinutes === null
+        ? undefined
+        : parsePositiveInteger(body.scanIntervalMinutes, 60);
+    const configJson = optionalJsonObject(body.configJson);
 
     if (!name || !rawType || !url || !rawAuthorityLevel) {
       sendValidationError(res);
       return;
     }
 
-    if (!type || !authorityLevel) {
+    if (
+      !type ||
+      !platform ||
+      !authorityLevel ||
+      scanIntervalMinutes === undefined ||
+      (body.configJson !== undefined && configJson === undefined)
+    ) {
       sendValidationError(res, validationMessages.invalid);
       return;
     }
@@ -50,12 +77,105 @@ export function createSourcesRoutes(db: AppDatabase) {
     const source = sources.create({
       name,
       type: type as SourceConfig['type'],
+      platform: platform as SourceConfig['platform'],
       url,
       authorityLevel: authorityLevel as SourceConfig['authorityLevel'],
+      scanIntervalMinutes,
+      configJson,
       enabled: body.enabled !== false,
     });
 
     res.status(201).json(source);
+  });
+
+  router.patch('/:id', (req, res) => {
+    const body = req.body ?? {};
+    const input: Parameters<typeof sources.update>[1] = {};
+
+    if (body.name !== undefined) {
+      const name = requiredString(body.name);
+      if (!name) {
+        sendValidationError(res);
+        return;
+      }
+      input.name = name;
+    }
+
+    if (body.type !== undefined) {
+      const type = parseEnum(body.type, sourceTypes);
+      if (!type) {
+        sendValidationError(res, validationMessages.invalid);
+        return;
+      }
+      input.type = type;
+    }
+
+    if (body.platform !== undefined) {
+      const platform = parseEnum(body.platform, sourcePlatforms);
+      if (!platform) {
+        sendValidationError(res, validationMessages.invalid);
+        return;
+      }
+      input.platform = platform;
+    }
+
+    if (body.url !== undefined) {
+      const url = requiredString(body.url);
+      if (!url) {
+        sendValidationError(res);
+        return;
+      }
+      input.url = url;
+    }
+
+    if (body.authorityLevel !== undefined) {
+      const authorityLevel = parseEnum(body.authorityLevel, authorityLevels);
+      if (!authorityLevel) {
+        sendValidationError(res, validationMessages.invalid);
+        return;
+      }
+      input.authorityLevel = authorityLevel;
+    }
+
+    if (body.scanIntervalMinutes !== undefined) {
+      const scanIntervalMinutes =
+        body.scanIntervalMinutes === null
+          ? undefined
+          : parsePositiveInteger(body.scanIntervalMinutes, 60);
+      if (scanIntervalMinutes === undefined) {
+        sendValidationError(res, validationMessages.invalid);
+        return;
+      }
+      input.scanIntervalMinutes = scanIntervalMinutes;
+    }
+
+    if (body.configJson !== undefined) {
+      const configJson = optionalJsonObject(body.configJson);
+      if (configJson === undefined) {
+        sendValidationError(res, validationMessages.invalid);
+        return;
+      }
+      input.configJson = configJson;
+    }
+
+    if (body.enabled !== undefined) {
+      if (typeof body.enabled !== 'boolean') {
+        sendValidationError(res, validationMessages.invalid);
+        return;
+      }
+      input.enabled = body.enabled;
+    }
+
+    const source = sources.update(req.params.id, input);
+
+    if (!source) {
+      res.status(404).json({
+        error: { code: 'NOT_FOUND', message: '来源不存在' },
+      });
+      return;
+    }
+
+    res.json(source);
   });
 
   return router;
