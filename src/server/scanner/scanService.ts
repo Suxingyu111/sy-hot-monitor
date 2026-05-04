@@ -49,20 +49,6 @@ export interface ScanServiceDependencies {
   notifier: NotifierLike;
 }
 
-interface LegacyCollectorLike {
-  collect(input: {
-    keyword: { id: string; value: string };
-    recentHours: number;
-  }): Promise<RawCandidate[]>;
-}
-
-interface LegacyScanServiceDependencies {
-  db: AppDatabase;
-  collector: LegacyCollectorLike;
-  analyzer: AnalyzerLike;
-  notifier: NotifierLike;
-}
-
 const maxAnalyzedGroupsPerScan = 3;
 const recentNewsWindowHours = 2;
 
@@ -107,12 +93,6 @@ function isSourceOnlyPlatform(platform: SourcePlatform): boolean {
   return sourceOnlyPlatforms.has(platform);
 }
 
-function shouldProbeUnsupportedPlatformWithoutKeyword(
-  platform: SourcePlatform,
-): boolean {
-  return platform === 'x';
-}
-
 function createFallbackSource(now: string): SourceConfig {
   return {
     id: 'source_legacy_tavily',
@@ -132,38 +112,6 @@ function createFallbackSource(now: string): SourceConfig {
   };
 }
 
-function createLegacyCollectorRegistry(
-  collector: LegacyCollectorLike,
-): CollectorRegistryLike {
-  return {
-    async collect(input: SourceCollectInput): Promise<SourceCollectResult> {
-      if (!input.keyword) {
-        return { items: [] };
-      }
-
-      const items = await collector.collect({
-        keyword: {
-          id: input.keyword.id,
-          value: input.keyword.value,
-        },
-        recentHours: input.recentHours,
-      });
-
-      return { items };
-    },
-  };
-}
-
-function resolveCollectorRegistry(
-  dependencies: ScanServiceDependencies | LegacyScanServiceDependencies,
-): CollectorRegistryLike {
-  if ('collectorRegistry' in dependencies) {
-    return dependencies.collectorRegistry;
-  }
-
-  return createLegacyCollectorRegistry(dependencies.collector);
-}
-
 function collectKeywordsForSource(
   source: SourceConfig,
   enabledKeywords: Keyword[],
@@ -172,10 +120,7 @@ function collectKeywordsForSource(
     return enabledKeywords;
   }
 
-  if (
-    isSourceOnlyPlatform(source.platform) ||
-    shouldProbeUnsupportedPlatformWithoutKeyword(source.platform)
-  ) {
+  if (isSourceOnlyPlatform(source.platform)) {
     return [undefined];
   }
 
@@ -205,11 +150,12 @@ function candidateWithSourceAndKeyword(
   };
 }
 
-export function createScanService(
-  dependencies: ScanServiceDependencies | LegacyScanServiceDependencies,
-) {
-  const { db, analyzer, notifier } = dependencies;
-  const collectorRegistry = resolveCollectorRegistry(dependencies);
+export function createScanService({
+  db,
+  collectorRegistry,
+  analyzer,
+  notifier,
+}: ScanServiceDependencies) {
   const keywords = createKeywordsRepository(db);
   const rawItems = createRawItemsRepository(db);
   const events = createEventsRepository(db);

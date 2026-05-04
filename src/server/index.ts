@@ -7,6 +7,10 @@ import {
   createTavilyClient,
   createTavilyCollector,
 } from './collector/tavilyCollector.js';
+import type {
+  SourceCollectInput,
+  SourceCollectResult,
+} from './collector/sourceCollector.js';
 import type { Collector } from './collector/types.js';
 import { getServerConfig, loadDotenv } from './config/env.js';
 import {
@@ -52,11 +56,32 @@ function createConfiguredCollector(): Collector {
   }
 }
 
+function adaptCollectorToRegistry(collector: Collector) {
+  return {
+    async collect(input: SourceCollectInput): Promise<SourceCollectResult> {
+      if (!input.keyword) {
+        return { items: [] };
+      }
+
+      const items = await collector.collect({
+        keyword: {
+          id: input.keyword.id,
+          value: input.keyword.value,
+        },
+        recentHours: input.recentHours,
+      });
+
+      return { items };
+    },
+  };
+}
+
 const db = createDatabase(config.databasePath);
 migrateDatabase(db);
 createScanRunsRepository(db).failRunning('服务重启前扫描未完成');
 
 const collector = createConfiguredCollector();
+const collectorRegistry = adaptCollectorToRegistry(collector);
 const analyzer = createOpenRouterAnalyzer(
   createOpenRouterClient({
     apiKey: config.openRouter.apiKey ?? '',
@@ -79,7 +104,7 @@ const notifier = createEmailNotifier({
   mailTo: config.smtp.mailTo ?? '',
   appBaseUrl: 'http://localhost:5173',
 });
-const scanService = createScanService({ db, collector, analyzer, notifier });
+const scanService = createScanService({ db, collectorRegistry, analyzer, notifier });
 const runScan = createSerializedRunScan(() => scanService.runOnce());
 const email = config.status.smtpConfigured
   ? {

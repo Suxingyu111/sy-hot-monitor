@@ -151,6 +151,11 @@ describe('scan service', () => {
 
     try {
       const sources = createSourcesRepository(db);
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
       const failing = sources.create({
         name: 'X placeholder',
         type: 'community',
@@ -189,6 +194,48 @@ describe('scan service', () => {
         lastErrorMessage: 'Collector for platform "x" is not enabled',
       });
       expect(sources.list().find((item) => item.id === working.id)).toMatchObject({
+        errorCount: 0,
+        lastErrorMessage: '',
+      });
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
+  it('does not probe unsupported x sources when no keywords are enabled', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const sources = createSourcesRepository(db);
+      const source = sources.create({
+        name: 'X placeholder',
+        type: 'community',
+        platform: 'x',
+        url: 'x://recent-search',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 10,
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockRejectedValue(new Error('should not run')),
+      };
+      const analyzer = { analyze: vi.fn() };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(0);
+      expect(collectorRegistry.collect).not.toHaveBeenCalled();
+      expect(sources.list().find((item) => item.id === source.id)).toMatchObject({
+        lastScannedAt: undefined,
         errorCount: 0,
         lastErrorMessage: '',
       });
