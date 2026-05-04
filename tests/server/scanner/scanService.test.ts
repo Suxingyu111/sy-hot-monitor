@@ -5,6 +5,7 @@ import { createScanService } from '../../../src/server/scanner/scanService';
 import {
   createDatabase,
   migrateDatabase,
+  type AppDatabase,
 } from '../../../src/server/storage/database';
 import {
   createEventsRepository,
@@ -13,6 +14,18 @@ import {
 import { createKeywordsRepository } from '../../../src/server/storage/keywordsRepository';
 import { createSourcesRepository } from '../../../src/server/storage/sourcesRepository';
 import { createTopicsRepository } from '../../../src/server/storage/topicsRepository';
+
+function createDueTavilySource(db: AppDatabase) {
+  return createSourcesRepository(db).create({
+    name: 'Tavily',
+    type: 'search',
+    platform: 'tavily',
+    url: 'tavily://news',
+    authorityLevel: 'trusted',
+    scanIntervalMinutes: 60,
+    enabled: true,
+  });
+}
 
 function createLegacyCollectorRegistry(collector: Collector) {
   return {
@@ -84,6 +97,15 @@ describe('scan service', () => {
         value: 'OpenAI',
         matchMode: 'semantic',
         enabled: true,
+      });
+      createSourcesRepository(db).create({
+        name: 'Disabled RSS',
+        type: 'official',
+        platform: 'rss',
+        url: 'https://example.com/feed.xml',
+        authorityLevel: 'official',
+        scanIntervalMinutes: 60,
+        enabled: false,
       });
 
       const collectorRegistry = {
@@ -293,12 +315,43 @@ describe('scan service', () => {
     }
   });
 
+  it('does not call registry when no enabled sources exist', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockRejectedValue(new Error('should not run')),
+      };
+      const analyzer = { analyze: vi.fn() };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(0);
+      expect(collectorRegistry.collect).not.toHaveBeenCalled();
+      expect(analyzer.analyze).not.toHaveBeenCalled();
+      expect(notifier.notifyImmediateEvents).toHaveBeenCalledOnce();
+    } finally {
+      db.close();
+    }
+  });
+
   it('collects enabled standalone keywords with a two-hour news window and skips disabled keywords', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);
 
     try {
       const keywords = createKeywordsRepository(db);
+      const source = createDueTavilySource(db);
       const enabledKeyword = keywords.create({
         value: 'Claude Code',
         matchMode: 'semantic',
@@ -347,7 +400,7 @@ describe('scan service', () => {
       expect(result.status).toBe('success');
       expect(result.candidateCount).toBe(1);
       expect(collectorRegistry.collect).toHaveBeenCalledWith(expect.objectContaining({
-        source: expect.objectContaining({ id: 'source_legacy_tavily' }),
+        source: expect.objectContaining({ id: source.id }),
         keyword: expect.objectContaining({ value: 'Claude Code' }),
         recentHours: 2,
       }));
@@ -375,6 +428,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
+      createDueTavilySource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',
@@ -440,6 +494,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
+      const source = createDueTavilySource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',
@@ -487,8 +542,8 @@ describe('scan service', () => {
       const collectorRegistry = createLegacyCollectorRegistry(collector);
       const service = createScanService({ db, collectorRegistry, analyzer, notifier });
 
-      const firstResult = await service.runOnce();
-      const secondResult = await service.runOnce();
+      const firstResult = await service.runOnce({ sourceId: source.id });
+      const secondResult = await service.runOnce({ sourceId: source.id });
 
       expect(firstResult.status).toBe('success');
       expect(firstResult.candidateCount).toBe(1);
@@ -511,6 +566,7 @@ describe('scan service', () => {
 
     try {
       vi.useFakeTimers();
+      createDueTavilySource(db);
 
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
@@ -606,6 +662,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
+      createDueTavilySource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',
@@ -680,6 +737,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
+      createDueTavilySource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',
@@ -735,6 +793,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
+      createDueTavilySource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',
@@ -803,6 +862,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
+      createDueTavilySource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',

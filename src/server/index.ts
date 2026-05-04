@@ -4,8 +4,7 @@ import {
   createOpenRouterClient,
 } from './analysis/openRouterAnalyzer.js';
 import {
-  createTavilyClient,
-  createTavilyCollector,
+  createConfiguredTavilyCollector,
 } from './collector/tavilyCollector.js';
 import { createCollectorRegistry } from './collector/collectorRegistry.js';
 import { createGitHubCollector } from './collector/githubCollector.js';
@@ -55,9 +54,7 @@ createScanRunsRepository(db).failRunning('服务重启前扫描未完成');
 const rssCollector = createRssCollector();
 const githubCollector = createGitHubCollector({ token: config.github.token });
 const hackerNewsCollector = createHackerNewsCollector();
-const tavilyCollector = createTavilyCollector(
-  createTavilyClient(config.tavily.apiKey ?? ''),
-);
+const tavilyCollector = createConfiguredTavilyCollector(config.tavily.apiKey);
 const collectorRegistry = createCollectorRegistry([
   rssCollector,
   githubCollector,

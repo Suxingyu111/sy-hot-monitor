@@ -93,25 +93,6 @@ function isSourceOnlyPlatform(platform: SourcePlatform): boolean {
   return sourceOnlyPlatforms.has(platform);
 }
 
-function createFallbackSource(now: string): SourceConfig {
-  return {
-    id: 'source_legacy_tavily',
-    name: 'Tavily News',
-    type: 'search',
-    platform: 'tavily',
-    url: 'tavily://news',
-    authorityLevel: 'trusted',
-    scanIntervalMinutes: 120,
-    configJson: {},
-    cursorJson: {},
-    errorCount: 0,
-    lastErrorMessage: '',
-    enabled: true,
-    createdAt: now,
-    updatedAt: now,
-  };
-}
-
 function collectKeywordsForSource(
   source: SourceConfig,
   enabledKeywords: Keyword[],
@@ -170,11 +151,9 @@ export function createScanService({
         const now = new Date();
         const scannedAt = now.toISOString();
         const enabledKeywords = keywords.listEnabled();
-        const enabledSources = sources.listEnabled();
-        const dueSources =
-          enabledSources.length === 0 && !options.sourceId
-            ? [createFallbackSource(scannedAt)]
-            : sources.listDue(scannedAt, { forceSourceId: options.sourceId });
+        const dueSources = sources.listDue(scannedAt, {
+          forceSourceId: options.sourceId,
+        });
         const savedCandidates: RawCandidate[] = [];
 
         for (const source of dueSources) {

@@ -40,6 +40,8 @@ interface TavilyCollector extends Collector, SourceCollector {
   collect(input: SourceCollectInput): Promise<SourceCollectResult>;
 }
 
+type TavilyClientFactory = (apiKey: string) => TavilyClientLike;
+
 function isWithinRecentWindow(
   publishedDate: string | undefined,
   recentHours: number,
@@ -170,6 +172,47 @@ function errorSummary(error: unknown): string {
 
 export function createTavilyClient(apiKey: string): TavilyClientLike {
   return tavily({ apiKey });
+}
+
+function sanitizeApiKey(message: string, apiKey: string | undefined): string {
+  const trimmedKey = apiKey?.trim();
+
+  if (!trimmedKey) {
+    return message;
+  }
+
+  return message.replaceAll(trimmedKey, '[redacted]');
+}
+
+function createFailingTavilyCollector(errorMessage: string): SourceCollector {
+  return {
+    platform: 'tavily',
+    async collect(): Promise<SourceCollectResult> {
+      throw new Error(errorMessage);
+    },
+  };
+}
+
+export function createConfiguredTavilyCollector(
+  apiKey: string | undefined,
+  createClient: TavilyClientFactory = createTavilyClient,
+): SourceCollector {
+  const trimmedApiKey = apiKey?.trim();
+
+  if (!trimmedApiKey) {
+    return createFailingTavilyCollector(
+      'TAVILY_API_KEY 未配置，Tavily 来源暂不可用',
+    );
+  }
+
+  try {
+    return createTavilyCollector(createClient(trimmedApiKey));
+  } catch (error) {
+    const message = errorSummary(error);
+    return createFailingTavilyCollector(
+      `Tavily 初始化失败：${sanitizeApiKey(message, trimmedApiKey)}`,
+    );
+  }
 }
 
 async function collectLegacy(

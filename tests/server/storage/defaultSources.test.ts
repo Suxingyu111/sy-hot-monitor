@@ -37,6 +37,28 @@ describe('default sources seeding', () => {
         'tavily',
       ]);
 
+      const openAiSource = sources.find((source) => source.name === 'OpenAI Blog RSS');
+      expect(openAiSource?.url).toBe('https://openai.com/news/rss.xml');
+      expect(openAiSource?.configJson.feedUrl).toBe('https://openai.com/news/rss.xml');
+
+      const anthropicSource = sources.find((source) => source.name === 'Anthropic News RSS');
+      expect(anthropicSource).toMatchObject({
+        enabled: false,
+        url: 'https://www.anthropic.com/news',
+      });
+      expect(anthropicSource?.configJson).toMatchObject({
+        feedUnavailable: true,
+        sourcePage: 'https://www.anthropic.com/news',
+      });
+
+      const deepMindSource = sources.find((source) => source.name === 'Google DeepMind Blog RSS');
+      expect(deepMindSource?.url).toBe('https://deepmind.google/blog/rss.xml');
+      expect(deepMindSource?.configJson.feedUrl).toBe('https://deepmind.google/blog/rss.xml');
+
+      const huggingFaceSource = sources.find((source) => source.name === 'Hugging Face Blog RSS');
+      expect(huggingFaceSource?.url).toBe('https://huggingface.co/blog/feed.xml');
+      expect(huggingFaceSource?.configJson.feedUrl).toBe('https://huggingface.co/blog/feed.xml');
+
       const githubSource = sources.find((source) => source.name === 'GitHub AI Watchlist');
       expect(githubSource?.configJson.repos).toEqual([]);
       expect(githubSource?.configJson.exampleRepos).toEqual([
