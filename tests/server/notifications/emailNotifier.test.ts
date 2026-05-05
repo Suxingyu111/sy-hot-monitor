@@ -12,6 +12,7 @@ import {
   type CreateEventInput,
 } from '../../../src/server/storage/eventsRepository';
 import { createNotificationsRepository } from '../../../src/server/storage/notificationsRepository';
+import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRepository';
 
 function createEventInput(
   overrides: Partial<CreateEventInput> = {},
@@ -101,6 +102,543 @@ describe('email notifier', () => {
           .list(10)
           .filter((notification) => notification.eventId === event.id),
       ).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('sends a styled enhanced email with translated full source content', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const [rawItem] = createRawItemsRepository(db).saveMany([
+        {
+          sourceType: 'official',
+          platform: 'rss',
+          authorityLevel: 'official',
+          url: 'https://openai.com/news/model',
+          title: 'OpenAI launches a new model',
+          content:
+            'OpenAI launched a new model today.\n\nIt improves coding workflows and agent reliability.',
+          publishedAt: '2026-05-05T02:00:00.000Z',
+          collectedAt: '2026-05-05T02:05:00.000Z',
+          score: 0.98,
+          rawJson: { keywordValue: 'OpenAI' },
+        },
+      ]);
+      const event = createEventsRepository(db).createEvent(
+        createEventInput({
+          title: 'OpenAI launches a new model',
+          evidence: [
+            {
+              rawItemId: rawItem?.id,
+              url: 'https://openai.com/news/model',
+              title: 'OpenAI launches a new model',
+              reason: '官方 RSS 命中',
+            },
+          ],
+        }),
+      );
+      const sendMail = vi.fn().mockResolvedValue({ messageId: 'msg_1' });
+      const translate = vi.fn().mockResolvedValue({
+        title: 'OpenAI 发布新模型',
+        content:
+          'OpenAI 今天发布了一款新模型。\n\n它改进了编程工作流和 Agent 可靠性。',
+        model: 'test-translator',
+      });
+
+      const notifier = createEmailNotifier({
+        db,
+        transporter: { sendMail },
+        mailFrom: 'AI Hot Monitor <sender@example.com>',
+        mailTo: 'reader@example.com',
+        appBaseUrl: 'http://localhost:5173',
+        translator: { translate },
+      });
+
+      await expect(notifier.notifyImmediateEvents()).resolves.toBe(1);
+
+      expect(translate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rawItemId: rawItem?.id,
+          title: 'OpenAI launches a new model',
+          content:
+            'OpenAI launched a new model today.\n\nIt improves coding workflows and agent reliability.',
+        }),
+      );
+      expect(sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          subject: expect.stringContaining('OpenAI 发布新模型'),
+          html: expect.stringContaining('AI 情报简报'),
+          text: expect.stringContaining('OpenAI 今天发布了一款新模型。'),
+        }),
+      );
+      const message = sendMail.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(message.html).toContain('30 秒速读');
+      expect(message.html).toContain('中文全文');
+      expect(message.html).toContain('OpenAI 今天发布了一款新模型。');
+      expect(message.html).toContain('它改进了编程工作流和 Agent 可靠性。');
+      expect(message.html).toContain('官方');
+      expect(message.html).toContain('打开原文');
+      expect(message.html).not.toContain('查看事件详情');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('uses fetched article text before translation when it is more complete', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const [rawItem] = createRawItemsRepository(db).saveMany([
+        {
+          sourceType: 'search',
+          platform: 'duckduckgo_lite',
+          authorityLevel: 'community',
+          url: 'https://example.com/agent-report',
+          title: 'Agent report',
+          content: 'Short snippet.',
+          collectedAt: '2026-05-05T02:05:00.000Z',
+          score: 0.7,
+          rawJson: { keywordValue: 'Agent' },
+        },
+      ]);
+      createEventsRepository(db).createEvent(
+        createEventInput({
+          title: 'Agent report',
+          evidence: [
+            {
+              rawItemId: rawItem?.id,
+              url: 'https://example.com/agent-report',
+              title: 'Agent report',
+              reason: '搜索结果命中',
+            },
+          ],
+        }),
+      );
+      const translate = vi.fn().mockResolvedValue({
+        title: 'Agent 报告',
+        content: '这是抓取到的完整正文。',
+        model: 'test-translator',
+      });
+
+      const notifier = createEmailNotifier({
+        db,
+        transporter: { sendMail: vi.fn().mockResolvedValue({ messageId: 'msg_1' }) },
+        mailFrom: 'AI Hot Monitor <sender@example.com>',
+        mailTo: 'reader@example.com',
+        appBaseUrl: 'http://localhost:5173',
+        translator: { translate },
+        contentFetcher: {
+          fetch: vi
+            .fn()
+            .mockResolvedValue('This is the fetched complete article body.'),
+        },
+      });
+
+      await expect(notifier.notifyImmediateEvents()).resolves.toBe(1);
+
+      expect(translate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: 'This is the fetched complete article body.',
+        }),
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('strips RSS HTML snippets before translating and rendering email content', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const [rawItem] = createRawItemsRepository(db).saveMany([
+        {
+          sourceType: 'search',
+          platform: 'search_rss',
+          authorityLevel: 'trusted',
+          url: 'https://news.google.com/rss/articles/example',
+          title: 'Which Market Event Was Bigger',
+          content:
+            '<a href="https://news.google.com/rss/articles/example" target="_blank">Which Market Event Was Bigger</a> <font color="#6f6f6f">Seeking Alpha</font>',
+          publishedAt: '2026-05-05T11:05:00.000Z',
+          collectedAt: '2026-05-05T12:39:00.000Z',
+          score: 0.72,
+          rawJson: { keywordValue: 'DeepSeek' },
+        },
+      ]);
+      createEventsRepository(db).createEvent(
+        createEventInput({
+          title: 'Which Market Event Was Bigger',
+          evidence: [
+            {
+              rawItemId: rawItem?.id,
+              url: 'https://news.google.com/rss/articles/example',
+              title: 'Which Market Event Was Bigger',
+              reason: '搜索 RSS 命中',
+            },
+          ],
+        }),
+      );
+      const sendMail = vi.fn().mockResolvedValue({ messageId: 'msg_1' });
+      const translate = vi.fn().mockResolvedValue({
+        title: '哪个市场事件影响更大',
+        content: '哪个市场事件影响更大。来源：Seeking Alpha。',
+        model: 'test-translator',
+      });
+
+      const notifier = createEmailNotifier({
+        db,
+        transporter: { sendMail },
+        mailFrom: 'AI Hot Monitor <sender@example.com>',
+        mailTo: 'reader@example.com',
+        appBaseUrl: 'http://localhost:5173',
+        translator: { translate },
+      });
+
+      await expect(notifier.notifyImmediateEvents()).resolves.toBe(1);
+
+      expect(translate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: 'Which Market Event Was Bigger Seeking Alpha',
+        }),
+      );
+      const message = sendMail.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(message.html).toContain('打开原文');
+      expect(message.html).not.toContain('&lt;a');
+      expect(message.html).not.toContain('&lt;font');
+      expect(message.html).not.toContain('target=&quot;_blank&quot;');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('translates the quick read and event overview when the event summary is English', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const [rawItem] = createRawItemsRepository(db).saveMany([
+        {
+          sourceType: 'official',
+          platform: 'rss',
+          authorityLevel: 'official',
+          url: 'https://openai.com/news/model',
+          title: 'OpenAI launches a new model',
+          content: 'Full official article body.',
+          collectedAt: '2026-05-05T02:05:00.000Z',
+          score: 0.98,
+          rawJson: { keywordValue: 'OpenAI' },
+        },
+      ]);
+      createEventsRepository(db).createEvent(
+        createEventInput({
+          title: 'OpenAI launches a new model',
+          summary: 'Official sources confirmed the new model release.',
+          evidence: [
+            {
+              rawItemId: rawItem?.id,
+              url: 'https://openai.com/news/model',
+              title: 'OpenAI launches a new model',
+              reason: 'Official source',
+            },
+          ],
+        }),
+      );
+      const sendMail = vi.fn().mockResolvedValue({ messageId: 'msg_1' });
+      const translate = vi.fn(async (input: { title: string; content: string }) => {
+        if (input.content === 'Official sources confirmed the new model release.') {
+          return {
+            title: 'OpenAI 发布新模型',
+            content: '官方来源确认发布了新模型。',
+            model: 'test-translator',
+          };
+        }
+
+        return {
+          title: 'OpenAI 发布新模型',
+          content: '完整的官方文章正文。',
+          model: 'test-translator',
+        };
+      });
+
+      const notifier = createEmailNotifier({
+        db,
+        transporter: { sendMail },
+        mailFrom: 'AI Hot Monitor <sender@example.com>',
+        mailTo: 'reader@example.com',
+        appBaseUrl: 'http://localhost:5173',
+        translator: { translate },
+      });
+
+      await expect(notifier.notifyImmediateEvents()).resolves.toBe(1);
+
+      const message = sendMail.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(message.html).toContain('官方来源确认发布了新模型。');
+      expect(message.html).not.toContain('Official sources confirmed');
+      expect(message.text).toContain('官方来源确认发布了新模型。');
+      expect(message.text).not.toContain('Official sources confirmed');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('tries embedded article links when stored content is only a short RSS snippet', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const [rawItem] = createRawItemsRepository(db).saveMany([
+        {
+          sourceType: 'search',
+          platform: 'search_rss',
+          authorityLevel: 'trusted',
+          url: 'https://news.google.com/rss/articles/google-wrapper',
+          title: 'Market analysis',
+          content:
+            '<a href="https://publisher.example.com/full-report">Market analysis</a> Short snippet.',
+          collectedAt: '2026-05-05T12:39:00.000Z',
+          score: 0.72,
+          rawJson: { keywordValue: 'DeepSeek' },
+        },
+      ]);
+      createEventsRepository(db).createEvent(
+        createEventInput({
+          title: 'Market analysis',
+          evidence: [
+            {
+              rawItemId: rawItem?.id,
+              url: 'https://news.google.com/rss/articles/google-wrapper',
+              title: 'Market analysis',
+              reason: '搜索 RSS 命中',
+            },
+          ],
+        }),
+      );
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce('Market analysis Short snippet.')
+        .mockResolvedValueOnce(
+          'Paragraph one from the full article.\n\nParagraph two from the full article.\n\nParagraph three from the full article.',
+        );
+      const translate = vi.fn().mockResolvedValue({
+        title: '市场分析',
+        content: '完整文章第一段。\n\n完整文章第二段。\n\n完整文章第三段。',
+        model: 'test-translator',
+      });
+
+      const notifier = createEmailNotifier({
+        db,
+        transporter: { sendMail: vi.fn().mockResolvedValue({ messageId: 'msg_1' }) },
+        mailFrom: 'AI Hot Monitor <sender@example.com>',
+        mailTo: 'reader@example.com',
+        appBaseUrl: 'http://localhost:5173',
+        translator: { translate },
+        contentFetcher: { fetch },
+      });
+
+      await expect(notifier.notifyImmediateEvents()).resolves.toBe(1);
+
+      expect(fetch).toHaveBeenNthCalledWith(
+        1,
+        'https://news.google.com/rss/articles/google-wrapper',
+      );
+      expect(fetch).toHaveBeenNthCalledWith(
+        2,
+        'https://publisher.example.com/full-report',
+      );
+      expect(translate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: [
+            'Paragraph one from the full article.',
+            'Paragraph two from the full article.',
+            'Paragraph three from the full article.',
+          ].join('\n\n'),
+        }),
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('inlines the full translated article by default without truncating to an attachment', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const [rawItem] = createRawItemsRepository(db).saveMany([
+        {
+          sourceType: 'official',
+          platform: 'rss',
+          authorityLevel: 'official',
+          url: 'https://openai.com/news/very-long',
+          title: 'Very long official post',
+          content: 'Very long source content.',
+          collectedAt: '2026-05-05T02:05:00.000Z',
+          score: 0.95,
+          rawJson: { keywordValue: 'OpenAI' },
+        },
+      ]);
+      createEventsRepository(db).createEvent(
+        createEventInput({
+          title: 'Very long official post',
+          evidence: [
+            {
+              rawItemId: rawItem?.id,
+              url: 'https://openai.com/news/very-long',
+              title: 'Very long official post',
+              reason: '官方来源',
+            },
+          ],
+        }),
+      );
+      const longTranslatedContent = `${'完整译文段落。'.repeat(4000)}最后一段必须出现在邮件正文。`;
+      const sendMail = vi.fn().mockResolvedValue({ messageId: 'msg_1' });
+
+      const notifier = createEmailNotifier({
+        db,
+        transporter: { sendMail },
+        mailFrom: 'AI Hot Monitor <sender@example.com>',
+        mailTo: 'reader@example.com',
+        appBaseUrl: 'http://localhost:5173',
+        translator: {
+          translate: vi.fn().mockResolvedValue({
+            title: '超长官方文章',
+            content: longTranslatedContent,
+            model: 'test-translator',
+          }),
+        },
+      });
+
+      await expect(notifier.notifyImmediateEvents()).resolves.toBe(1);
+
+      const message = sendMail.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(message.html).toContain('最后一段必须出现在邮件正文。');
+      expect(message.html).not.toContain('完整中文译文已作为附件随邮件发送');
+      expect(message.attachments).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('attaches the complete translated content when the inline email would be too long', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const [rawItem] = createRawItemsRepository(db).saveMany([
+        {
+          sourceType: 'official',
+          platform: 'rss',
+          authorityLevel: 'official',
+          url: 'https://openai.com/news/long',
+          title: 'Long official post',
+          content: 'Long source content',
+          collectedAt: '2026-05-05T02:05:00.000Z',
+          score: 0.95,
+          rawJson: { keywordValue: 'OpenAI' },
+        },
+      ]);
+      createEventsRepository(db).createEvent(
+        createEventInput({
+          title: 'Long official post',
+          evidence: [
+            {
+              rawItemId: rawItem?.id,
+              url: 'https://openai.com/news/long',
+              title: 'Long official post',
+              reason: '官方来源',
+            },
+          ],
+        }),
+      );
+      const longTranslatedContent = '完整译文'.repeat(20);
+      const sendMail = vi.fn().mockResolvedValue({ messageId: 'msg_1' });
+
+      const notifier = createEmailNotifier({
+        db,
+        transporter: { sendMail },
+        mailFrom: 'AI Hot Monitor <sender@example.com>',
+        mailTo: 'reader@example.com',
+        appBaseUrl: 'http://localhost:5173',
+        translator: {
+          translate: vi.fn().mockResolvedValue({
+            title: '长篇官方文章',
+            content: longTranslatedContent,
+            model: 'test-translator',
+          }),
+        },
+        maxInlineContentCharacters: 10,
+      });
+
+      await expect(notifier.notifyImmediateEvents()).resolves.toBe(1);
+
+      const message = sendMail.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(message.html).toContain('完整中文译文已作为附件随邮件发送');
+      expect(message.attachments).toEqual([
+        expect.objectContaining({
+          filename: expect.stringContaining('长篇官方文章'),
+          content: expect.stringContaining(longTranslatedContent),
+          contentType: 'text/plain; charset=utf-8',
+        }),
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('falls back to original source content when translation fails', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const [rawItem] = createRawItemsRepository(db).saveMany([
+        {
+          sourceType: 'community',
+          platform: 'hacker_news',
+          authorityLevel: 'community',
+          url: 'https://news.ycombinator.com/item?id=1',
+          title: 'Community discussion',
+          content: 'Original community discussion text.',
+          collectedAt: '2026-05-05T02:05:00.000Z',
+          score: 0.6,
+          rawJson: { keywordValue: 'Agent' },
+        },
+      ]);
+      createEventsRepository(db).createEvent(
+        createEventInput({
+          title: 'Community discussion',
+          evidence: [
+            {
+              rawItemId: rawItem?.id,
+              url: 'https://news.ycombinator.com/item?id=1',
+              title: 'Community discussion',
+              reason: '社区讨论',
+            },
+          ],
+        }),
+      );
+      const sendMail = vi.fn().mockResolvedValue({ messageId: 'msg_1' });
+
+      const notifier = createEmailNotifier({
+        db,
+        transporter: { sendMail },
+        mailFrom: 'AI Hot Monitor <sender@example.com>',
+        mailTo: 'reader@example.com',
+        appBaseUrl: 'http://localhost:5173',
+        translator: {
+          translate: vi.fn().mockRejectedValue(new Error('translation timeout')),
+        },
+      });
+
+      await expect(notifier.notifyImmediateEvents()).resolves.toBe(1);
+
+      const message = sendMail.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(message.html).toContain('翻译失败，以下展示原始采集内容');
+      expect(message.html).toContain('Original community discussion text.');
     } finally {
       db.close();
     }
@@ -224,14 +762,12 @@ describe('email notifier', () => {
       expect(email.html).toContain(
         '原因 &lt;script&gt;alert(&quot;reason&quot;)&lt;/script&gt; &amp; &quot;quote&quot;',
       );
-      expect(email.html).toContain(
+      expect(email.html).not.toContain(
         'javascript:alert(&quot;&lt;script&gt;&quot;)&amp;x=1',
       );
       expect(email.html).not.toContain('<script');
       expect(email.html).not.toContain('href="javascript:');
-      expect(email.html).toContain(
-        `href="http://localhost:5173/events/${event.id}"`,
-      );
+      expect(email.html).not.toContain('查看事件详情');
     } finally {
       db.close();
     }

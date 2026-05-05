@@ -22,6 +22,12 @@ import {
   createEmailNotifier,
   createSmtpTransporter,
 } from './notifications/emailNotifier.js';
+import { createHttpArticleContentFetcher } from './notifications/articleContentFetcher.js';
+import {
+  createCachedEmailTranslator,
+  createOpenRouterEmailTranslator,
+  createPassthroughEmailTranslator,
+} from './notifications/emailTranslation.js';
 import {
   createSerializedRunScan,
   startScheduler,
@@ -86,14 +92,22 @@ const collectorRegistry = createCollectorRegistry([
   bilibiliCollector,
   weiboHotCollector,
 ]);
-const analyzer = createOpenRouterAnalyzer(
-  createOpenRouterClient({
-    apiKey: config.openRouter.apiKey ?? '',
-    siteUrl: config.openRouter.siteUrl,
-    siteName: config.openRouter.siteName,
-  }),
-  { models: config.openRouter.models },
-);
+const openRouterClient = createOpenRouterClient({
+  apiKey: config.openRouter.apiKey ?? '',
+  siteUrl: config.openRouter.siteUrl,
+  siteName: config.openRouter.siteName,
+});
+const analyzer = createOpenRouterAnalyzer(openRouterClient, {
+  models: config.openRouter.models,
+});
+const emailTranslator = config.status.openRouterConfigured
+  ? createCachedEmailTranslator(
+      db,
+      createOpenRouterEmailTranslator(openRouterClient, {
+        models: config.openRouter.models,
+      }),
+    )
+  : createPassthroughEmailTranslator();
 const transporter = createSmtpTransporter({
   host: config.smtp.host ?? '',
   port: config.smtp.port,
@@ -107,6 +121,8 @@ const notifier = createEmailNotifier({
   mailFrom: config.smtp.mailFrom ?? '',
   mailTo: config.smtp.mailTo ?? '',
   appBaseUrl: 'http://localhost:5173',
+  translator: emailTranslator,
+  contentFetcher: createHttpArticleContentFetcher(),
 });
 const scanService = createScanService({ db, collectorRegistry, analyzer, notifier });
 const runScan = createSerializedRunScan((options?: ScanRunOptions) =>

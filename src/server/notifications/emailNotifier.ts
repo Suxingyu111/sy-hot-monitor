@@ -1,8 +1,28 @@
 import nodemailer from 'nodemailer';
-import type { HotEvent } from '../../shared/types.js';
+import { createHash } from 'node:crypto';
+import type { HotEvent, RawCandidate } from '../../shared/types.js';
+import {
+  cleanReadableText,
+  type ArticleContentFetcher,
+} from './articleContentFetcher.js';
+import {
+  createPassthroughEmailTranslator,
+  type EmailTranslationInput,
+  type EmailTranslator,
+} from './emailTranslation.js';
+import {
+  defaultMaxInlineContentCharacters,
+  renderEventEmail,
+  type EmailEventBrief,
+  type EmailSourceArticle,
+} from './eventEmailTemplate.js';
 import type { AppDatabase } from '../storage/database.js';
 import { createEventsRepository } from '../storage/eventsRepository.js';
 import { createNotificationsRepository } from '../storage/notificationsRepository.js';
+import { createRawItemsRepository } from '../storage/rawItemsRepository.js';
+
+export { renderEventEmail } from './eventEmailTemplate.js';
+export type { EmailAttachment, RenderedEventEmail } from './eventEmailTemplate.js';
 
 export interface TransporterLike {
   sendMail(input: Record<string, unknown>): Promise<unknown>;
@@ -17,18 +37,15 @@ export interface SmtpTransporterConfig {
   pass: string;
 }
 
-export interface RenderedEventEmail {
-  subject: string;
-  text: string;
-  html: string;
-}
-
 export interface EmailNotifierDependencies {
   db: AppDatabase;
   transporter: TransporterLike;
   mailFrom: string;
   mailTo: string;
   appBaseUrl: string;
+  translator?: EmailTranslator;
+  contentFetcher?: ArticleContentFetcher;
+  maxInlineContentCharacters?: number;
 }
 
 function toErrorMessage(error: unknown): string {
@@ -39,51 +56,27 @@ function toErrorMessage(error: unknown): string {
   return String(error);
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+function normalizeContent(value: string): string {
+  return value.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-function createDetailUrl(appBaseUrl: string, eventId: string): string {
-  const baseUrl = appBaseUrl.replace(/\/+$/, '');
-  return `${baseUrl}/events/${eventId}`;
-}
-
-function toSafeHttpHref(url: string): string | undefined {
+function isSafeHttpUrl(url: string): boolean {
   try {
-    const parsedUrl = new URL(url);
-
-    if (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') {
-      return parsedUrl.toString();
-    }
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
-    return undefined;
+    return false;
   }
-
-  return undefined;
 }
 
-function renderEvidenceHtml(event: HotEvent): string {
-  return event.evidence
-    .map((evidence) => {
-      const safeHref = toSafeHttpHref(evidence.url);
-      const title = escapeHtml(evidence.title);
-      const url = escapeHtml(evidence.url);
-      const titleHtml = safeHref
-        ? `<a href="${escapeHtml(safeHref)}">${title}</a>`
-        : `<span>${title}</span>`;
+function textLikelyNeedsTranslation(value: string): boolean {
+  return /[A-Za-z]{3,}/.test(value) && !/[\u4e00-\u9fff]/.test(value);
+}
 
-      return `<li>
-        ${titleHtml}
-        <p>${escapeHtml(evidence.reason)}</p>
-        ${safeHref ? '' : `<p>${url}</p>`}
-      </li>`;
-    })
-    .join('');
+function contentFingerprint(title: string, content: string): string {
+  return createHash('sha256')
+    .update(`${title.trim().toLowerCase()}\n${content.trim().toLowerCase()}`)
+    .digest('hex');
 }
 
 export function createSmtpTransporter(
@@ -100,52 +93,229 @@ export function createSmtpTransporter(
   });
 }
 
-export function renderEventEmail(
-  event: HotEvent,
-  appBaseUrl: string,
-): RenderedEventEmail {
-  const detailUrl = createDetailUrl(appBaseUrl, event.id);
-  const subject = `AI Hot Monitor：${event.title}`;
-  const evidenceText = event.evidence
-    .map(
-      (evidence, index) =>
-        `${index + 1}. ${evidence.title}\n   ${evidence.url}\n   ${evidence.reason}`,
-    )
-    .join('\n');
-  const evidenceHtml = renderEvidenceHtml(event);
+function uniqueRawItemIds(event: HotEvent): string[] {
+  return Array.from(
+    new Set(
+      event.evidence
+        .map((evidence) => evidence.rawItemId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
+}
+
+function addCandidateUrl(
+  urls: string[],
+  seen: Set<string>,
+  value: string,
+  baseUrl: string,
+): void {
+  try {
+    const url = new URL(value, baseUrl).toString();
+    if (isSafeHttpUrl(url) && !seen.has(url)) {
+      seen.add(url);
+      urls.push(url);
+    }
+  } catch {
+    // Ignore malformed URLs found inside third-party snippets.
+  }
+}
+
+function sourceContentUrls(candidate: RawCandidate): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  addCandidateUrl(urls, seen, candidate.url, candidate.url);
+
+  for (const match of candidate.content.matchAll(/\bhref=["']([^"']+)["']/gi)) {
+    addCandidateUrl(urls, seen, match[1] ?? '', candidate.url);
+  }
+
+  for (const match of candidate.content.matchAll(/\[[^\]]+\]\((https?:\/\/[^)]+)\)/gi)) {
+    addCandidateUrl(urls, seen, match[1] ?? '', candidate.url);
+  }
+
+  for (const match of candidate.content.matchAll(/https?:\/\/[^\s<>"')]+/gi)) {
+    addCandidateUrl(urls, seen, match[0], candidate.url);
+  }
+
+  return urls;
+}
+
+async function resolveSourceContent(
+  candidate: RawCandidate,
+  contentFetcher: ArticleContentFetcher | undefined,
+): Promise<string> {
+  let bestContent = normalizeContent(cleanReadableText(candidate.content));
+  if (!contentFetcher) {
+    return bestContent;
+  }
+
+  for (const url of sourceContentUrls(candidate)) {
+    try {
+      const fetchedContent = normalizeContent(
+        cleanReadableText((await contentFetcher.fetch(url)) ?? ''),
+      );
+      if (fetchedContent.length > bestContent.length) {
+        bestContent = fetchedContent;
+      }
+    } catch {
+      // Keep the best content collected so far.
+    }
+  }
+
+  return bestContent;
+}
+
+function translationInputForCandidate(
+  candidate: RawCandidate,
+  content: string,
+): EmailTranslationInput | undefined {
+  if (!candidate.id || !candidate.contentFingerprint) {
+    return undefined;
+  }
 
   return {
-    subject,
-    text: [
-      event.title,
-      '',
-      event.summary,
-      '',
-      `热度：${event.heatScore}`,
-      `可信度：${event.confidence}`,
-      `仿冒风险：${event.spoofRisk}`,
-      '',
-      `详情：${detailUrl}`,
-      '',
-      '证据：',
-      evidenceText || '暂无证据',
-    ].join('\n'),
-    html: `<!doctype html>
-<html lang="zh-CN">
-  <body>
-    <h1>${escapeHtml(event.title)}</h1>
-    <p>${escapeHtml(event.summary)}</p>
-    <ul>
-      <li>热度：${event.heatScore}</li>
-      <li>可信度：${escapeHtml(event.confidence)}</li>
-      <li>仿冒风险：${escapeHtml(event.spoofRisk)}</li>
-    </ul>
-    <p><a href="${escapeHtml(detailUrl)}">查看事件详情</a></p>
-    <h2>证据</h2>
-    <ul>${evidenceHtml || '<li>暂无证据</li>'}</ul>
-  </body>
-</html>`,
+    rawItemId: candidate.id,
+    contentFingerprint: contentFingerprint(candidate.title, content),
+    title: candidate.title,
+    content,
+    url: candidate.url,
+    platform: candidate.platform,
+    authorityLevel: candidate.authorityLevel,
   };
+}
+
+async function articleForCandidate(
+  candidate: RawCandidate,
+  translator: EmailTranslator,
+  contentFetcher: ArticleContentFetcher | undefined,
+): Promise<EmailSourceArticle | undefined> {
+  if (!candidate.id) {
+    return undefined;
+  }
+
+  const originalContent = await resolveSourceContent(candidate, contentFetcher);
+  const input = translationInputForCandidate(candidate, originalContent);
+
+  if (!input) {
+    return {
+      rawItemId: candidate.id,
+      url: candidate.url,
+      originalTitle: candidate.title,
+      title: candidate.title,
+      originalContent,
+      content: originalContent,
+      platform: candidate.platform ?? 'unknown',
+      sourceType: candidate.sourceType,
+      authorityLevel: candidate.authorityLevel ?? 'community',
+      publishedAt: candidate.publishedAt,
+      collectedAt: candidate.collectedAt,
+      translationStatus: 'original',
+    };
+  }
+
+  try {
+    const translated = await translator.translate(input);
+    const translatedContent = normalizeContent(cleanReadableText(translated.content));
+
+    return {
+      rawItemId: candidate.id,
+      url: candidate.url,
+      originalTitle: candidate.title,
+      title: cleanReadableText(translated.title) || candidate.title,
+      originalContent,
+      content: translatedContent || originalContent,
+      platform: candidate.platform ?? 'unknown',
+      sourceType: candidate.sourceType,
+      authorityLevel: candidate.authorityLevel ?? 'community',
+      publishedAt: candidate.publishedAt,
+      collectedAt: candidate.collectedAt,
+      translationStatus: translated.model === 'passthrough' ? 'original' : 'translated',
+    };
+  } catch (error) {
+    return {
+      rawItemId: candidate.id,
+      url: candidate.url,
+      originalTitle: candidate.title,
+      title: candidate.title,
+      originalContent,
+      content: originalContent,
+      platform: candidate.platform ?? 'unknown',
+      sourceType: candidate.sourceType,
+      authorityLevel: candidate.authorityLevel ?? 'community',
+      publishedAt: candidate.publishedAt,
+      collectedAt: candidate.collectedAt,
+      translationStatus: 'failed',
+      translationErrorMessage: toErrorMessage(error),
+    };
+  }
+}
+
+async function buildEmailArticles(
+  event: HotEvent,
+  rawItems: ReturnType<typeof createRawItemsRepository>,
+  translator: EmailTranslator,
+  contentFetcher: ArticleContentFetcher | undefined,
+): Promise<EmailSourceArticle[]> {
+  const rawItemIds = uniqueRawItemIds(event);
+  if (rawItemIds.length === 0) {
+    return [];
+  }
+
+  const candidatesById = new Map(
+    rawItems.findCandidatesByIds(rawItemIds).map((candidate) => [candidate.id, candidate]),
+  );
+  const articles: EmailSourceArticle[] = [];
+
+  for (const rawItemId of rawItemIds) {
+    const candidate = candidatesById.get(rawItemId);
+    if (!candidate) {
+      continue;
+    }
+
+    const article = await articleForCandidate(candidate, translator, contentFetcher);
+    if (article) {
+      articles.push(article);
+    }
+  }
+
+  return articles;
+}
+
+async function buildEventBrief(
+  event: HotEvent,
+  articles: EmailSourceArticle[],
+  translator: EmailTranslator,
+): Promise<EmailEventBrief> {
+  const fallback = {
+    title: event.title,
+    summary: event.summary,
+  };
+  const anchorArticle = articles[0];
+
+  if (
+    !anchorArticle ||
+    (!textLikelyNeedsTranslation(event.title) &&
+      !textLikelyNeedsTranslation(event.summary))
+  ) {
+    return fallback;
+  }
+
+  try {
+    const translated = await translator.translate({
+      rawItemId: anchorArticle.rawItemId,
+      contentFingerprint: contentFingerprint(event.title, event.summary),
+      title: event.title,
+      content: event.summary,
+      url: anchorArticle.url,
+    });
+
+    return {
+      title: cleanReadableText(translated.title) || event.title,
+      summary: normalizeContent(cleanReadableText(translated.content)) || event.summary,
+    };
+  } catch {
+    return fallback;
+  }
 }
 
 export function createEmailNotifier({
@@ -154,9 +324,13 @@ export function createEmailNotifier({
   mailFrom,
   mailTo,
   appBaseUrl,
+  translator = createPassthroughEmailTranslator(),
+  contentFetcher,
+  maxInlineContentCharacters = defaultMaxInlineContentCharacters,
 }: EmailNotifierDependencies) {
   const events = createEventsRepository(db);
   const notifications = createNotificationsRepository(db);
+  const rawItems = createRawItemsRepository(db);
 
   return {
     async notifyImmediateEvents(): Promise<number> {
@@ -170,7 +344,18 @@ export function createEmailNotifier({
           continue;
         }
 
-        const email = renderEventEmail(event, appBaseUrl);
+        const articles = await buildEmailArticles(
+          event,
+          rawItems,
+          translator,
+          contentFetcher,
+        );
+        const brief = await buildEventBrief(event, articles, translator);
+        const email = renderEventEmail(event, appBaseUrl, {
+          articles,
+          brief,
+          maxInlineContentCharacters,
+        });
 
         try {
           await transporter.sendMail({
@@ -179,6 +364,7 @@ export function createEmailNotifier({
             subject: email.subject,
             text: email.text,
             html: email.html,
+            ...(email.attachments?.length ? { attachments: email.attachments } : {}),
           });
           notifications.createSent({
             eventId: event.id,

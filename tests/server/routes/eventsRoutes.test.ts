@@ -76,6 +76,27 @@ describe('events routes', () => {
     }
   });
 
+  it('serves a readable HTML event details page outside the API namespace', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const app = createApp({ db });
+      const event = createEventsRepository(db).createEvent(createEventInput());
+
+      const response = await request(app).get(`/events/${event.id}`);
+
+      expect(response.status).toBe(200);
+      expect(response.headers['content-type']).toContain('text/html');
+      expect(response.text).toContain('<!doctype html>');
+      expect(response.text).toContain('Claude Code 发布更新');
+      expect(response.text).toContain('社区和官方来源均出现更新信号。');
+      expect(response.text).not.toContain('"evidence":');
+    } finally {
+      db.close();
+    }
+  });
+
   it('returns 404 for missing event details', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

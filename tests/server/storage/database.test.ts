@@ -14,6 +14,7 @@ describe('database migration', () => {
 
     expect(tables).toEqual([
       'candidate_groups',
+      'content_translations',
       'event_evidence',
       'events',
       'keywords',

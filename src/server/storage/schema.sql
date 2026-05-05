@@ -141,3 +141,17 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at TEXT NOT NULL,
   FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS content_translations (
+  id TEXT PRIMARY KEY,
+  raw_item_id TEXT NOT NULL,
+  content_fingerprint TEXT NOT NULL,
+  target_language TEXT NOT NULL DEFAULT 'zh-CN',
+  translated_title TEXT NOT NULL,
+  translated_content TEXT NOT NULL,
+  model TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(raw_item_id, content_fingerprint, target_language),
+  FOREIGN KEY (raw_item_id) REFERENCES raw_items(id) ON DELETE CASCADE
+);
