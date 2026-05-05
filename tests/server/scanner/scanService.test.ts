@@ -7,6 +7,7 @@ import {
   migrateDatabase,
   type AppDatabase,
 } from '../../../src/server/storage/database';
+import { createCandidateGroupsRepository } from '../../../src/server/storage/candidateGroupsRepository';
 import {
   createEventsRepository,
   type CreateEventInput,
@@ -75,6 +76,10 @@ function createEventInput(
   };
 }
 
+function freshPublishedAt(): string {
+  return new Date().toISOString();
+}
+
 describe('scan service', () => {
   it('collects due sources through registry and updates source health', async () => {
     vi.useFakeTimers();
@@ -120,6 +125,7 @@ describe('scan service', () => {
               url: 'https://news.ycombinator.com/item?id=1',
               title: 'OpenAI releases new model',
               content: 'Discussion',
+              publishedAt: freshPublishedAt(),
               collectedAt: '2026-05-04T00:00:00.000Z',
               score: 0.8,
               rawJson: {},
@@ -151,7 +157,7 @@ describe('scan service', () => {
       expect(collectorRegistry.collect).toHaveBeenCalledWith(expect.objectContaining({
         source: expect.objectContaining({ id: source.id }),
         keyword: expect.objectContaining({ value: 'OpenAI' }),
-        recentHours: 2,
+        recentHours: 24,
       }));
       expect(sources.list()[0]).toMatchObject({
         cursorJson: { seen: ['1'] },
@@ -279,7 +285,7 @@ describe('scan service', () => {
     }
   });
 
-  it('scans platform-only feeds once even when keywords are enabled', async () => {
+  it('scans Weibo search once per enabled keyword', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));
 
@@ -295,7 +301,7 @@ describe('scan service', () => {
         url: 'https://weibo.com/ajax/statuses/hot_band',
         authorityLevel: 'community',
         scanIntervalMinutes: 60,
-        configJson: {},
+        configJson: { mode: 'search' },
         enabled: true,
       });
       createKeywordsRepository(db).create({
@@ -319,14 +325,144 @@ describe('scan service', () => {
       const result = await service.runOnce();
 
       expect(result.status).toBe('success');
-      expect(collectorRegistry.collect).toHaveBeenCalledOnce();
+      expect(collectorRegistry.collect).toHaveBeenCalledTimes(2);
       expect(collectorRegistry.collect).toHaveBeenCalledWith(expect.objectContaining({
         source: expect.objectContaining({ id: source.id }),
-        keyword: undefined,
+        keyword: expect.objectContaining({ value: 'OpenAI' }),
+      }));
+      expect(collectorRegistry.collect).toHaveBeenCalledWith(expect.objectContaining({
+        source: expect.objectContaining({ id: source.id }),
+        keyword: expect.objectContaining({ value: 'Claude' }),
       }));
       expect(sources.list().find((item) => item.id === source.id)?.cursorJson).toEqual({
         hot: true,
       });
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
+  it('stores late candidates as delayed evidence but keeps them out of realtime analysis', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T12:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const source = createDueTavilySource(db);
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({
+          items: [
+            {
+              sourceType: 'search',
+              platform: 'tavily',
+              authorityLevel: 'trusted',
+              url: 'https://example.com/late-openai',
+              title: 'OpenAI released a model yesterday',
+              content: 'Delayed search index result',
+              publishedAt: '2026-05-03T05:00:00.000Z',
+              collectedAt: '2026-05-04T12:00:00.000Z',
+              score: 0.8,
+              rawJson: {},
+            },
+          ],
+          nextCursor: {},
+        }),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'medium',
+          heatScore: 55,
+          spoofRisk: 'low',
+          shouldNotify: false,
+          notificationLevel: 'digest',
+          summary: 'Late evidence',
+          evidence: ['late'],
+        }),
+      };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(1);
+      expect(result.eventCount).toBe(0);
+      expect(analyzer.analyze).not.toHaveBeenCalled();
+      expect(
+        db.prepare('SELECT freshness_status FROM raw_items').get(),
+      ).toEqual({ freshness_status: 'late' });
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
+  it('drops stale and unknown-time candidates before storage', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T12:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createDueTavilySource(db);
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({
+          items: [
+            {
+              sourceType: 'search',
+              platform: 'tavily',
+              authorityLevel: 'trusted',
+              url: 'https://example.com/stale-openai',
+              title: 'Old OpenAI announcement',
+              content: 'Too old for realtime scan',
+              publishedAt: '2026-05-01T12:00:00.000Z',
+              collectedAt: '2026-05-04T12:00:00.000Z',
+              score: 0.8,
+              rawJson: {},
+            },
+            {
+              sourceType: 'search',
+              platform: 'duckduckgo_lite',
+              authorityLevel: 'community',
+              url: 'https://example.com/unknown-openai',
+              title: 'OpenAI page without date',
+              content: 'No publish date',
+              collectedAt: '2026-05-04T12:00:00.000Z',
+              score: 0.4,
+              rawJson: {},
+            },
+          ],
+          nextCursor: {},
+        }),
+      };
+      const analyzer = { analyze: vi.fn() };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(0);
+      expect(createRawItemsRepository(db).list()).toHaveLength(0);
+      expect(analyzer.analyze).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
       db.close();
@@ -434,6 +570,7 @@ describe('scan service', () => {
               url: 'https://x.com/example/status/101',
               title: '@example: OpenAI launch rumor',
               content: 'OpenAI launch rumor',
+              publishedAt: freshPublishedAt(),
               collectedAt: '2026-05-04T00:00:00.000Z',
               score: 1.4,
               rawJson: {},
@@ -497,6 +634,7 @@ describe('scan service', () => {
               url: 'https://x.com/OpenAI/status/201',
               title: '@OpenAI: ChatGPT Advanced Account Security',
               content: 'ChatGPT Advanced Account Security is available',
+              publishedAt: freshPublishedAt(),
               collectedAt: '2026-05-04T00:00:00.000Z',
               score: 2.5,
               rawJson: {
@@ -569,6 +707,7 @@ describe('scan service', () => {
               url: 'https://x.com/random/status/101',
               title: '@random: OpenAI rumor',
               content: 'OpenAI rumor with no evidence',
+              publishedAt: freshPublishedAt(),
               collectedAt: '2026-05-04T00:00:00.000Z',
               score: 1,
               rawJson: {
@@ -629,6 +768,7 @@ describe('scan service', () => {
               url: 'https://x.com/verified/status/101',
               title: '@verified: OpenAI link',
               content: 'OpenAI link from a verified but untrusted account',
+              publishedAt: freshPublishedAt(),
               collectedAt: '2026-05-04T00:00:00.000Z',
               score: 1,
               rawJson: {
@@ -690,6 +830,7 @@ describe('scan service', () => {
               url: 'https://x.com/viral/status/101',
               title: '@viral: OpenAI link spreading fast',
               content: 'OpenAI link from a verified but untrusted account',
+              publishedAt: freshPublishedAt(),
               collectedAt: '2026-05-04T00:00:00.000Z',
               score: 95,
               engagementJson: {
@@ -854,6 +995,54 @@ describe('scan service', () => {
     }
   });
 
+  it('scans source-only x official accounts even when no keywords are enabled', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const sources = createSourcesRepository(db);
+      const source = sources.create({
+        name: 'X Official Accounts',
+        type: 'community',
+        platform: 'x',
+        url: 'x://official-accounts',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 60,
+        configJson: {
+          sourceOnly: true,
+          mode: 'watchlist_accounts',
+        },
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({ items: [], nextCursor: { scanned: true } }),
+      };
+      const analyzer = { analyze: vi.fn() };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(collectorRegistry.collect).toHaveBeenCalledOnce();
+      expect(collectorRegistry.collect).toHaveBeenCalledWith(expect.objectContaining({
+        source: expect.objectContaining({ id: source.id }),
+        keyword: undefined,
+        recentHours: 24,
+      }));
+      expect(sources.list().find((item) => item.id === source.id)?.cursorJson).toEqual({
+        scanned: true,
+      });
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
   it('does not call registry when no enabled sources exist', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);
@@ -909,6 +1098,7 @@ describe('scan service', () => {
             url: 'https://example.com/claude-code',
             title: 'Claude Code ships a monitoring workflow',
             content: 'Release details',
+            publishedAt: freshPublishedAt(),
             collectedAt: '2026-05-03T00:00:00.000Z',
             score: 0.9,
             rawJson: {},
@@ -941,7 +1131,7 @@ describe('scan service', () => {
       expect(collectorRegistry.collect).toHaveBeenCalledWith(expect.objectContaining({
         source: expect.objectContaining({ id: source.id }),
         keyword: expect.objectContaining({ value: 'Claude Code' }),
-        recentHours: 2,
+        recentHours: 24,
       }));
       expect(collector.collect).toHaveBeenCalledOnce();
       expect(collector.collect).toHaveBeenCalledWith({
@@ -967,7 +1157,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
-      createDueTavilySource(db);
+      const source = createDueTavilySource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',
@@ -989,6 +1179,7 @@ describe('scan service', () => {
             url: 'https://example.com/cursor',
             title: 'Cursor ships new agent mode',
             content: 'Release details',
+            publishedAt: freshPublishedAt(),
             collectedAt: '2026-05-03T00:00:00.000Z',
             score: 0.9,
             rawJson: {},
@@ -1055,6 +1246,7 @@ describe('scan service', () => {
             url: 'https://example.com/cursor',
             title: 'Cursor ships new agent mode',
             content: 'Release details',
+            publishedAt: freshPublishedAt(),
             collectedAt: '2026-05-03T00:00:00.000Z',
             score: 0.9,
             rawJson: {},
@@ -1089,7 +1281,7 @@ describe('scan service', () => {
       expect(firstResult.eventCount).toBe(1);
 
       expect(secondResult.status).toBe('success');
-      expect(secondResult.candidateCount).toBe(1);
+      expect(secondResult.candidateCount).toBe(0);
       expect(secondResult.eventCount).toBe(0);
       expect(createEventsRepository(db).list({ limit: 10 })).toHaveLength(1);
       expect(analyzer.analyze).toHaveBeenCalledOnce();
@@ -1120,7 +1312,7 @@ describe('scan service', () => {
         enabled: true,
       });
 
-      const groupKey = `${topic.id}:https://example.com/cursor:cursor ships new agent mode`;
+      const groupKey = `${topic.id}:url:https://example.com/cursor`;
       const events = createEventsRepository(db);
 
       vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
@@ -1154,6 +1346,7 @@ describe('scan service', () => {
             url: 'https://example.com/cursor',
             title: 'Cursor ships new agent mode',
             content: 'Release details',
+            publishedAt: freshPublishedAt(),
             collectedAt: '2026-05-03T00:00:00.000Z',
             score: 0.9,
             rawJson: {},
@@ -1223,6 +1416,7 @@ describe('scan service', () => {
             url: 'https://example.com/cursor-agent',
             title: 'Cursor ships new agent mode',
             content: 'Release details',
+            publishedAt: freshPublishedAt(),
             collectedAt: '2026-05-03T00:00:00.000Z',
             score: 0.9,
             rawJson: {},
@@ -1233,6 +1427,7 @@ describe('scan service', () => {
             url: 'https://example.com/cursor-pricing',
             title: 'Cursor changes team pricing',
             content: 'Pricing details',
+            publishedAt: freshPublishedAt(),
             collectedAt: '2026-05-03T00:01:00.000Z',
             score: 0.8,
             rawJson: {},
@@ -1291,21 +1486,38 @@ describe('scan service', () => {
       });
 
       const collector = {
-        collect: vi.fn().mockResolvedValue([
-          {
-            topicId: topic.id,
-            sourceType: 'search',
-            url: 'https://example.com/cursor-agent',
-            title: 'Cursor ships new agent mode',
-            content: 'Release details',
-            collectedAt: '2026-05-03T00:00:00.000Z',
-            score: 0.9,
-            rawJson: {},
-          },
-        ]),
+        collect: vi
+          .fn()
+          .mockResolvedValueOnce([
+            {
+              topicId: topic.id,
+              sourceType: 'search',
+              url: 'https://example.com/cursor-agent',
+              title: 'Cursor ships new agent mode',
+              content: 'Release details',
+              publishedAt: freshPublishedAt(),
+              collectedAt: '2026-05-03T00:00:00.000Z',
+              score: 0.9,
+              rawJson: {},
+            },
+          ])
+          .mockResolvedValue([]),
       };
       const analyzer = {
-        analyze: vi.fn().mockRejectedValue(new Error('OpenRouter 返回错误：503 Provider returned error')),
+        analyze: vi
+          .fn()
+          .mockRejectedValueOnce(new Error('OpenRouter 返回错误：503 Provider returned error'))
+          .mockResolvedValueOnce({
+            isRelevant: true,
+            eventType: 'product_update',
+            confidence: 'high',
+            heatScore: 90,
+            spoofRisk: 'low',
+            shouldNotify: true,
+            notificationLevel: 'immediate',
+            summary: 'Cursor 发布新 Agent 能力。',
+            evidence: ['搜索结果显示发布信息'],
+          }),
       };
       const notifier = {
         notifyImmediateEvents: vi.fn().mockResolvedValue(0),
@@ -1314,25 +1526,35 @@ describe('scan service', () => {
       const collectorRegistry = createLegacyCollectorRegistry(collector);
       const service = createScanService({ db, collectorRegistry, analyzer, notifier });
       const result = await service.runOnce();
+      const pendingAfterFailure = createCandidateGroupsRepository(db).listPending({
+        now: new Date(),
+        limit: 10,
+      });
+      const retryResult = await service.runOnce();
 
       expect(result.status).toBe('success');
       expect(result.candidateCount).toBe(1);
       expect(result.eventCount).toBe(0);
       expect(result.notificationCount).toBe(0);
       expect(result.errorMessage).toBe('');
-      expect(createEventsRepository(db).list({ limit: 10 })).toEqual([]);
-      expect(notifier.notifyImmediateEvents).toHaveBeenCalledOnce();
+      expect(pendingAfterFailure).toHaveLength(1);
+      expect(retryResult.status).toBe('success');
+      expect(retryResult.candidateCount).toBe(0);
+      expect(retryResult.eventCount).toBe(1);
+      expect(createEventsRepository(db).list({ limit: 10 })).toHaveLength(1);
+      expect(analyzer.analyze).toHaveBeenCalledTimes(2);
+      expect(notifier.notifyImmediateEvents).toHaveBeenCalledTimes(2);
     } finally {
       db.close();
     }
   });
 
-  it('limits each scan to the highest scoring candidate groups', async () => {
+  it('analyzes a larger batch and keeps remaining candidate groups queued for the next scan', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);
 
     try {
-      createDueTavilySource(db);
+      const source = createDueTavilySource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',
@@ -1347,18 +1569,22 @@ describe('scan service', () => {
       });
 
       const collector = {
-        collect: vi.fn().mockResolvedValue(
-          Array.from({ length: 6 }, (_, index) => ({
-            topicId: topic.id,
-            sourceType: 'search',
-            url: `https://example.com/cursor-${index}`,
-            title: `Cursor 热点事件 ${index}`,
-            content: `Release details ${index}`,
-            collectedAt: '2026-05-03T00:00:00.000Z',
-            score: index / 10,
-            rawJson: {},
-          })),
-        ),
+        collect: vi
+          .fn()
+          .mockResolvedValueOnce(
+            Array.from({ length: 20 }, (_, index) => ({
+              topicId: topic.id,
+              sourceType: 'search',
+              url: `https://example.com/cursor-${index}`,
+              title: `Cursor 热点事件 item${index}`,
+              content: `Release details ${index}`,
+              publishedAt: freshPublishedAt(),
+              collectedAt: '2026-05-03T00:00:00.000Z',
+              score: index + 2,
+              rawJson: {},
+            })),
+          )
+          .mockResolvedValue([]),
       };
       const analyzer = {
         analyze: vi.fn().mockResolvedValue({
@@ -1379,18 +1605,204 @@ describe('scan service', () => {
 
       const collectorRegistry = createLegacyCollectorRegistry(collector);
       const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const firstResult = await service.runOnce();
+      const pendingAfterFirstScan = createCandidateGroupsRepository(db).listPending({
+        now: new Date(),
+        limit: 30,
+      });
+      const secondResult = await service.runOnce({ sourceId: source.id });
+
+      expect(firstResult.status).toBe('success');
+      expect(firstResult.candidateCount).toBe(20);
+      expect(firstResult.eventCount).toBe(15);
+      expect(pendingAfterFirstScan).toHaveLength(5);
+      expect(secondResult.status).toBe('success');
+      expect(secondResult.candidateCount).toBe(0);
+      expect(secondResult.eventCount).toBe(5);
+      expect(analyzer.analyze).toHaveBeenCalledTimes(20);
+      expect(new Set(analyzer.analyze.mock.calls.map(([input]) => input.groupTitle)).size).toBe(20);
+      expect(analyzer.analyze.mock.calls.map(([input]) => input.groupTitle)).toContain(
+        'Cursor 热点事件 item19',
+      );
+      expect(createEventsRepository(db).list({ limit: 25 })).toHaveLength(20);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('allows priority-zero official groups to use the extra analysis budget', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createDueTavilySource(db);
+      const topic = createTopicsRepository(db).create({
+        name: 'AI 官方发布',
+        description: 'official releases',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue(
+          Array.from({ length: 40 }, (_, index) => ({
+            topicId: topic.id,
+            sourceType: 'official',
+            platform: 'rss',
+            authorityLevel: 'official',
+            url: `https://example.com/openai-official-${index}`,
+            title: `OpenAI 官方发布 item${index}`,
+            content: `Release details ${index}`,
+            publishedAt: freshPublishedAt(),
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 1,
+            rawJson: {},
+          })),
+        ),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'high',
+          heatScore: 90,
+          spoofRisk: 'low',
+          shouldNotify: true,
+          notificationLevel: 'immediate',
+          summary: 'OpenAI 官方发布。',
+          evidence: ['官方来源'],
+        }),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(25),
+      };
+
+      const collectorRegistry = createLegacyCollectorRegistry(collector);
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
       const result = await service.runOnce();
+      const pendingAfterScan = createCandidateGroupsRepository(db).listPending({
+        now: new Date(),
+        limit: 50,
+      });
 
       expect(result.status).toBe('success');
-      expect(result.candidateCount).toBe(6);
-      expect(result.eventCount).toBe(3);
-      expect(analyzer.analyze).toHaveBeenCalledTimes(3);
-      expect(analyzer.analyze.mock.calls.map(([input]) => input.groupTitle)).toEqual([
-        'Cursor 热点事件 5',
-        'Cursor 热点事件 4',
-        'Cursor 热点事件 3',
-      ]);
-      expect(createEventsRepository(db).list({ limit: 10 })).toHaveLength(3);
+      expect(result.candidateCount).toBe(40);
+      expect(result.eventCount).toBe(30);
+      expect(analyzer.analyze).toHaveBeenCalledTimes(30);
+      expect(pendingAfterScan).toHaveLength(10);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('reserves analysis capacity for x groups so broad community chatter cannot crowd them out', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const sources = createSourcesRepository(db);
+      sources.create({
+        name: 'HN AI',
+        type: 'community',
+        platform: 'hacker_news',
+        url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 60,
+        enabled: true,
+      });
+      sources.create({
+        name: 'X Official Accounts',
+        type: 'community',
+        platform: 'x',
+        url: 'x://official-accounts',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 60,
+        configJson: {
+          sourceOnly: true,
+          minAnalysisReliabilityScore: 60,
+        },
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn(async ({ source }: SourceCollectInput) => {
+          if (source.platform === 'hacker_news') {
+            return {
+              items: Array.from({ length: 20 }, (_, index) => ({
+                sourceType: 'community' as const,
+                platform: 'hacker_news' as const,
+                authorityLevel: 'community' as const,
+                url: `https://news.ycombinator.com/item?id=${index}`,
+                title: `HN AI discussion item${index}`,
+                content: `Fast community discussion ${index}`,
+                publishedAt: freshPublishedAt(),
+                collectedAt: '2026-05-04T00:00:00.000Z',
+                score: 100,
+                rawJson: {},
+              })),
+              nextCursor: {},
+            };
+          }
+
+          return {
+            items: Array.from({ length: 8 }, (_, index) => ({
+              sourceType: 'community' as const,
+              platform: 'x' as const,
+              authorityLevel: 'community' as const,
+              url: `https://x.com/OpenAI/status/${index}`,
+              title: `X AI official signal item${index}`,
+              content: `Official X signal ${index}`,
+              publishedAt: freshPublishedAt(),
+              collectedAt: '2026-05-04T00:00:00.000Z',
+              score: 2,
+              rawJson: {
+                reliability: {
+                  score: 70,
+                  sourceTrustTier: 'official',
+                  evidenceLevel: 'text_only',
+                  minStoreScore: 20,
+                  minAnalysisScore: 60,
+                },
+              },
+            })),
+            nextCursor: {},
+          };
+        }),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'medium',
+          heatScore: 65,
+          spoofRisk: 'low',
+          shouldNotify: false,
+          notificationLevel: 'digest',
+          summary: '候选组通过分析。',
+          evidence: ['candidate'],
+        }),
+      };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+      const analyzedTitles = analyzer.analyze.mock.calls.map(([input]) => input.groupTitle);
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(28);
+      expect(result.eventCount).toBe(15);
+      expect(analyzedTitles.filter((title) => title.startsWith('X AI official signal')))
+        .toHaveLength(6);
+      expect(createCandidateGroupsRepository(db).listPending({
+        now: new Date(),
+        limit: 30,
+      })).toHaveLength(13);
     } finally {
       db.close();
     }
@@ -1423,6 +1835,7 @@ describe('scan service', () => {
             url: 'https://example.com/unrelated',
             title: 'Unrelated tool launches a feature',
             content: 'Not about Cursor',
+            publishedAt: freshPublishedAt(),
             collectedAt: '2026-05-03T00:00:00.000Z',
             score: 0.7,
             rawJson: {},

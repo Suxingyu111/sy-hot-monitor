@@ -1,6 +1,7 @@
 import type { CreateSourceInput } from './sourcesRepository.js';
 import type { AppDatabase } from './database.js';
 import { createSourcesRepository } from './sourcesRepository.js';
+import { realtimeWindowHours } from '../collector/freshness.js';
 
 const rssSources: CreateSourceInput[] = [
   {
@@ -11,6 +12,7 @@ const rssSources: CreateSourceInput[] = [
     authorityLevel: 'official',
     scanIntervalMinutes: 60,
     configJson: {
+      windowHours: realtimeWindowHours,
       feedUrl: 'https://openai.com/news/rss.xml',
     },
     enabled: true,
@@ -23,6 +25,7 @@ const rssSources: CreateSourceInput[] = [
     authorityLevel: 'official',
     scanIntervalMinutes: 60,
     configJson: {
+      windowHours: realtimeWindowHours,
       feedUrl: 'https://www.anthropic.com/news/rss.xml',
       feedUnavailable: true,
       sourcePage: 'https://www.anthropic.com/news',
@@ -37,6 +40,7 @@ const rssSources: CreateSourceInput[] = [
     authorityLevel: 'official',
     scanIntervalMinutes: 60,
     configJson: {
+      windowHours: realtimeWindowHours,
       feedUrl: 'https://deepmind.google/blog/rss.xml',
     },
     enabled: true,
@@ -49,7 +53,281 @@ const rssSources: CreateSourceInput[] = [
     authorityLevel: 'official',
     scanIntervalMinutes: 60,
     configJson: {
+      windowHours: realtimeWindowHours,
       feedUrl: 'https://huggingface.co/blog/feed.xml',
+    },
+    enabled: true,
+  },
+];
+
+const xOfficialAccounts = [
+  {
+    handle: 'OpenAI',
+    tier: 'official',
+    domains: ['openai.com'],
+  },
+  {
+    handle: 'OpenAIDevs',
+    tier: 'official',
+    domains: ['developers.openai.com', 'openai.com'],
+  },
+  {
+    handle: 'AnthropicAI',
+    tier: 'official',
+    domains: ['anthropic.com'],
+  },
+  {
+    handle: 'GoogleDeepMind',
+    tier: 'official',
+    domains: ['deepmind.google', 'googleblog.com', 'blog.google'],
+  },
+  {
+    handle: 'MistralAI',
+    tier: 'official',
+    domains: ['mistral.ai'],
+  },
+  {
+    handle: 'huggingface',
+    tier: 'official',
+    domains: ['huggingface.co'],
+  },
+  {
+    handle: 'deepseek_ai',
+    tier: 'official',
+    domains: ['deepseek.com'],
+  },
+  {
+    handle: 'AIatMeta',
+    tier: 'official',
+    domains: ['meta.ai', 'ai.meta.com', 'go.meta.com'],
+  },
+  {
+    handle: 'xai',
+    tier: 'official',
+    domains: ['x.ai'],
+  },
+];
+
+const xTrustedNetworkAccounts = [
+  ...xOfficialAccounts,
+  {
+    handle: 'sama',
+    tier: 'staff',
+    domains: ['openai.com'],
+  },
+  {
+    handle: 'gdb',
+    tier: 'staff',
+    domains: ['openai.com'],
+  },
+  {
+    handle: 'karpathy',
+    tier: 'trusted',
+    domains: ['karpathy.ai', 'github.io'],
+  },
+  {
+    handle: 'TechCrunch',
+    tier: 'media',
+    domains: ['techcrunch.com'],
+  },
+  {
+    handle: 'verge',
+    tier: 'media',
+    domains: ['theverge.com'],
+  },
+  {
+    handle: 'MIT_CSAIL',
+    tier: 'research',
+    domains: ['csail.mit.edu', 'mit.edu'],
+  },
+  {
+    handle: 'StanfordHAI',
+    tier: 'research',
+    domains: ['hai.stanford.edu', 'stanford.edu'],
+  },
+];
+
+const strictXQualityGate = {
+  enabled: true,
+  minLikes: 10,
+  minReposts: 5,
+  minViews: 500,
+  minAuthorFollowers: 100,
+  requireOriginalPost: true,
+  officialBypass: false,
+  earlyWindowMinutes: 30,
+  earlyMinAuthorFollowers: 10000,
+  earlyMinLikes: 3,
+  earlyMinReposts: 1,
+  earlyMinViews: 200,
+};
+
+const trustedXQualityGate = {
+  enabled: true,
+  minLikes: 5,
+  minReposts: 2,
+  minViews: 300,
+  minAuthorFollowers: 100,
+  requireOriginalPost: true,
+  officialBypass: true,
+  earlyWindowMinutes: 30,
+  earlyMinAuthorFollowers: 10000,
+  earlyMinLikes: 3,
+  earlyMinReposts: 1,
+  earlyMinViews: 200,
+};
+
+const officialXQualityGate = {
+  enabled: true,
+  minLikes: 10,
+  minReposts: 5,
+  minViews: 500,
+  minAuthorFollowers: 100,
+  requireOriginalPost: true,
+  officialBypass: true,
+  earlyWindowMinutes: 30,
+  earlyMinAuthorFollowers: 10000,
+  earlyMinLikes: 3,
+  earlyMinReposts: 1,
+  earlyMinViews: 200,
+};
+
+const xSources: CreateSourceInput[] = [
+  {
+    name: 'X/Twitter Early Signals',
+    type: 'community',
+    platform: 'x',
+    url: 'x://trusted-accounts',
+    authorityLevel: 'community',
+    scanIntervalMinutes: 60,
+    configJson: {
+      mode: 'trusted_accounts',
+      windowHours: realtimeWindowHours,
+      maxResults: 100,
+      pages: 3,
+      requireLinks: false,
+      excludeReplies: true,
+      minStoreReliabilityScore: 35,
+      minAnalysisReliabilityScore: 65,
+      minMomentumAnalysisScore: 75,
+      minPriorityAnalysisScore: 50,
+      xQualityGate: trustedXQualityGate,
+      accounts: xTrustedNetworkAccounts,
+      exampleAccounts: ['OpenAI', 'OpenAIDevs', 'sama', 'TechCrunch', 'MIT_CSAIL'],
+    },
+    enabled: true,
+  },
+  {
+    name: 'X/Twitter Official Accounts',
+    type: 'community',
+    platform: 'x',
+    url: 'x://official-accounts',
+    authorityLevel: 'community',
+    scanIntervalMinutes: 60,
+    configJson: {
+      sourceOnly: false,
+      mode: 'watchlist_accounts',
+      windowHours: realtimeWindowHours,
+      maxResults: 80,
+      pages: 3,
+      requireLinks: false,
+      excludeReplies: true,
+      minStoreReliabilityScore: 20,
+      minAnalysisReliabilityScore: 60,
+      minMomentumAnalysisScore: 70,
+      minPriorityAnalysisScore: 45,
+      xQualityGate: officialXQualityGate,
+      accounts: xOfficialAccounts,
+      exampleAccounts: ['OpenAI', 'OpenAIDevs', 'AnthropicAI', 'GoogleDeepMind'],
+    },
+    enabled: true,
+  },
+  {
+    name: 'X/Twitter Global Attention',
+    type: 'community',
+    platform: 'x',
+    url: 'x://global-attention',
+    authorityLevel: 'community',
+    scanIntervalMinutes: 60,
+    configJson: {
+      mode: 'recent_search',
+      windowHours: realtimeWindowHours,
+      maxResults: 100,
+      pages: 3,
+      requireVerified: false,
+      requireLinks: false,
+      excludeReplies: true,
+      queryType: 'Top',
+      minStoreReliabilityScore: 35,
+      minAnalysisReliabilityScore: 65,
+      minMomentumAnalysisScore: 75,
+      minPriorityAnalysisScore: 50,
+      xQualityGate: strictXQualityGate,
+      queryTemplates: [
+        '"{keyword}"',
+        '"{keyword}" (announce OR announces OR announced OR release OR released OR launch OR launched OR benchmark OR paper OR model OR agent)',
+      ],
+    },
+    enabled: true,
+  },
+  {
+    name: 'X/Twitter Verified Discovery',
+    type: 'community',
+    platform: 'x',
+    url: 'x://verified-discovery',
+    authorityLevel: 'community',
+    scanIntervalMinutes: 60,
+    configJson: {
+      mode: 'discovery_search',
+      windowHours: realtimeWindowHours,
+      maxResults: 100,
+      pages: 3,
+      requireVerified: true,
+      requireLinks: true,
+      excludeReplies: true,
+      queryType: 'Top',
+      minStoreReliabilityScore: 40,
+      minAnalysisReliabilityScore: 65,
+      minMomentumAnalysisScore: 75,
+      minPriorityAnalysisScore: 50,
+      xQualityGate: strictXQualityGate,
+      queryTemplates: [
+        '"{keyword}" (announce OR announces OR announced OR release OR released OR launch OR launched OR benchmark OR paper)',
+        '"{keyword}" ("new model" OR "model release" OR API OR agent OR coding)',
+      ],
+    },
+    enabled: true,
+  },
+  {
+    name: 'X/Twitter Domain Evidence',
+    type: 'community',
+    platform: 'x',
+    url: 'x://domain-evidence',
+    authorityLevel: 'community',
+    scanIntervalMinutes: 60,
+    configJson: {
+      mode: 'recent_search',
+      windowHours: realtimeWindowHours,
+      maxResults: 100,
+      pages: 3,
+      requireLinks: true,
+      excludeReplies: true,
+      minStoreReliabilityScore: 35,
+      minAnalysisReliabilityScore: 60,
+      minMomentumAnalysisScore: 70,
+      minPriorityAnalysisScore: 45,
+      xQualityGate: trustedXQualityGate,
+      queryTemplates: [
+        'url:openai.com "{keyword}"',
+        'url:developers.openai.com "{keyword}"',
+        'url:anthropic.com "{keyword}"',
+        'url:deepmind.google "{keyword}"',
+        'url:huggingface.co "{keyword}"',
+        'url:mistral.ai "{keyword}"',
+        'url:deepseek.com "{keyword}"',
+        'url:meta.ai "{keyword}"',
+        'url:x.ai "{keyword}"',
+      ],
     },
     enabled: true,
   },
@@ -65,6 +343,7 @@ const defaultSources: CreateSourceInput[] = [
     authorityLevel: 'community',
     scanIntervalMinutes: 60,
     configJson: {
+      windowHours: realtimeWindowHours,
       repos: [],
       exampleRepos: [
         'openai/openai-python',
@@ -81,8 +360,9 @@ const defaultSources: CreateSourceInput[] = [
     platform: 'hacker_news',
     url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
     authorityLevel: 'community',
-    scanIntervalMinutes: 30,
+    scanIntervalMinutes: 60,
     configJson: {
+      windowHours: realtimeWindowHours,
       lists: ['newstories', 'topstories'],
       maxItems: 30,
     },
@@ -96,7 +376,7 @@ const defaultSources: CreateSourceInput[] = [
     authorityLevel: 'trusted',
     scanIntervalMinutes: 60,
     configJson: {
-      windowHours: 2,
+      windowHours: realtimeWindowHours,
       topic: 'news',
       searchDepth: 'basic',
       maxResults: 10,
@@ -118,9 +398,10 @@ const defaultSources: CreateSourceInput[] = [
     platform: 'tavily',
     url: 'tavily://ai-news/backfill',
     authorityLevel: 'trusted',
-    scanIntervalMinutes: 1440,
+    scanIntervalMinutes: 360,
     configJson: {
-      windowHours: 24,
+      windowHours: 48,
+      backfillMode: 'delayed_evidence',
       topic: 'news',
       searchDepth: 'advanced',
       maxResults: 10,
@@ -135,96 +416,7 @@ const defaultSources: CreateSourceInput[] = [
     },
     enabled: true,
   },
-  {
-    name: 'X/Twitter Early Signals',
-    type: 'community',
-    platform: 'x',
-    url: 'x://trusted-accounts',
-    authorityLevel: 'community',
-    scanIntervalMinutes: 15,
-    configJson: {
-      mode: 'trusted_accounts',
-      windowHours: 2,
-      maxResults: 10,
-      requireLinks: true,
-      excludeReplies: true,
-      minStoreReliabilityScore: 45,
-      minAnalysisReliabilityScore: 65,
-      minMomentumAnalysisScore: 85,
-      minPriorityAnalysisScore: 55,
-      keywordAliases: {
-        OpenAI: ['ChatGPT', 'GPT', 'Codex'],
-        Anthropic: ['Claude'],
-        'Google DeepMind': ['Gemini', 'DeepMind'],
-        Mistral: ['Le Chat', 'Mixtral'],
-        'Hugging Face': ['Transformers', 'Gradio', 'smolagents'],
-      },
-      accounts: [
-        {
-          handle: 'OpenAI',
-          tier: 'official',
-          domains: ['openai.com'],
-        },
-        {
-          handle: 'AnthropicAI',
-          tier: 'official',
-          domains: ['anthropic.com'],
-        },
-        {
-          handle: 'GoogleDeepMind',
-          tier: 'official',
-          domains: ['deepmind.google', 'googleblog.com'],
-        },
-        {
-          handle: 'MistralAI',
-          tier: 'official',
-          domains: ['mistral.ai'],
-        },
-        {
-          handle: 'huggingface',
-          tier: 'official',
-          domains: ['huggingface.co'],
-        },
-        {
-          handle: 'sama',
-          tier: 'staff',
-          domains: ['openai.com'],
-        },
-        {
-          handle: 'gdb',
-          tier: 'staff',
-          domains: ['openai.com'],
-        },
-        {
-          handle: 'karpathy',
-          tier: 'trusted',
-          domains: ['karpathy.ai', 'github.io'],
-        },
-        {
-          handle: 'TechCrunch',
-          tier: 'media',
-          domains: ['techcrunch.com'],
-        },
-        {
-          handle: 'verge',
-          tier: 'media',
-          domains: ['theverge.com'],
-        },
-        {
-          handle: 'MIT_CSAIL',
-          tier: 'research',
-          domains: ['csail.mit.edu', 'mit.edu'],
-        },
-        {
-          handle: 'StanfordHAI',
-          tier: 'research',
-          domains: ['hai.stanford.edu', 'stanford.edu'],
-        },
-      ],
-      exampleAccounts: ['OpenAI', 'sama', 'TechCrunch', 'MIT_CSAIL'],
-    },
-    enabled: false,
-  },
+  ...xSources,
   {
     name: 'Bing News RSS Search',
     type: 'search',
@@ -234,7 +426,7 @@ const defaultSources: CreateSourceInput[] = [
     scanIntervalMinutes: 60,
     configJson: {
       provider: 'bing_news',
-      windowHours: 24,
+      windowHours: realtimeWindowHours,
       maxResults: 10,
       urlTemplate: 'https://www.bing.com/news/search?q={query}&format=rss',
       queryTemplates: [
@@ -255,7 +447,7 @@ const defaultSources: CreateSourceInput[] = [
     scanIntervalMinutes: 60,
     configJson: {
       provider: 'google_news',
-      windowHours: 24,
+      windowHours: realtimeWindowHours,
       maxResults: 10,
       urlTemplate: 'https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en',
       queryTemplates: [
@@ -273,10 +465,10 @@ const defaultSources: CreateSourceInput[] = [
     platform: 'search_rss',
     url: 'https://export.arxiv.org/api/query',
     authorityLevel: 'trusted',
-    scanIntervalMinutes: 240,
+    scanIntervalMinutes: 60,
     configJson: {
       provider: 'arxiv',
-      windowHours: 168,
+      windowHours: realtimeWindowHours,
       maxResults: 10,
       urlTemplate:
         'https://export.arxiv.org/api/query?search_query={query}&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending',
@@ -296,6 +488,7 @@ const defaultSources: CreateSourceInput[] = [
     scanIntervalMinutes: 60,
     configJson: {
       baseUrl: 'http://127.0.0.1:8080',
+      windowHours: realtimeWindowHours,
       engines: ['duckduckgo', 'bing'],
       categories: ['general', 'news'],
       language: 'en',
@@ -316,8 +509,9 @@ const defaultSources: CreateSourceInput[] = [
     platform: 'duckduckgo_lite',
     url: 'https://lite.duckduckgo.com/lite/',
     authorityLevel: 'community',
-    scanIntervalMinutes: 120,
+    scanIntervalMinutes: 60,
     configJson: {
+      windowHours: realtimeWindowHours,
       maxResults: 10,
       queryTemplates: [
         '"{keyword}" AI',
@@ -333,10 +527,11 @@ const defaultSources: CreateSourceInput[] = [
     platform: 'sogou_weixin',
     url: 'https://weixin.sogou.com/weixin',
     authorityLevel: 'community',
-    scanIntervalMinutes: 180,
+    scanIntervalMinutes: 60,
     configJson: {
       pages: 1,
       maxResults: 10,
+      windowHours: realtimeWindowHours,
     },
     enabled: false,
   },
@@ -346,12 +541,13 @@ const defaultSources: CreateSourceInput[] = [
     platform: 'bilibili',
     url: 'https://api.bilibili.com/x/web-interface/wbi/search/type',
     authorityLevel: 'community',
-    scanIntervalMinutes: 120,
+    scanIntervalMinutes: 60,
     configJson: {
       searchType: 'video',
       order: 'pubdate',
       pages: 1,
       maxResults: 10,
+      windowHours: realtimeWindowHours,
       duration: 0,
       tids: 0,
     },
@@ -366,22 +562,76 @@ const defaultSources: CreateSourceInput[] = [
     scanIntervalMinutes: 60,
     configJson: {
       maxResults: 50,
-      sourceOnly: true,
+      mode: 'search_with_hot_seeds',
+      sourceOnly: false,
+      windowHours: realtimeWindowHours,
+      queryTemplates: [
+        '"{keyword}"',
+        '"{keyword}" AI',
+        '"{keyword}" 大模型',
+      ],
     },
     enabled: false,
   },
 ];
 
+function shouldUpgradeExistingDefaultSource(
+  existing: { name: string; platform: string; configJson: Record<string, unknown> },
+  source: CreateSourceInput,
+): boolean {
+  if (
+    existing.platform !== 'x' ||
+    source.platform !== 'x' ||
+    !xSources.some((defaultSource) => defaultSource.name === existing.name)
+  ) {
+    return false;
+  }
+
+  return (
+    source.name === existing.name &&
+    (
+      existing.configJson.windowHours !== realtimeWindowHours ||
+      existing.configJson.maxResults !== source.configJson?.maxResults ||
+      existing.configJson.pages !== source.configJson?.pages ||
+      existing.configJson.requireLinks !== source.configJson?.requireLinks ||
+      existing.configJson.excludeReplies !== source.configJson?.excludeReplies ||
+      existing.configJson.queryType !== source.configJson?.queryType ||
+      existing.configJson.sourceOnly !== source.configJson?.sourceOnly ||
+      existing.configJson.xQualityGate === undefined ||
+      existing.configJson.contentKeywords !== undefined ||
+      existing.configJson.keywordAliases !== undefined
+    )
+  );
+}
+
 export function seedDefaultSources(db: AppDatabase): void {
   const sources = createSourcesRepository(db);
-  const existingNames = new Set(sources.list().map((source) => source.name));
+  const existingByName = new Map(sources.list().map((source) => [source.name, source]));
 
   for (const source of defaultSources) {
-    if (existingNames.has(source.name)) {
+    const existing = existingByName.get(source.name);
+
+    if (existing) {
+      if (shouldUpgradeExistingDefaultSource(existing, source)) {
+        const updated = sources.update(existing.id, {
+          type: source.type,
+          platform: source.platform,
+          url: source.url,
+          authorityLevel: source.authorityLevel,
+          scanIntervalMinutes: source.scanIntervalMinutes,
+          configJson: source.configJson,
+          enabled: source.name === 'X/Twitter Early Signals'
+            ? source.enabled
+            : existing.enabled,
+        });
+        if (updated) {
+          existingByName.set(updated.name, updated);
+        }
+      }
       continue;
     }
 
-    sources.create(source);
-    existingNames.add(source.name);
+    const created = sources.create(source);
+    existingByName.set(created.name, created);
   }
 }

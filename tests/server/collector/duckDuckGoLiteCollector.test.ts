@@ -28,7 +28,7 @@ describe('DuckDuckGo Lite collector', () => {
       <html>
         <body>
           <a rel="nofollow" class="result-link" href="/l/?uddg=https%3A%2F%2Fexample.com%2Fcodex">OpenAI <b>Codex</b> update</a>
-          <td class="result-snippet">Useful search snippet.</td>
+          <td class="result-snippet">2026-05-04 Useful search snippet.</td>
         </body>
       </html>`);
     const collector = createDuckDuckGoLiteCollector({ fetchText });
@@ -56,6 +56,7 @@ describe('DuckDuckGo Lite collector', () => {
       title: 'OpenAI Codex update',
       url: 'https://example.com/codex',
       content: 'Useful search snippet.',
+      publishedAt: '2026-05-04T23:59:59.999Z',
       rawJson: {
         provider: 'duckduckgo_lite',
         keywordValue: 'OpenAI Codex',
@@ -80,7 +81,7 @@ describe('DuckDuckGo Lite collector', () => {
                 <a rel="nofollow" class="result-link" href="/l/?uddg=https%3A%2F%2Fexample.com%2Fcodex">OpenAI Codex article</a>
               </td>
             </tr>
-            <tr><td class="result-snippet">Organic Codex snippet.</td></tr>
+            <tr><td class="result-snippet">2026-05-04 Organic Codex snippet.</td></tr>
           </table>
         </body>
       </html>`);
@@ -106,5 +107,37 @@ describe('DuckDuckGo Lite collector', () => {
       url: 'https://example.com/codex',
       content: 'Organic Codex snippet.',
     });
+  });
+
+  it('drops lite results without a fresh publish date', async () => {
+    const fetchText = vi.fn().mockResolvedValue(`
+      <html>
+        <body>
+          <a rel="nofollow" class="result-link" href="/l/?uddg=https%3A%2F%2Fexample.com%2Fold">OpenAI Codex old article</a>
+          <td class="result-snippet">2026-05-01 Old Codex snippet.</td>
+          <a rel="nofollow" class="result-link" href="/l/?uddg=https%3A%2F%2Fexample.com%2Funknown">OpenAI Codex unknown date</a>
+          <td class="result-snippet">No date snippet.</td>
+          <a rel="nofollow" class="result-link" href="/l/?uddg=https%3A%2F%2Fexample.com%2Ffresh">OpenAI Codex fresh article</a>
+          <td class="result-snippet">2026-05-04 Fresh Codex snippet.</td>
+        </body>
+      </html>`);
+    const collector = createDuckDuckGoLiteCollector({ fetchText });
+
+    const result = await collector.collect({
+      source: source(),
+      keyword: {
+        id: 'keyword_codex',
+        value: 'OpenAI Codex',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T01:00:00.000Z'),
+      recentHours: 24,
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.url).toBe('https://example.com/fresh');
   });
 });

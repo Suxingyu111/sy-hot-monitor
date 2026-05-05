@@ -173,4 +173,95 @@ describe('Bilibili collector', () => {
       title: 'Bilibili AI workflow',
     });
   });
+
+  it('drops videos published outside the realtime window', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      code: 0,
+      message: '0',
+      data: {
+        result: [
+          {
+            bvid: 'BVold',
+            title: 'OpenAI Codex old analysis',
+            description: 'old AI video',
+            pubdate: Date.parse('2026-05-02T00:00:00.000Z') / 1000,
+            tag: 'OpenAI,Codex,AI',
+          },
+          {
+            bvid: 'BVfresh',
+            title: 'OpenAI Codex fresh analysis',
+            description: 'fresh AI video',
+            pubdate: Date.parse('2026-05-04T00:30:00.000Z') / 1000,
+            tag: 'OpenAI,Codex,AI',
+          },
+        ],
+      },
+    });
+    const collector = createBilibiliCollector({
+      signParams: async (params) => params,
+      requestJson,
+    });
+
+    const result = await collector.collect({
+      source: source(),
+      keyword: {
+        id: 'keyword_codex',
+        value: 'OpenAI Codex',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T01:00:00.000Z'),
+      recentHours: 24,
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.externalId).toBe('BVfresh');
+  });
+
+  it('drops Bilibili videos that only match the keyword in tags', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      code: 0,
+      message: '0',
+      data: {
+        result: [
+          {
+            bvid: 'BVnoise',
+            title: 'WhatsApp 验证绕过教程',
+            description: '无关视频摘要',
+            pubdate: Date.parse('2026-05-04T00:30:00.000Z') / 1000,
+            tag: 'OpenAI,教程',
+          },
+          {
+            bvid: 'BVopenai',
+            title: 'OpenAI Codex 发布解读',
+            description: 'OpenAI Codex 新功能解析',
+            pubdate: Date.parse('2026-05-04T00:30:00.000Z') / 1000,
+            tag: 'OpenAI,Codex,AI',
+          },
+        ],
+      },
+    });
+    const collector = createBilibiliCollector({
+      signParams: async (params) => params,
+      requestJson,
+    });
+
+    const result = await collector.collect({
+      source: source(),
+      keyword: {
+        id: 'keyword_codex',
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T01:00:00.000Z'),
+      recentHours: 24,
+    });
+
+    expect(result.items.map((item) => item.externalId)).toEqual(['BVopenai']);
+  });
 });

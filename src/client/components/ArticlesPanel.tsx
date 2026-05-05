@@ -1,4 +1,12 @@
-import { Clock3, ExternalLink, Gauge, Newspaper, Search, Tag } from 'lucide-react';
+import {
+  Clock3,
+  ExternalLink,
+  Gauge,
+  Newspaper,
+  RadioTower,
+  Search,
+  Tag,
+} from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SearchArticle } from '../../shared/types';
 
@@ -87,15 +95,23 @@ export function ArticlesPanel({ articles, query, onSearch }: ArticlesPanelProps)
           {articles.map((article) => {
             const isSafeUrl = isSafeArticleUrl(article.url);
             const host = getArticleHost(article.url);
+            const sourceLabel =
+              article.sourceName ?? article.sourceId ?? article.platform ?? '未关联来源';
 
             return (
               <article className="article-card" key={article.id}>
                 <div className="article-card__header">
                   <div>
-                    <span className="article-card__source">
-                      <ExternalLink aria-hidden="true" size={15} />
-                      {host}
-                    </span>
+                    <div className="article-card__source-stack">
+                      <span className="article-card__source">
+                        <RadioTower aria-hidden="true" size={15} />
+                        扫描来源：{sourceLabel}
+                      </span>
+                      <span className="article-card__host">
+                        <ExternalLink aria-hidden="true" size={15} />
+                        网页来源：{host}
+                      </span>
+                    </div>
                     <h3>
                       {isSafeUrl ? (
                         <a href={article.url} rel="noopener noreferrer" target="_blank">

@@ -23,6 +23,72 @@ function source(overrides: Partial<SourceConfig> = {}): SourceConfig {
 }
 
 describe('Weibo hot collector', () => {
+  it('searches realtime Weibo posts by keyword and filters stale posts', async () => {
+    const fetchText = vi.fn().mockResolvedValue(`
+      <html>
+        <body>
+          <div class="card-wrap" mid="fresh_mid">
+            <p class="txt">OpenAI Codex 发布实时讨论，AI 编程工具更新</p>
+            <p class="from"><a href="/u/ai">AI 科技号</a><a href="/123/fresh">05月04日 12:30</a></p>
+            <a action-type="feed_list_forward">转发 20</a>
+            <a action-type="feed_list_comment">评论 5</a>
+            <a action-type="feed_list_like">赞 50</a>
+          </div>
+          <div class="card-wrap" mid="old_mid">
+            <p class="txt">OpenAI Codex 旧讨论</p>
+            <p class="from"><a href="/u/ai">AI 科技号</a><a href="/123/old">05月01日 10:00</a></p>
+          </div>
+          <div class="card-wrap" mid="noise_mid">
+            <p class="txt">无关体育新闻</p>
+            <p class="from"><a href="/u/sports">体育号</a><a href="/123/noise">05月04日 12:00</a></p>
+          </div>
+        </body>
+      </html>`);
+    const collector = createWeiboHotCollector({ fetchText });
+
+    const result = await collector.collect({
+      source: source({
+        configJson: {
+          mode: 'search',
+          queryTemplates: ['"{keyword}"'],
+          maxResults: 10,
+        },
+      }),
+      keyword: {
+        id: 'keyword_codex',
+        value: 'OpenAI Codex',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T13:00:00.000Z'),
+      recentHours: 24,
+    });
+
+    expect(fetchText).toHaveBeenCalledOnce();
+    const searchUrl = new URL(fetchText.mock.calls[0]?.[0] as string);
+    expect(searchUrl.hostname).toBe('s.weibo.com');
+    expect(searchUrl.searchParams.get('q')).toBe('"OpenAI Codex"');
+    expect(searchUrl.searchParams.get('timescope')).toBe('custom:2026-05-03-13:2026-05-04-13');
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({
+      platform: 'weibo_hot',
+      externalId: 'fresh_mid',
+      title: 'OpenAI Codex 发布实时讨论，AI 编程工具更新',
+      publishedAt: '2026-05-04T12:30:00.000Z',
+      engagementJson: {
+        reposts: 20,
+        comments: 5,
+        likes: 50,
+      },
+      rawJson: {
+        provider: 'weibo_search',
+        keywordValue: 'OpenAI Codex',
+      },
+    });
+  });
+
   it('maps hot band items and filters by keyword when present', async () => {
     const requestJson = vi.fn().mockResolvedValue({
       ok: 1,

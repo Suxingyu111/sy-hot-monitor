@@ -15,6 +15,10 @@ import {
   stringValue,
   type QueryFailure,
 } from './webCollectorUtils.js';
+import {
+  configuredRealtimeWindowHours,
+  isFreshPublishedAt,
+} from './freshness.js';
 
 interface SearxngResult {
   title?: unknown;
@@ -134,6 +138,7 @@ export function createSearxngCollector(deps: SearxngCollectorDeps = {}): SourceC
       }
 
       const config = input.source.configJson;
+      const recentHours = configuredRealtimeWindowHours(config, input.recentHours);
       const pages = configuredPages(config);
       const maxResults = configuredMaxResults(config);
       const requireKeywordMatch = config.requireKeywordMatch !== false;
@@ -172,6 +177,11 @@ export function createSearxngCollector(deps: SearxngCollectorDeps = {}): SourceC
               continue;
             }
 
+            const normalizedPublishedAt = publishedAt(result);
+            if (!isFreshPublishedAt(normalizedPublishedAt, input.now, recentHours)) {
+              continue;
+            }
+
             const key = dedupeKey(url);
             if (seen.has(key)) {
               continue;
@@ -186,7 +196,7 @@ export function createSearxngCollector(deps: SearxngCollectorDeps = {}): SourceC
               url,
               title,
               content,
-              publishedAt: publishedAt(result),
+              publishedAt: normalizedPublishedAt,
               collectedAt: input.now.toISOString(),
               score: resultScore(result),
               rawJson: {

@@ -7,6 +7,7 @@ interface SettingsPanelProps {
   sources: SourceConfig[];
   onCreateKeyword: (value: string) => void | Promise<void>;
   onToggleKeyword: (id: string, enabled: boolean) => void | Promise<void>;
+  onToggleSource?: (id: string, enabled: boolean) => void | Promise<void>;
 }
 
 export function SettingsPanel({
@@ -14,9 +15,13 @@ export function SettingsPanel({
   sources,
   onCreateKeyword,
   onToggleKeyword,
+  onToggleSource = () => undefined,
 }: SettingsPanelProps) {
   const [keyword, setKeyword] = useState('');
   const [creatingKeyword, setCreatingKeyword] = useState(false);
+  const [updatingSourceIds, setUpdatingSourceIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const keywordSubmitInFlightRef = useRef(false);
 
   async function handleCreateKeyword(event: FormEvent<HTMLFormElement>) {
@@ -37,6 +42,29 @@ export function SettingsPanel({
 
   async function handleToggleKeyword(id: string, enabled: boolean) {
     await onToggleKeyword(id, enabled);
+  }
+
+  async function handleToggleSource(id: string, enabled: boolean) {
+    setUpdatingSourceIds((current) => new Set(current).add(id));
+    try {
+      await onToggleSource(id, enabled);
+    } finally {
+      setUpdatingSourceIds((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    }
+  }
+
+  function sourceStatusText(source: SourceConfig): string {
+    if (!source.enabled) {
+      return '已停用';
+    }
+
+    return source.lastSuccessAt
+      ? `最近成功 ${source.lastSuccessAt}`
+      : '尚未成功扫描';
   }
 
   return (
@@ -109,15 +137,24 @@ export function SettingsPanel({
                 <li className="source-list__item" key={source.id}>
                   <div className="source-list__topline">
                     <strong>{source.name}</strong>
-                    <span className="source-platform">{source.platform}</span>
+                    <div className="source-list__actions">
+                      <span className="source-platform">{source.platform}</span>
+                      <button
+                        aria-checked={source.enabled}
+                        aria-label={`${source.enabled ? '关闭' : '开启'} ${source.name} 来源`}
+                        className={`keyword-switch source-switch${source.enabled ? ' keyword-switch--on' : ''}`}
+                        disabled={updatingSourceIds.has(source.id)}
+                        onClick={() => void handleToggleSource(source.id, !source.enabled)}
+                        role="switch"
+                        type="button"
+                      >
+                        <span aria-hidden="true" className="keyword-switch__thumb" />
+                      </button>
+                    </div>
                   </div>
                   <div className="source-list__meta">
                     <span>{source.scanIntervalMinutes} 分钟</span>
-                    <span>
-                      {source.lastSuccessAt
-                        ? `最近成功 ${source.lastSuccessAt}`
-                        : '尚未成功扫描'}
-                    </span>
+                    <span>{sourceStatusText(source)}</span>
                   </div>
                   {source.errorCount > 0 ? (
                     <p className="source-error">

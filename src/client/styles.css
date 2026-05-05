@@ -1149,6 +1149,11 @@ p {
   background: var(--color-verified);
 }
 
+.keyword-switch:disabled {
+  cursor: wait;
+  opacity: 0.58;
+}
+
 .keyword-empty {
   margin: 0;
   color: var(--color-muted);
@@ -1198,6 +1203,32 @@ p {
   font-size: 14px;
   line-height: 1.35;
   overflow-wrap: anywhere;
+}
+
+.source-list__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  gap: 8px;
+}
+
+.source-switch {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 24px;
+}
+
+.source-switch .keyword-switch__thumb {
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+}
+
+.source-switch.keyword-switch--on .keyword-switch__thumb {
+  transform: translateX(18px);
 }
 
 .source-list__meta {
@@ -1368,13 +1399,16 @@ p {
   min-width: 0;
 }
 
+.article-card__source-stack,
 .article-card__source,
+.article-card__host,
 .article-card__keyword,
 .article-card__meta {
   font-family: "Fira Code", ui-monospace, SFMono-Regular, monospace;
 }
 
 .article-card__source,
+.article-card__host,
 .article-card__keyword,
 .article-card__meta span {
   display: inline-flex;
@@ -1383,9 +1417,25 @@ p {
   gap: 6px;
 }
 
+.article-card__source-stack {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
 .article-card__source {
   max-width: 100%;
   color: var(--color-ring);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.article-card__host {
+  max-width: 100%;
+  color: var(--color-muted);
   font-size: 12px;
   font-weight: 700;
   line-height: 1.4;

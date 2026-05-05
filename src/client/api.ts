@@ -202,6 +202,7 @@ function isSearchArticle(data: unknown): data is SearchArticle {
     typeof data.id === 'string' &&
     isOptionalString(data.topicId) &&
     isOptionalString(data.sourceId) &&
+    isOptionalString(data.sourceName) &&
     (data.sourceType === undefined || isSourceType(data.sourceType)) &&
     (data.platform === undefined || isSourcePlatform(data.platform)) &&
     (data.authorityLevel === undefined || isSourceAuthorityLevel(data.authorityLevel)) &&

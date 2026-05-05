@@ -109,7 +109,13 @@ describe('hacker news collector', () => {
         '/item/2.json': { id: 2, type: 'story', title: 'Dead story', dead: true },
         '/item/3.json': { id: 3, type: 'comment', text: 'OpenAI comment' },
         '/item/4.json': { id: 4, type: 'story', title: 'Database update' },
-        '/item/5.json': { id: 5, type: 'story', title: 'OpenAI launch', url: 'https://openai.com/launch' },
+        '/item/5.json': {
+          id: 5,
+          type: 'story',
+          title: 'OpenAI launch',
+          url: 'https://openai.com/launch',
+          time: Date.parse('2026-05-04T00:00:00.000Z') / 1000,
+        },
       };
       return stories[path];
     });

@@ -48,6 +48,15 @@ function collectInput(
   };
 }
 
+function sourceOnlyCollectInput(
+  sourceOverrides: Partial<SourceConfig> = {},
+): SourceCollectInput {
+  return {
+    ...collectInput(sourceOverrides),
+    keyword: undefined,
+  };
+}
+
 describe('X collector', () => {
   it('builds trusted account queries and attaches high reliability metadata for official linked posts', async () => {
     const requestJson = vi.fn().mockResolvedValue({
@@ -481,6 +490,273 @@ describe('X collector', () => {
     });
   });
 
+  it('drops low-attention global search posts when the x quality gate is enabled', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '501',
+          url: 'https://x.com/noise/status/501',
+          text: 'OpenAI random thought from a quiet account',
+          createdAt: 'Sun May 03 23:00:00 +0000 2026',
+          retweetCount: 1,
+          replyCount: 0,
+          likeCount: 2,
+          quoteCount: 0,
+          viewCount: 100,
+          author: {
+            id: 'u_noise',
+            name: 'Noise',
+            userName: 'noise',
+            followers: 20,
+          },
+        },
+        {
+          id: '502',
+          url: 'https://x.com/attention/status/502',
+          text: 'OpenAI launches a new realtime agent feature',
+          createdAt: 'Sun May 03 23:00:00 +0000 2026',
+          retweetCount: 4,
+          replyCount: 3,
+          likeCount: 10,
+          quoteCount: 1,
+          viewCount: 500,
+          author: {
+            id: 'u_attention',
+            name: 'Attention AI',
+            userName: 'attention_ai',
+            followers: 200,
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['{keyword}'],
+          queryType: 'Top',
+          maxResults: 10,
+          xQualityGate: {
+            enabled: true,
+            minLikes: 10,
+            minReposts: 5,
+            minViews: 500,
+            minAuthorFollowers: 100,
+            requireOriginalPost: true,
+          },
+        },
+      }),
+    );
+
+    expect(result.items.map((item) => item.externalId)).toEqual(['502']);
+    expect(result.items[0]?.rawJson.xQuality).toEqual(expect.objectContaining({
+      passed: true,
+      tier: 'high_attention',
+      metrics: expect.objectContaining({
+        likes: 10,
+        reposts: 5,
+        views: 500,
+        authorFollowers: 200,
+      }),
+    }));
+    expect(result.items[0]?.engagementJson).toEqual(expect.objectContaining({
+      xQualityScore: expect.any(Number),
+      attentionTier: 'high_attention',
+    }));
+  });
+
+  it('keeps early verified originals while dropping replies and retweets with the x quality gate', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '511',
+          url: 'https://x.com/verified_ai/status/511',
+          text: 'OpenAI early reply with strong metrics',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          retweetCount: 20,
+          replyCount: 30,
+          likeCount: 200,
+          quoteCount: 5,
+          viewCount: 50000,
+          isReply: true,
+          inReplyToId: '510',
+          author: {
+            id: 'u_verified',
+            name: 'Verified AI',
+            userName: 'verified_ai',
+            isBlueVerified: true,
+            followers: 50_000,
+          },
+        },
+        {
+          id: '512',
+          url: 'https://x.com/verified_ai/status/512',
+          text: 'OpenAI retweet with strong metrics',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          retweetCount: 20,
+          replyCount: 30,
+          likeCount: 200,
+          quoteCount: 5,
+          viewCount: 50000,
+          retweeted_tweet: { id: 'original' },
+          author: {
+            id: 'u_verified',
+            name: 'Verified AI',
+            userName: 'verified_ai',
+            isBlueVerified: true,
+            followers: 50_000,
+          },
+        },
+        {
+          id: '513',
+          url: 'https://x.com/verified_ai/status/513',
+          text: 'OpenAI early original signal',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          retweetCount: 1,
+          replyCount: 0,
+          likeCount: 3,
+          quoteCount: 0,
+          viewCount: 200,
+          author: {
+            id: 'u_verified',
+            name: 'Verified AI',
+            userName: 'verified_ai',
+            isBlueVerified: true,
+            followers: 50_000,
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['{keyword}'],
+          maxResults: 10,
+          xQualityGate: {
+            enabled: true,
+            minLikes: 10,
+            minReposts: 5,
+            minViews: 500,
+            minAuthorFollowers: 100,
+            requireOriginalPost: true,
+            earlyWindowMinutes: 30,
+            earlyMinAuthorFollowers: 10000,
+            earlyMinLikes: 3,
+            earlyMinReposts: 1,
+            earlyMinViews: 200,
+          },
+        },
+      }),
+    );
+
+    expect(result.items.map((item) => item.externalId)).toEqual(['513']);
+    expect(result.items[0]?.rawJson.xQuality).toEqual(expect.objectContaining({
+      passed: true,
+      tier: 'early_watch',
+      reasons: expect.arrayContaining(['early_attention']),
+    }));
+  });
+
+  it('allows official account originals through the configured x quality bypass', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '521',
+          url: 'https://x.com/OpenAI/status/521',
+          text: 'OpenAI release notes are live',
+          createdAt: 'Sun May 03 23:00:00 +0000 2026',
+          retweetCount: 0,
+          replyCount: 0,
+          likeCount: 1,
+          quoteCount: 0,
+          viewCount: 80,
+          author: {
+            id: 'u_openai',
+            name: 'OpenAI',
+            userName: 'OpenAI',
+            isBlueVerified: true,
+            followers: 10_000_000,
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'watchlist_accounts',
+          accounts: [
+            { handle: 'OpenAI', tier: 'official', domains: ['openai.com'] },
+          ],
+          requireLinks: false,
+          excludeReplies: true,
+          maxResults: 10,
+          xQualityGate: {
+            enabled: true,
+            minLikes: 10,
+            minReposts: 5,
+            minViews: 500,
+            minAuthorFollowers: 100,
+            requireOriginalPost: true,
+            officialBypass: true,
+          },
+        },
+      }),
+    );
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.rawJson.xQuality).toEqual(expect.objectContaining({
+      passed: true,
+      tier: 'official_bypass',
+      reasons: expect.arrayContaining(['official_bypass']),
+    }));
+  });
+
+  it('applies configured search filters to domain-evidence recent searches', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['url:openai.com ("{keyword}" OR ChatGPT OR Codex)'],
+          requireLinks: true,
+          excludeReplies: true,
+          requireVerified: true,
+          language: 'en',
+          maxResults: 20,
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledWith(expect.objectContaining({
+      query: 'url:openai.com ("OpenAI" OR ChatGPT OR Codex) is:verified -filter:retweets -is:reply lang:en since_time:1777845900',
+      queryType: 'Latest',
+      cursor: '',
+    }));
+  });
+
   it('builds watchlist account queries and ignores invalid handles', async () => {
     const requestJson = vi.fn().mockResolvedValue({
       data: [],
@@ -509,6 +785,209 @@ describe('X collector', () => {
         lastQueryAt: '2026-05-04T00:05:00.000Z',
       },
     });
+  });
+
+  it('drops official watchlist posts that only match AI-related words but not the configured keyword', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '401',
+          url: 'https://x.com/OpenAI/status/401',
+          text: 'Introducing a new model today for developers',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          retweetCount: 80,
+          replyCount: 20,
+          likeCount: 1200,
+          quoteCount: 12,
+          viewCount: 250000,
+          author: {
+            id: 'u_openai',
+            name: 'OpenAI',
+            userName: 'OpenAI',
+            isBlueVerified: true,
+            followers: 10_000_000,
+            createdAt: 'Mon Dec 01 00:00:00 +0000 2015',
+          },
+        },
+        {
+          id: '402',
+          url: 'https://x.com/OpenAIDevs/status/402',
+          text: "@sama Can't wait",
+          createdAt: 'Mon May 04 00:01:00 +0000 2026',
+          retweetCount: 1,
+          replyCount: 1,
+          likeCount: 3,
+          quoteCount: 0,
+          viewCount: 200,
+          author: {
+            id: 'u_openai_devs',
+            name: 'OpenAI Developers',
+            userName: 'OpenAIDevs',
+            isBlueVerified: true,
+            followers: 900_000,
+          },
+        },
+        {
+          id: '403',
+          url: 'https://x.com/OpenAI/status/403',
+          text: 'OpenAI introduces a new model today for developers',
+          createdAt: 'Mon May 04 00:02:00 +0000 2026',
+          retweetCount: 80,
+          replyCount: 20,
+          likeCount: 1200,
+          quoteCount: 12,
+          viewCount: 250000,
+          author: {
+            id: 'u_openai',
+            name: 'OpenAI',
+            userName: 'OpenAI',
+            isBlueVerified: true,
+            followers: 10_000_000,
+            createdAt: 'Mon Dec 01 00:00:00 +0000 2015',
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'watchlist_accounts',
+          accounts: [
+            { handle: 'OpenAI', tier: 'official', domains: ['openai.com'] },
+            { handle: 'OpenAIDevs', tier: 'official', domains: ['developers.openai.com'] },
+          ],
+          requireLinks: false,
+          excludeReplies: false,
+          minStoreReliabilityScore: 20,
+          minAnalysisReliabilityScore: 60,
+          maxResults: 80,
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledWith(expect.objectContaining({
+      query: '(from:OpenAI OR from:OpenAIDevs) "OpenAI" -filter:retweets since_time:1777845900',
+      queryType: 'Latest',
+      cursor: '',
+    }));
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.externalId).toBe('403');
+    expect(result.items[0]?.rawJson).toMatchObject({
+      keywordId: 'keyword_openai',
+      keywordValue: 'OpenAI',
+    });
+    expect(result.items[0]?.rawJson.reliability).toEqual(expect.objectContaining({
+      sourceTrustTier: 'official',
+      evidenceLevel: 'text_only',
+      minStoreScore: 20,
+      minAnalysisScore: 60,
+    }));
+    expect((result.items[0]?.rawJson.reliability as { score: number }).score)
+      .toBeGreaterThanOrEqual(60);
+  });
+
+  it('drops keyword-driven x posts when the returned tweet text contains only aliases instead of the configured keyword', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '451',
+          url: 'https://x.com/OpenAI/status/451',
+          text: 'Join us later today for a live conversation',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          author: {
+            id: 'u_openai',
+            name: 'OpenAI',
+            userName: 'OpenAI',
+            isBlueVerified: true,
+            followers: 10_000_000,
+          },
+        },
+        {
+          id: '452',
+          url: 'https://x.com/OpenAI/status/452',
+          text: 'Codex now helps developers review pull requests faster',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          author: {
+            id: 'u_openai',
+            name: 'OpenAI',
+            userName: 'OpenAI',
+            isBlueVerified: true,
+            followers: 10_000_000,
+          },
+        },
+        {
+          id: '453',
+          url: 'https://x.com/OpenAI/status/453',
+          text: 'OpenAI now helps developers review pull requests faster',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          author: {
+            id: 'u_openai',
+            name: 'OpenAI',
+            userName: 'OpenAI',
+            isBlueVerified: true,
+            followers: 10_000_000,
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'trusted_accounts',
+          accounts: [
+            { handle: 'OpenAI', tier: 'official', domains: ['openai.com'] },
+          ],
+          keywordAliases: {
+            OpenAI: ['ChatGPT', 'Codex'],
+          },
+          requireLinks: false,
+          excludeReplies: true,
+        },
+      }),
+    );
+
+    expect(result.items.map((item) => item.externalId)).toEqual(['453']);
+    expect(result.items[0]?.rawJson.contentFilter).toEqual(expect.objectContaining({
+      matched: true,
+      matchedTerms: ['OpenAI'],
+      mode: 'keyword',
+    }));
+  });
+
+  it('honors configured watchlist reply and link filters when broader account sources request them', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'watchlist_accounts',
+          accounts: ['OpenAI'],
+          requireLinks: true,
+          excludeReplies: true,
+          maxResults: 10,
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledWith(expect.objectContaining({
+      query: '(from:OpenAI) "OpenAI" has:links -filter:retweets -is:reply since_time:1777845900',
+    }));
   });
 
   it('returns the existing cursor without requesting when watchlist accounts are empty', async () => {

@@ -62,6 +62,7 @@ describe('Sogou Weixin collector', () => {
       title: 'OpenAI Codex 国内讨论',
       url: 'https://weixin.sogou.com/link?url=abc',
       content: '公众号文章摘要',
+      publishedAt: '2026-05-04T23:59:59.999Z',
       rawJson: {
         provider: 'sogou_weixin',
         account: 'AI 前线',
@@ -89,5 +90,43 @@ describe('Sogou Weixin collector', () => {
         recentHours: 24,
       }),
     ).rejects.toThrow('搜狗微信触发验证码或访问频率限制');
+  });
+
+  it('drops Weixin articles outside the realtime window', async () => {
+    const fetchText = vi.fn().mockResolvedValue(`
+      <html>
+        <body>
+          <ul class="news-list">
+            <li>
+              <h3><a href="/link?url=old">OpenAI Codex 旧文章</a></h3>
+              <p class="txt-info">旧文章摘要</p>
+              <span class="s2">2026-05-01</span>
+            </li>
+            <li>
+              <h3><a href="/link?url=fresh">OpenAI Codex 新文章</a></h3>
+              <p class="txt-info">新文章摘要</p>
+              <span class="s2">2026-05-04</span>
+            </li>
+          </ul>
+        </body>
+      </html>`);
+    const collector = createSogouWeixinCollector({ fetchText });
+
+    const result = await collector.collect({
+      source: source(),
+      keyword: {
+        id: 'keyword_codex',
+        value: 'OpenAI Codex',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T01:00:00.000Z'),
+      recentHours: 24,
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.title).toBe('OpenAI Codex 新文章');
   });
 });

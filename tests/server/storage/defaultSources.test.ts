@@ -26,6 +26,10 @@ describe('default sources seeding', () => {
         'Tavily AI News',
         'Tavily 24h Backfill',
         'X/Twitter Early Signals',
+        'X/Twitter Official Accounts',
+        'X/Twitter Global Attention',
+        'X/Twitter Verified Discovery',
+        'X/Twitter Domain Evidence',
         'Bing News RSS Search',
         'Google News RSS Search',
         'arXiv AI Search',
@@ -44,6 +48,10 @@ describe('default sources seeding', () => {
         'hacker_news',
         'tavily',
         'tavily',
+        'x',
+        'x',
+        'x',
+        'x',
         'x',
         'search_rss',
         'search_rss',
@@ -86,26 +94,41 @@ describe('default sources seeding', () => {
       ]);
 
       const backfillSource = sources.find((source) => source.name === 'Tavily 24h Backfill');
-      expect(backfillSource?.scanIntervalMinutes).toBe(1440);
-      expect(backfillSource?.configJson.windowHours).toBe(24);
+      expect(backfillSource?.scanIntervalMinutes).toBe(360);
+      expect(backfillSource?.configJson.windowHours).toBe(48);
+      expect(backfillSource?.configJson.backfillMode).toBe('delayed_evidence');
+      expect(sources.every((source) => source.scanIntervalMinutes >= 60)).toBe(true);
 
       const xSource = sources.find((source) => source.name === 'X/Twitter Early Signals');
       expect(xSource).toMatchObject({
-        enabled: false,
+        enabled: true,
         platform: 'x',
         url: 'x://trusted-accounts',
-        scanIntervalMinutes: 15,
+        scanIntervalMinutes: 60,
       });
       expect(xSource?.configJson).toMatchObject({
         mode: 'trusted_accounts',
-        maxResults: 10,
-        requireLinks: true,
+        windowHours: 24,
+        maxResults: 100,
+        pages: 3,
+        requireLinks: false,
         excludeReplies: true,
-        minStoreReliabilityScore: 45,
+        minStoreReliabilityScore: 35,
         minAnalysisReliabilityScore: 65,
-        minMomentumAnalysisScore: 85,
-        minPriorityAnalysisScore: 55,
+        minMomentumAnalysisScore: 75,
+        minPriorityAnalysisScore: 50,
       });
+      expect(xSource?.configJson.xQualityGate).toMatchObject({
+        enabled: true,
+        minLikes: 5,
+        minReposts: 2,
+        minViews: 300,
+        minAuthorFollowers: 100,
+        requireOriginalPost: true,
+        officialBypass: true,
+      });
+      expect(xSource?.configJson.keywordAliases).toBeUndefined();
+      expect(xSource?.configJson.contentKeywords).toBeUndefined();
       expect(xSource?.configJson.accounts).toEqual(expect.arrayContaining([
         expect.objectContaining({
           handle: 'OpenAI',
@@ -133,12 +156,144 @@ describe('default sources seeding', () => {
           handle: 'karpathy',
           tier: 'trusted',
         }),
+        expect.objectContaining({
+          handle: 'OpenAIDevs',
+          tier: 'official',
+        }),
+        expect.objectContaining({
+          handle: 'deepseek_ai',
+          tier: 'official',
+        }),
       ]));
       expect(
         (xSource?.configJson.accounts as Array<{ tier: string }>).some(
           (account) => account.tier !== 'official',
         ),
       ).toBe(true);
+
+      const xOfficialSource = sources.find((source) => source.name === 'X/Twitter Official Accounts');
+      expect(xOfficialSource).toMatchObject({
+        enabled: true,
+        platform: 'x',
+        url: 'x://official-accounts',
+        scanIntervalMinutes: 60,
+      });
+      expect(xOfficialSource?.configJson).toMatchObject({
+        sourceOnly: false,
+        mode: 'watchlist_accounts',
+        windowHours: 24,
+        maxResults: 80,
+        pages: 3,
+        requireLinks: false,
+        excludeReplies: true,
+        minStoreReliabilityScore: 20,
+        minAnalysisReliabilityScore: 60,
+      });
+      expect(xOfficialSource?.configJson.xQualityGate).toMatchObject({
+        enabled: true,
+        requireOriginalPost: true,
+        officialBypass: true,
+      });
+      expect(xOfficialSource?.configJson.contentKeywords).toBeUndefined();
+      expect(xOfficialSource?.configJson.accounts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ handle: 'OpenAI', tier: 'official' }),
+        expect.objectContaining({ handle: 'AnthropicAI', tier: 'official' }),
+        expect.objectContaining({ handle: 'GoogleDeepMind', tier: 'official' }),
+        expect.objectContaining({ handle: 'AIatMeta', tier: 'official' }),
+        expect.objectContaining({ handle: 'xai', tier: 'official' }),
+      ]));
+
+      const xDiscoverySource = sources.find(
+        (source) => source.name === 'X/Twitter Verified Discovery',
+      );
+      expect(xDiscoverySource).toMatchObject({
+        enabled: true,
+        platform: 'x',
+        url: 'x://verified-discovery',
+        scanIntervalMinutes: 60,
+      });
+      expect(xDiscoverySource?.configJson).toMatchObject({
+        mode: 'discovery_search',
+        windowHours: 24,
+        maxResults: 100,
+        pages: 3,
+        requireVerified: true,
+        requireLinks: true,
+        excludeReplies: true,
+        queryType: 'Top',
+      });
+      expect(xDiscoverySource?.configJson.xQualityGate).toMatchObject({
+        enabled: true,
+        minLikes: 10,
+        minReposts: 5,
+        minViews: 500,
+        minAuthorFollowers: 100,
+        requireOriginalPost: true,
+      });
+      expect(xDiscoverySource?.configJson.keywordAliases).toBeUndefined();
+      expect(xDiscoverySource?.configJson.contentKeywords).toBeUndefined();
+
+      const xGlobalSource = sources.find(
+        (source) => source.name === 'X/Twitter Global Attention',
+      );
+      expect(xGlobalSource).toMatchObject({
+        enabled: true,
+        platform: 'x',
+        url: 'x://global-attention',
+        scanIntervalMinutes: 60,
+      });
+      expect(xGlobalSource?.configJson).toMatchObject({
+        mode: 'recent_search',
+        windowHours: 24,
+        maxResults: 100,
+        pages: 3,
+        requireVerified: false,
+        requireLinks: false,
+        excludeReplies: true,
+        queryType: 'Top',
+      });
+      expect(xGlobalSource?.configJson.xQualityGate).toMatchObject({
+        enabled: true,
+        minLikes: 10,
+        minReposts: 5,
+        minViews: 500,
+        minAuthorFollowers: 100,
+        requireOriginalPost: true,
+        officialBypass: false,
+      });
+
+      const xDomainSource = sources.find(
+        (source) => source.name === 'X/Twitter Domain Evidence',
+      );
+      expect(xDomainSource).toMatchObject({
+        enabled: true,
+        platform: 'x',
+        url: 'x://domain-evidence',
+        scanIntervalMinutes: 60,
+      });
+      expect(xDomainSource?.configJson).toMatchObject({
+        mode: 'recent_search',
+        windowHours: 24,
+        maxResults: 100,
+        pages: 3,
+        requireLinks: true,
+        excludeReplies: true,
+      });
+      expect(xDomainSource?.configJson.xQualityGate).toMatchObject({
+        enabled: true,
+        minLikes: 5,
+        minReposts: 2,
+        minViews: 300,
+        minAuthorFollowers: 100,
+        requireOriginalPost: true,
+        officialBypass: true,
+      });
+      expect(xDomainSource?.configJson.queryTemplates).toEqual(expect.arrayContaining([
+        'url:openai.com "{keyword}"',
+        'url:anthropic.com "{keyword}"',
+        'url:deepseek.com "{keyword}"',
+      ]));
+      expect(xDomainSource?.configJson.contentKeywords).toBeUndefined();
 
       const bingSource = sources.find((source) => source.name === 'Bing News RSS Search');
       expect(bingSource).toMatchObject({
@@ -158,8 +313,10 @@ describe('default sources seeding', () => {
       });
 
       const arxivSource = sources.find((source) => source.name === 'arXiv AI Search');
+      expect(arxivSource?.scanIntervalMinutes).toBe(60);
       expect(arxivSource?.configJson).toMatchObject({
         provider: 'arxiv',
+        windowHours: 24,
         urlTemplate:
           'https://export.arxiv.org/api/query?search_query={query}&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending',
       });
@@ -173,18 +330,21 @@ describe('default sources seeding', () => {
       const duckDuckGoSource = sources.find((source) => source.name === 'DuckDuckGo Lite Backfill');
       expect(duckDuckGoSource).toMatchObject({
         platform: 'duckduckgo_lite',
+        scanIntervalMinutes: 60,
         enabled: false,
       });
 
       const sogouSource = sources.find((source) => source.name === 'Sogou Weixin Articles');
       expect(sogouSource).toMatchObject({
         platform: 'sogou_weixin',
+        scanIntervalMinutes: 60,
         enabled: false,
       });
 
       const bilibiliSource = sources.find((source) => source.name === 'Bilibili AI Videos');
       expect(bilibiliSource).toMatchObject({
         platform: 'bilibili',
+        scanIntervalMinutes: 60,
         enabled: false,
       });
 
@@ -193,11 +353,15 @@ describe('default sources seeding', () => {
         platform: 'weibo_hot',
         enabled: false,
       });
-      expect(weiboSource?.configJson.sourceOnly).toBe(true);
+      expect(weiboSource?.configJson).toMatchObject({
+        mode: 'search_with_hot_seeds',
+        windowHours: 24,
+        sourceOnly: false,
+      });
 
       seedDefaultSources(db);
 
-      expect(createSourcesRepository(db).list()).toHaveLength(17);
+      expect(createSourcesRepository(db).list()).toHaveLength(21);
     } finally {
       db.close();
     }
@@ -240,7 +404,106 @@ describe('default sources seeding', () => {
       expect(seededSources.some((source) => source.name === 'Custom Private Feed')).toBe(true);
       expect(seededSources.some((source) => source.name === 'Bing News RSS Search')).toBe(true);
       expect(seededSources.some((source) => source.name === 'Weibo Hot Search')).toBe(true);
-      expect(seededSources).toHaveLength(18);
+      expect(seededSources).toHaveLength(22);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('upgrades the legacy X early-signal default so existing databases stop using the narrow old query', () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const sources = createSourcesRepository(db);
+      sources.create({
+        name: 'X/Twitter Early Signals',
+        type: 'community',
+        platform: 'x',
+        url: 'x://trusted-accounts',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 60,
+        configJson: {
+          mode: 'trusted_accounts',
+          windowHours: 2,
+          maxResults: 10,
+          requireLinks: true,
+          excludeReplies: true,
+          minStoreReliabilityScore: 45,
+          minAnalysisReliabilityScore: 65,
+          keywordAliases: {
+            OpenAI: ['ChatGPT', 'Codex'],
+          },
+          contentKeywords: ['AI', 'model'],
+          accounts: [{ handle: 'OpenAI', tier: 'official', domains: ['openai.com'] }],
+        },
+        enabled: true,
+      });
+      sources.create({
+        name: 'Custom X Experiment',
+        type: 'community',
+        platform: 'x',
+        url: 'x://custom',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 60,
+        configJson: {
+          mode: 'recent_search',
+          windowHours: 2,
+          maxResults: 5,
+        },
+        enabled: false,
+      });
+
+      seedDefaultSources(db);
+
+      const seededSources = createSourcesRepository(db).list();
+      const upgraded = seededSources.find(
+        (source) => source.name === 'X/Twitter Early Signals',
+      );
+      const custom = seededSources.find((source) => source.name === 'Custom X Experiment');
+
+      expect(upgraded).toMatchObject({
+        enabled: true,
+        scanIntervalMinutes: 60,
+      });
+      expect(upgraded?.configJson).toMatchObject({
+        mode: 'trusted_accounts',
+        windowHours: 24,
+        maxResults: 100,
+        pages: 3,
+        requireLinks: false,
+        excludeReplies: true,
+        minStoreReliabilityScore: 35,
+        minAnalysisReliabilityScore: 65,
+      });
+      expect(upgraded?.configJson.xQualityGate).toMatchObject({
+        enabled: true,
+        minLikes: 5,
+        minReposts: 2,
+        minViews: 300,
+        minAuthorFollowers: 100,
+        requireOriginalPost: true,
+      });
+      expect(upgraded?.configJson.accounts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ handle: 'OpenAI' }),
+        expect.objectContaining({ handle: 'OpenAIDevs' }),
+        expect.objectContaining({ handle: 'deepseek_ai' }),
+      ]));
+      expect(upgraded?.configJson.keywordAliases).toBeUndefined();
+      expect(upgraded?.configJson.contentKeywords).toBeUndefined();
+      expect(seededSources.some((source) => source.name === 'X/Twitter Official Accounts'))
+        .toBe(true);
+      expect(seededSources.some((source) => source.name === 'X/Twitter Verified Discovery'))
+        .toBe(true);
+      expect(seededSources.some((source) => source.name === 'X/Twitter Global Attention'))
+        .toBe(true);
+      expect(seededSources.some((source) => source.name === 'X/Twitter Domain Evidence'))
+        .toBe(true);
+      expect(custom?.configJson).toMatchObject({
+        mode: 'recent_search',
+        windowHours: 2,
+        maxResults: 5,
+      });
     } finally {
       db.close();
     }

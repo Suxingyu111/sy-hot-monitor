@@ -1,4 +1,5 @@
 import { groupCandidates } from '../analysis/dedupe.js';
+import { scoreGroupHeat } from '../analysis/heatScore.js';
 import type {
   AnalysisInput,
   AnalysisResult,
@@ -14,11 +15,19 @@ import type {
   SourceCollectInput,
   SourceCollectResult,
 } from '../collector/sourceCollector.js';
+import {
+  evaluateCandidateFreshness,
+  realtimeWindowHours,
+} from '../collector/freshness.js';
 import type { AppDatabase } from '../storage/database.js';
 import {
   createEventsRepository,
   type CreateEventInput,
 } from '../storage/eventsRepository.js';
+import {
+  createCandidateGroupsRepository,
+  type CandidateGroupRecord,
+} from '../storage/candidateGroupsRepository.js';
 import { createKeywordsRepository } from '../storage/keywordsRepository.js';
 import { createRawItemsRepository } from '../storage/rawItemsRepository.js';
 import {
@@ -51,8 +60,12 @@ export interface ScanServiceDependencies {
   notifier: NotifierLike;
 }
 
-const maxAnalyzedGroupsPerScan = 3;
-const recentNewsWindowHours = 2;
+const baseAnalyzedGroupsPerScan = 15;
+const maxAnalyzedGroupsPerScan = 30;
+const p0ExtraAnalyzedGroupsPerScan = 10;
+const xReservedGroupsPerScan = Math.ceil(baseAnalyzedGroupsPerScan * 0.4);
+const candidateGroupLookaheadLimit = 100;
+const recentNewsWindowHours = realtimeWindowHours;
 
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -68,10 +81,6 @@ function isRecoverableAnalysisError(error: unknown): boolean {
   return message.startsWith('OpenRouter ');
 }
 
-function groupScore(items: RawCandidate[]): number {
-  return Math.max(...items.map((item) => item.score ?? 0));
-}
-
 function keywordValuesForGroup(items: RawCandidate[]): string[] {
   const values = new Set<string>();
 
@@ -85,14 +94,151 @@ function keywordValuesForGroup(items: RawCandidate[]): string[] {
   return [...values];
 }
 
+function candidateWithFreshness(candidate: RawCandidate, now: Date): RawCandidate | undefined {
+  const freshness = evaluateCandidateFreshness(candidate.publishedAt, now);
+
+  if (freshness.status === 'stale' || freshness.status === 'unknown') {
+    return undefined;
+  }
+
+  return {
+    ...candidate,
+    publishedAt: freshness.publishedAt ?? candidate.publishedAt,
+    publishedAtPrecision: candidate.publishedAtPrecision ?? freshness.precision,
+    freshnessStatus: candidate.freshnessStatus ?? freshness.status,
+  };
+}
+
+function isRealtimeCandidate(candidate: RawCandidate): boolean {
+  return candidate.freshnessStatus === 'fresh';
+}
+
+function freshnessStatusCounts(items: RawCandidate[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+
+  for (const item of items) {
+    const status = item.freshnessStatus ?? 'unknown';
+    counts[status] = (counts[status] ?? 0) + 1;
+  }
+
+  return counts;
+}
+
+function isPriorityZeroGroup(group: CandidateGroupRecord): boolean {
+  return (
+    group.priorityScore >= 80 ||
+    group.sourcePlatforms.length > 1 ||
+    group.authorityLevels.includes('official') ||
+    group.sourceTypes.includes('official')
+  );
+}
+
+function groupCapType(group: CandidateGroupRecord): 'search' | 'community' | undefined {
+  if (group.sourceTypes.includes('search')) {
+    return 'search';
+  }
+
+  if (group.sourceTypes.includes('community')) {
+    return 'community';
+  }
+
+  return undefined;
+}
+
+function isXGroup(group: CandidateGroupRecord): boolean {
+  return group.sourcePlatforms.includes('x');
+}
+
+function selectCandidateGroupsForAnalysis(groups: CandidateGroupRecord[]): CandidateGroupRecord[] {
+  const p0Groups = groups.filter(isPriorityZeroGroup);
+  const volumeBudget = groups.length >= maxAnalyzedGroupsPerScan
+    ? maxAnalyzedGroupsPerScan
+    : baseAnalyzedGroupsPerScan;
+  const budget = Math.min(
+    maxAnalyzedGroupsPerScan,
+    Math.max(
+      volumeBudget,
+      baseAnalyzedGroupsPerScan + Math.min(p0Groups.length, p0ExtraAnalyzedGroupsPerScan),
+    ),
+  );
+  const selected: CandidateGroupRecord[] = [];
+  const selectedKeys = new Set<string>();
+  const cappedGroups: CandidateGroupRecord[] = [];
+  const capByType = Math.ceil(baseAnalyzedGroupsPerScan * 0.4);
+  const selectedByType = new Map<'search' | 'community', number>();
+  let selectedXCount = 0;
+
+  function add(group: CandidateGroupRecord): void {
+    selected.push(group);
+    selectedKeys.add(group.groupKey);
+    if (isXGroup(group)) {
+      selectedXCount += 1;
+    }
+    const capType = groupCapType(group);
+    if (capType) {
+      selectedByType.set(capType, (selectedByType.get(capType) ?? 0) + 1);
+    }
+  }
+
+  for (const group of p0Groups) {
+    if (selected.length >= budget) {
+      break;
+    }
+
+    add(group);
+  }
+
+  for (const group of groups) {
+    if (selected.length >= budget) {
+      break;
+    }
+
+    if (selectedXCount >= xReservedGroupsPerScan) {
+      break;
+    }
+
+    if (!selectedKeys.has(group.groupKey) && isXGroup(group)) {
+      add(group);
+    }
+  }
+
+  for (const group of groups) {
+    if (selected.length >= budget) {
+      break;
+    }
+
+    if (selectedKeys.has(group.groupKey)) {
+      continue;
+    }
+
+    const capType = groupCapType(group);
+    if (capType && (selectedByType.get(capType) ?? 0) >= capByType) {
+      cappedGroups.push(group);
+      continue;
+    }
+
+    add(group);
+  }
+
+  for (const group of cappedGroups) {
+    if (selected.length >= budget) {
+      break;
+    }
+
+    if (!selectedKeys.has(group.groupKey)) {
+      add(group);
+    }
+  }
+
+  return selected;
+}
+
 const sourceOnlyPlatforms = new Set<SourcePlatform>([
   'rss',
   'github',
   'hacker_news',
 ]);
-const alwaysSourceOnlyPlatforms = new Set<SourcePlatform>([
-  'weibo_hot',
-]);
+const alwaysSourceOnlyPlatforms = new Set<SourcePlatform>();
 
 function isSourceOnlyPlatform(platform: SourcePlatform): boolean {
   return sourceOnlyPlatforms.has(platform);
@@ -268,6 +414,7 @@ export function createScanService({
 }: ScanServiceDependencies) {
   const keywords = createKeywordsRepository(db);
   const rawItems = createRawItemsRepository(db);
+  const candidateGroups = createCandidateGroupsRepository(db);
   const events = createEventsRepository(db);
   const scanRuns = createScanRunsRepository(db);
   const sources = createSourcesRepository(db);
@@ -318,11 +465,16 @@ export function createScanService({
             }
 
             if (sourceCandidates.length > 0) {
-              const storableCandidates = sourceCandidates.filter(shouldStoreCandidate);
+              const storableCandidates = sourceCandidates
+                .map((candidate) => candidateWithFreshness(candidate, now))
+                .filter((candidate): candidate is RawCandidate => Boolean(candidate))
+                .filter(shouldStoreCandidate);
               const savedSourceCandidates = rawItems.saveMany(storableCandidates);
               savedCandidates.push(...savedSourceCandidates);
               analysisCandidates.push(
-                ...savedSourceCandidates.filter(shouldAnalyzeCandidate),
+                ...savedSourceCandidates
+                  .filter(isRealtimeCandidate)
+                  .filter(shouldAnalyzeCandidate),
               );
             }
 
@@ -338,35 +490,49 @@ export function createScanService({
           }
         }
 
-        const eventInputs: CreateEventInput[] = [];
-        const pendingGroupKeys = new Set<string>();
-        let analyzedGroupCount = 0;
-        const candidateGroups = groupCandidates(analysisCandidates).sort(
-          (left, right) => groupScore(right.items) - groupScore(left.items),
-        );
+        if (analysisCandidates.length > 0) {
+          candidateGroups.upsertPendingGroups(groupCandidates(analysisCandidates), now);
+        }
 
-        for (const group of candidateGroups) {
-          if (pendingGroupKeys.has(group.key) || events.hasGroupKey(group.key)) {
+        const eventInputs: Array<{ groupKey: string; input: CreateEventInput }> = [];
+        const analyzedGroupKeys: string[] = [];
+        const ignoredGroups: Array<{ groupKey: string; reason: string }> = [];
+        const pendingGroups = candidateGroups.listPending({
+          now,
+          limit: candidateGroupLookaheadLimit,
+        });
+        const groupsToAnalyze = selectCandidateGroupsForAnalysis(pendingGroups);
+
+        for (const group of groupsToAnalyze) {
+          if (events.hasGroupKey(group.groupKey)) {
+            analyzedGroupKeys.push(group.groupKey);
             continue;
           }
 
-          if (analyzedGroupCount >= maxAnalyzedGroupsPerScan) {
-            break;
+          const groupItems = rawItems.findCandidatesByIds(group.rawItemIds);
+          if (groupItems.length === 0) {
+            ignoredGroups.push({
+              groupKey: group.groupKey,
+              reason: '候选组关联的原始信息不存在',
+            });
+            continue;
           }
-          analyzedGroupCount += 1;
 
-          const topicId = group.items[0]?.topicId;
-          const keywordValues = keywordValuesForGroup(group.items);
+          const topicId = groupItems[0]?.topicId;
+          const keywordValues = group.keywordValues.length > 0
+            ? group.keywordValues
+            : keywordValuesForGroup(groupItems);
           let analysis: AnalysisResult;
           try {
             analysis = await analyzer.analyze({
               topicName: keywordValues[0] ?? '',
               keywords: keywordValues,
               groupTitle: group.title,
-              items: group.items,
+              items: groupItems,
             });
           } catch (error) {
             if (isRecoverableAnalysisError(error)) {
+              candidateGroups.markAnalysisError(group.groupKey, toErrorMessage(error), now);
               continue;
             }
 
@@ -374,38 +540,63 @@ export function createScanService({
           }
 
           if (!analysis.isRelevant) {
+            ignoredGroups.push({
+              groupKey: group.groupKey,
+              reason: analysis.summary || '分析器判断不相关',
+            });
             continue;
           }
 
           eventInputs.push({
-            topicId,
-            title: group.title,
-            summary: analysis.summary,
-            eventType: analysis.eventType,
-            confidence: analysis.confidence,
-            heatScore: analysis.heatScore,
-            spoofRisk: analysis.spoofRisk,
-            notificationLevel: notificationLevelForGroup(
-              analysis.notificationLevel,
-              group.items,
-            ),
-            status: 'active',
-            evidence: group.items.map((item, index) => ({
-              rawItemId: item.id,
-              url: item.url,
-              title: item.title,
-              reason: analysis.evidence[index] ?? '采集来源',
-            })),
-            analysisJson: {
-              ...analysis,
-              groupKey: group.key,
+            groupKey: group.groupKey,
+            input: {
+              topicId,
+              title: group.title,
+              summary: analysis.summary,
+              eventType: analysis.eventType,
+              confidence: analysis.confidence,
+              heatScore: analysis.heatScore,
+              spoofRisk: analysis.spoofRisk,
+              notificationLevel: notificationLevelForGroup(
+                analysis.notificationLevel,
+                groupItems,
+              ),
+              status: 'active',
+              evidence: groupItems.map((item, index) => ({
+                rawItemId: item.id,
+                url: item.url,
+                title: item.title,
+                reason: analysis.evidence[index] ?? '采集来源',
+              })),
+              analysisJson: {
+                ...analysis,
+                groupKey: group.groupKey,
+                preAnalysisHeatScore: group.preAnalysisHeatScore || scoreGroupHeat(groupItems, now),
+                freshnessStatusCounts:
+                  Object.keys(group.freshnessStatusCounts).length > 0
+                    ? group.freshnessStatusCounts
+                    : freshnessStatusCounts(groupItems),
+                sourcePlatforms: group.sourcePlatforms.length > 0
+                  ? group.sourcePlatforms
+                  : Array.from(
+                      new Set(groupItems.map((item) => item.platform ?? 'unknown')),
+                    ),
+              },
             },
           });
-          pendingGroupKeys.add(group.key);
+          analyzedGroupKeys.push(group.groupKey);
         }
 
         for (const eventInput of eventInputs) {
-          events.createEvent(eventInput);
+          events.createEvent(eventInput.input);
+        }
+
+        for (const groupKey of analyzedGroupKeys) {
+          candidateGroups.markAnalyzed(groupKey, now);
+        }
+
+        for (const group of ignoredGroups) {
+          candidateGroups.markIgnored(group.groupKey, group.reason, now);
         }
 
         const notificationCount = await notifier.notifyImmediateEvents();

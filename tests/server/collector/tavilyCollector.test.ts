@@ -377,6 +377,50 @@ describe('tavily collector', () => {
     expect(result.items.map((item) => item.title)).toEqual(['Enterprise model update']);
   });
 
+  it('does not keep Tavily results that only mention the keyword in scraped boilerplate', async () => {
+    const search = vi.fn().mockResolvedValue({
+      results: [
+        {
+          title: 'Generic graduation advice',
+          url: 'https://example.com/graduation-advice',
+          content: 'Career advice with an unrelated OpenAI mention in page boilerplate.',
+          rawContent: 'Site footer mentions OpenAI in an unrelated navigation link.',
+          publishedDate: '2026-05-04T00:00:00.000Z',
+          score: 0.9,
+        },
+        {
+          title: 'OpenAI launches account security',
+          url: 'https://example.com/openai-security',
+          content: 'OpenAI announced account security improvements.',
+          rawContent: 'Full OpenAI article body.',
+          publishedDate: '2026-05-04T00:00:00.000Z',
+          score: 0.8,
+        },
+      ],
+    });
+    const collector = createTavilyCollector({ search });
+
+    const result = await collector.collect({
+      source: createSource({
+        queryTemplates: ['"{keyword}" release'],
+      }),
+      keyword: {
+        id: 'keyword_1',
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T12:00:00.000Z'),
+      recentHours: 24,
+    });
+
+    expect(result.items.map((item) => item.title)).toEqual([
+      'OpenAI launches account security',
+    ]);
+  });
+
   it('can keep source-aware Tavily results without literal keyword signal when configured', async () => {
     const search = vi.fn().mockResolvedValue({
       results: [
@@ -475,13 +519,13 @@ describe('tavily collector', () => {
     const search = vi.fn().mockResolvedValue({
       results: [
         {
-          title: 'Yesterday date-only release',
+          title: 'Yesterday OpenAI date-only release',
           url: 'https://example.com/yesterday',
           content: 'Yesterday OpenAI release',
           publishedDate: '2026-05-03',
         },
         {
-          title: 'Today date-only release',
+          title: 'Today OpenAI date-only release',
           url: 'https://example.com/today',
           content: 'Today OpenAI release',
           publishedDate: '2026-05-04',
@@ -506,7 +550,7 @@ describe('tavily collector', () => {
       recentHours: 2,
     });
 
-    expect(result.items.map((item) => item.title)).toEqual(['Today date-only release']);
+    expect(result.items.map((item) => item.title)).toEqual(['Today OpenAI date-only release']);
   });
 
   it('filters yesterday date-only source-aware results near UTC midnight', async () => {
@@ -516,13 +560,13 @@ describe('tavily collector', () => {
     const search = vi.fn().mockResolvedValue({
       results: [
         {
-          title: 'Yesterday midnight edge release',
+          title: 'Yesterday OpenAI midnight edge release',
           url: 'https://example.com/yesterday-midnight',
           content: 'Yesterday OpenAI release',
           publishedDate: '2026-05-03',
         },
         {
-          title: 'Today midnight edge release',
+          title: 'Today OpenAI midnight edge release',
           url: 'https://example.com/today-midnight',
           content: 'Today OpenAI release',
           publishedDate: '2026-05-04',
@@ -548,7 +592,7 @@ describe('tavily collector', () => {
     });
 
     expect(result.items.map((item) => item.title)).toEqual([
-      'Today midnight edge release',
+      'Today OpenAI midnight edge release',
     ]);
   });
 

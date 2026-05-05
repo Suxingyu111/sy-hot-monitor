@@ -100,7 +100,7 @@ describe('configuration routes', () => {
       expect(createResponse.status).toBe(201);
       expect(createResponse.body).toMatchObject({
         platform: 'hacker_news',
-        scanIntervalMinutes: 10,
+        scanIntervalMinutes: 60,
         configJson: { list: 'newstories', maxItems: 30 },
         cursorJson: {},
         errorCount: 0,
@@ -117,7 +117,7 @@ describe('configuration routes', () => {
       expect(patchResponse.status).toBe(200);
       expect(patchResponse.body).toMatchObject({
         enabled: false,
-        scanIntervalMinutes: 20,
+        scanIntervalMinutes: 60,
         configJson: { list: 'topstories', maxItems: 50 },
       });
     } finally {
@@ -459,7 +459,7 @@ describe('configuration routes', () => {
         platform: 'hacker_news',
         url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
         authorityLevel: 'community',
-        scanIntervalMinutes: 10,
+        scanIntervalMinutes: 60,
         configJson: { list: 'newstories', maxItems: 30 },
         enabled: false,
       });

@@ -101,6 +101,8 @@ const scanRun = {
 
 const article: SearchArticle = {
   id: 'raw_1',
+  sourceId: 'source_1',
+  sourceName: 'HN',
   url: 'https://openai.com/news/model-update',
   title: 'OpenAI announces a model update',
   summary: 'Official model update details',
@@ -315,6 +317,7 @@ describe('App', () => {
     expect(articlesTab).toHaveAttribute('aria-pressed', 'true');
     expect(scansTab).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('heading', { name: '搜索文章' })).toBeInTheDocument();
+    expect(screen.getByText('扫描来源：HN')).toBeInTheDocument();
     expect(screen.getByText('OpenAI announces a model update')).toBeInTheDocument();
     expect(screen.getByText(/Official model update details/)).toBeInTheDocument();
     expect(screen.queryByText('暂无搜索文章')).not.toBeInTheDocument();
@@ -326,6 +329,44 @@ describe('App', () => {
 
     await screen.findByText('Claude Code adds terminal agents');
     expect(fetchMock).toHaveBeenCalledWith('/api/articles?q=Claude');
+  });
+
+  it('toggles source collection from settings', async () => {
+    const disabledSource: SourceConfig = {
+      ...source,
+      enabled: false,
+      lastScannedAt: undefined,
+      lastSuccessAt: undefined,
+    };
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === '/api/events') return Promise.resolve(eventResponse([]));
+      if (url === '/api/keywords') return Promise.resolve(keywordResponse([keyword]));
+      if (url === '/api/sources/source_1' && init?.method === 'PATCH') {
+        return Promise.resolve({
+          ok: true,
+          json: vi.fn().mockResolvedValue({ ...disabledSource, enabled: true }),
+        });
+      }
+      if (url === '/api/sources') return Promise.resolve(sourcesResponse([disabledSource]));
+      if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
+      if (url === '/api/articles') return Promise.resolve(articlesResponse([]));
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    await screen.findByText('等待第一次扫描');
+
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+    fireEvent.click(screen.getByRole('switch', { name: '开启 HN 来源' }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('/api/sources/source_1', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true }),
+      }),
+    );
   });
 
   it('keeps the newest event request when scans finish before initial loading', async () => {

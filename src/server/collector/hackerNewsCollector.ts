@@ -8,6 +8,10 @@ import type {
   SourceCollectResult,
   SourceCollector,
 } from './sourceCollector.js';
+import {
+  configuredRealtimeWindowHours,
+  isFreshPublishedAt,
+} from './freshness.js';
 
 const HACKER_NEWS_API_BASE_URL = 'https://hacker-news.firebaseio.com/v0';
 const HACKER_NEWS_DISCUSSION_BASE_URL = 'https://news.ycombinator.com/item?id=';
@@ -258,6 +262,10 @@ export function createHackerNewsCollector(
       const existingSeen = stringArray(input.source.cursorJson.seen);
       const existingSeenSet = new Set(existingSeen);
       const maxItems = configuredMaxItems(input);
+      const recentHours = configuredRealtimeWindowHours(
+        input.source.configJson,
+        input.recentHours,
+      );
       const selectedIds: string[] = [];
       const selectedIdSet = new Set<string>();
 
@@ -291,6 +299,10 @@ export function createHackerNewsCollector(
 
       for (const story of stories) {
         if (!story) {
+          continue;
+        }
+
+        if (!isFreshPublishedAt(story.publishedAt, input.now, recentHours)) {
           continue;
         }
 

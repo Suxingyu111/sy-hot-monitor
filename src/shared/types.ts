@@ -3,6 +3,8 @@ export type SpoofRisk = 'high' | 'medium' | 'low';
 export type NotificationLevel = 'immediate' | 'digest' | 'none';
 export type EventStatus = 'active' | 'pending_analysis' | 'dismissed';
 export type SourceAuthorityLevel = 'official' | 'trusted' | 'community';
+export type PublishedAtPrecision = 'exact' | 'date' | 'relative' | 'unknown';
+export type FreshnessStatus = 'fresh' | 'late' | 'stale' | 'unknown';
 export type SourcePlatform =
   | 'rss'
   | 'github'
@@ -91,6 +93,10 @@ export interface RawCandidate {
   authorityLevel?: SourceAuthorityLevel;
   externalId?: string;
   engagementJson?: Record<string, unknown>;
+  dedupeKey?: string;
+  contentFingerprint?: string;
+  publishedAtPrecision?: PublishedAtPrecision;
+  freshnessStatus?: FreshnessStatus;
   url: string;
   title: string;
   content: string;
@@ -104,11 +110,16 @@ export interface SearchArticle {
   id: string;
   topicId?: string;
   sourceId?: string;
+  sourceName?: string;
   sourceType?: 'official' | 'community' | 'search';
   platform?: SourcePlatform;
   authorityLevel?: SourceAuthorityLevel;
   externalId?: string;
   engagementJson?: Record<string, unknown>;
+  dedupeKey?: string;
+  contentFingerprint?: string;
+  publishedAtPrecision?: PublishedAtPrecision;
+  freshnessStatus?: FreshnessStatus;
   url: string;
   title: string;
   summary: string;

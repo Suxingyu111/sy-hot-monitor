@@ -1,5 +1,9 @@
 import type { RawCandidate } from '../../shared/types.js';
 import { stringArray } from './sourceConfig.js';
+import {
+  configuredRealtimeWindowHours,
+  isFreshPublishedAt,
+} from './freshness.js';
 import type {
   SourceCollectInput,
   SourceCollectResult,
@@ -278,6 +282,10 @@ export function createGitHubCollector(deps: GitHubCollectorDeps = {}): SourceCol
       const existingSeen = stringArray(input.source.cursorJson.seen);
       const existingSeenSet = new Set(existingSeen);
       const repos = configuredRepos(input);
+      const recentHours = configuredRealtimeWindowHours(
+        input.source.configJson,
+        input.recentHours,
+      );
 
       if (repos.length === 0) {
         return {
@@ -305,6 +313,10 @@ export function createGitHubCollector(deps: GitHubCollectorDeps = {}): SourceCol
           }
 
           if (existingSeenSet.has(normalizedEvent.externalId)) {
+            continue;
+          }
+
+          if (!isFreshPublishedAt(normalizedEvent.publishedAt, input.now, recentHours)) {
             continue;
           }
 

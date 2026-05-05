@@ -11,6 +11,11 @@ import {
   errorMessage,
   hasKeywordSignal,
 } from './webCollectorUtils.js';
+import {
+  configuredRealtimeWindowHours,
+  isFreshPublishedAt,
+  parsePublishedAt,
+} from './freshness.js';
 
 interface SogouWeixinDeps {
   fetchText?: (url: string) => Promise<string>;
@@ -44,13 +49,7 @@ function searchUrl(keyword: string, page: number): string {
 }
 
 function publishedAtFromText(value: string): string | undefined {
-  const match = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(value);
-  if (!match) {
-    return undefined;
-  }
-
-  const timestamp = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined;
+  return parsePublishedAt(value);
 }
 
 function assertNotBlocked(html: string): void {
@@ -76,6 +75,7 @@ export function createSogouWeixinCollector(deps: SogouWeixinDeps = {}): SourceCo
       }
 
       const config = input.source.configJson;
+      const recentHours = configuredRealtimeWindowHours(config, input.recentHours);
       const pages = configuredPages(config);
       const maxResults = configuredMaxResults(config);
       const seen = new Set<string>();
@@ -114,6 +114,10 @@ export function createSogouWeixinCollector(deps: SogouWeixinDeps = {}): SourceCo
             $(element).find('.account, a[uigs^="account_name"]').first().text(),
           );
           const dateText = cleanText($(element).find('.s2, .s-p').last().text());
+          const normalizedPublishedAt = publishedAtFromText(dateText);
+          if (!isFreshPublishedAt(normalizedPublishedAt, input.now, recentHours)) {
+            return;
+          }
           const score = positiveInteger($(element).attr('data-rank'), 0);
 
           items.push({
@@ -125,7 +129,7 @@ export function createSogouWeixinCollector(deps: SogouWeixinDeps = {}): SourceCo
             url,
             title,
             content,
-            publishedAt: publishedAtFromText(dateText),
+            publishedAt: normalizedPublishedAt,
             collectedAt: input.now.toISOString(),
             score,
             rawJson: {

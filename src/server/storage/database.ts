@@ -1,8 +1,13 @@
 import Database from 'better-sqlite3';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { canonicalizeUrl } from '../analysis/dedupe.js';
+import {
+  evaluateCandidateFreshness,
+  minSourceScanIntervalMinutes,
+} from '../collector/freshness.js';
 
 export type AppDatabase = Database.Database;
 
@@ -12,6 +17,21 @@ const schemaPath = path.join(dirname, 'schema.sql');
 interface TableColumnInfo {
   name: string;
   notnull: number;
+}
+
+interface RawItemMigrationRow {
+  id: string;
+  platform: string | null;
+  external_id: string | null;
+  url: string;
+  title: string;
+  content: string;
+  published_at: string | null;
+  collected_at: string;
+  dedupe_key?: string | null;
+  content_fingerprint?: string | null;
+  published_at_precision?: string | null;
+  freshness_status?: string | null;
 }
 
 export function createDatabase(databasePath: string): AppDatabase {
@@ -108,6 +128,97 @@ function migrateSourceAndRawItemMetadata(db: AppDatabase): void {
   addColumnIfMissing(db, 'raw_items', "authority_level TEXT NOT NULL DEFAULT 'community'");
   addColumnIfMissing(db, 'raw_items', 'external_id TEXT');
   addColumnIfMissing(db, 'raw_items', "engagement_json TEXT NOT NULL DEFAULT '{}'");
+  addColumnIfMissing(db, 'raw_items', 'dedupe_key TEXT');
+  addColumnIfMissing(db, 'raw_items', 'content_fingerprint TEXT');
+  addColumnIfMissing(db, 'raw_items', "published_at_precision TEXT NOT NULL DEFAULT 'unknown'");
+  addColumnIfMissing(db, 'raw_items', "freshness_status TEXT NOT NULL DEFAULT 'unknown'");
+  backfillRawItemDedupeMetadata(db);
+  db.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS raw_items_dedupe_key_unique
+    ON raw_items(dedupe_key)`,
+  );
+  db.prepare(
+    `UPDATE sources
+    SET scan_interval_minutes = @minimum
+    WHERE scan_interval_minutes < @minimum`,
+  ).run({ minimum: minSourceScanIntervalMinutes });
+}
+
+function rawItemDedupeKey(row: RawItemMigrationRow): string {
+  try {
+    return canonicalizeUrl(row.url);
+  } catch {
+    if (row.external_id?.trim()) {
+      return `${row.platform ?? 'unknown'}:${row.external_id.trim()}`;
+    }
+
+    return row.url.trim().toLowerCase() || row.id;
+  }
+}
+
+function contentFingerprint(title: string, content: string): string {
+  return createHash('sha256')
+    .update(`${title.trim().toLowerCase()}\n${content.trim().toLowerCase()}`)
+    .digest('hex');
+}
+
+function backfillRawItemDedupeMetadata(db: AppDatabase): void {
+  const rows = db
+    .prepare(
+      `SELECT
+        id,
+        platform,
+        external_id,
+        url,
+        title,
+        content,
+        published_at,
+        collected_at,
+        dedupe_key,
+        content_fingerprint,
+        published_at_precision,
+        freshness_status
+      FROM raw_items`,
+    )
+    .all() as RawItemMigrationRow[];
+  const seenKeys = new Set<string>();
+  const update = db.prepare(
+    `UPDATE raw_items
+    SET
+      dedupe_key = @dedupeKey,
+      content_fingerprint = @contentFingerprint,
+      published_at_precision = @publishedAtPrecision,
+      freshness_status = @freshnessStatus
+    WHERE id = @id`,
+  );
+
+  for (const row of rows) {
+    let dedupeKey = row.dedupe_key?.trim() || rawItemDedupeKey(row);
+    if (seenKeys.has(dedupeKey)) {
+      dedupeKey = `${dedupeKey}#${row.id}`;
+    }
+    seenKeys.add(dedupeKey);
+
+    const freshness = evaluateCandidateFreshness(
+      row.published_at ?? undefined,
+      new Date(row.collected_at),
+    );
+
+    update.run({
+      id: row.id,
+      dedupeKey,
+      contentFingerprint:
+        row.content_fingerprint?.trim() || contentFingerprint(row.title, row.content),
+      publishedAtPrecision:
+        row.published_at_precision?.trim() && row.published_at_precision !== 'unknown'
+          ? row.published_at_precision
+          : freshness.precision,
+      freshnessStatus:
+        row.freshness_status?.trim() && row.freshness_status !== 'unknown'
+          ? row.freshness_status
+          : freshness.status,
+    });
+  }
 }
 
 export function nowIso(): string {

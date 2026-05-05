@@ -33,6 +33,7 @@ describe('SearXNG collector', () => {
           engine: 'duckduckgo',
           category: 'general',
           score: 0.87,
+          publishedDate: '2026-05-04',
         },
       ],
     });
@@ -82,6 +83,7 @@ describe('SearXNG collector', () => {
       title: 'OpenAI Codex update',
       url: 'https://example.com/codex',
       content: 'SearXNG result summary',
+      publishedAt: '2026-05-04',
       score: 0.87,
       rawJson: {
         provider: 'searxng',
@@ -112,5 +114,42 @@ describe('SearXNG collector', () => {
         recentHours: 24,
       }),
     ).rejects.toThrow('SearXNG source source_searxng failed all');
+  });
+
+  it('drops SearXNG results outside the realtime window', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      results: [
+        {
+          title: 'OpenAI Codex old update',
+          url: 'https://example.com/old',
+          content: 'OpenAI Codex old summary',
+          publishedDate: '2026-05-01',
+        },
+        {
+          title: 'OpenAI Codex fresh update',
+          url: 'https://example.com/fresh',
+          content: 'OpenAI Codex fresh summary',
+          publishedDate: '2026-05-04',
+        },
+      ],
+    });
+    const collector = createSearxngCollector({ requestJson });
+
+    const result = await collector.collect({
+      source: source({ configJson: { queryTemplates: ['"{keyword}" release'] } }),
+      keyword: {
+        id: 'keyword_codex',
+        value: 'OpenAI Codex',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T01:00:00.000Z'),
+      recentHours: 24,
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.url).toBe('https://example.com/fresh');
   });
 });

@@ -17,9 +17,32 @@ const trackingParams = new Set([
   'gclid',
 ]);
 
+const titleStopWords = new Set([
+  'the',
+  'for',
+  'and',
+  'with',
+  'from',
+  'into',
+  'about',
+  'this',
+  'that',
+  'new',
+]);
+
 export function canonicalizeUrl(rawUrl: string): string {
   const url = new URL(rawUrl);
   url.hash = '';
+
+  if (url.protocol === 'http:' || url.protocol === 'https:') {
+    url.protocol = 'https:';
+  }
+
+  if (url.hostname.startsWith('m.')) {
+    url.hostname = url.hostname.slice(2);
+  } else if (url.hostname.startsWith('mobile.')) {
+    url.hostname = url.hostname.slice(7);
+  }
 
   if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
     url.pathname = url.pathname.slice(0, -1);
@@ -40,23 +63,39 @@ function titleFingerprint(title: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, ' ')
     .split(' ')
-    .filter((part) => part.length > 2)
+    .filter((part) => part.length > 2 && !titleStopWords.has(part))
     .slice(0, 8)
     .join(' ');
 }
 
-export function groupCandidates(candidates: RawCandidate[]): CandidateGroup[] {
-  const groups = new Map<string, CandidateGroup>();
+export function candidateDedupeKey(candidate: RawCandidate): string {
+  const topicPrefix = candidate.topicId ?? 'global';
 
-  for (const candidate of candidates) {
-    let urlKey: string;
-    try {
-      urlKey = canonicalizeUrl(candidate.url);
-    } catch {
-      urlKey = candidate.url.trim().toLowerCase();
+  if (candidate.dedupeKey?.trim()) {
+    return `${topicPrefix}:url:${candidate.dedupeKey.trim()}`;
+  }
+
+  try {
+    return `${topicPrefix}:url:${canonicalizeUrl(candidate.url)}`;
+  } catch {
+    if (candidate.externalId?.trim()) {
+      return `${topicPrefix}:native:${candidate.platform ?? 'unknown'}:${candidate.externalId.trim()}`;
     }
 
-    const key = `${candidate.topicId ?? 'global'}:${urlKey}:${titleFingerprint(candidate.title)}`;
+    return `${topicPrefix}:title:${titleFingerprint(candidate.title)}`;
+  }
+}
+
+export function groupCandidates(candidates: RawCandidate[]): CandidateGroup[] {
+  const groups = new Map<string, CandidateGroup>();
+  const titleIndex = new Map<string, string>();
+
+  for (const candidate of candidates) {
+    const topicPrefix = candidate.topicId ?? 'global';
+    const title = titleFingerprint(candidate.title);
+    const titleKey = title ? `${topicPrefix}:title:${title}` : undefined;
+    const key =
+      (titleKey ? titleIndex.get(titleKey) : undefined) ?? candidateDedupeKey(candidate);
     const existing = groups.get(key);
 
     if (existing) {
@@ -69,6 +108,9 @@ export function groupCandidates(candidates: RawCandidate[]): CandidateGroup[] {
       title: candidate.title,
       items: [candidate],
     });
+    if (titleKey) {
+      titleIndex.set(titleKey, key);
+    }
   }
 
   return Array.from(groups.values());

@@ -50,6 +50,10 @@ CREATE TABLE IF NOT EXISTS raw_items (
   authority_level TEXT NOT NULL DEFAULT 'community',
   external_id TEXT,
   engagement_json TEXT NOT NULL DEFAULT '{}',
+  dedupe_key TEXT NOT NULL,
+  content_fingerprint TEXT NOT NULL,
+  published_at_precision TEXT NOT NULL DEFAULT 'unknown',
+  freshness_status TEXT NOT NULL DEFAULT 'unknown',
   url TEXT NOT NULL,
   title TEXT NOT NULL,
   content TEXT NOT NULL DEFAULT '',
@@ -60,6 +64,30 @@ CREATE TABLE IF NOT EXISTS raw_items (
   FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE SET NULL,
   FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE SET NULL
 );
+
+CREATE TABLE IF NOT EXISTS candidate_groups (
+  group_key TEXT PRIMARY KEY,
+  topic_id TEXT,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  priority_score REAL NOT NULL DEFAULT 0,
+  pre_analysis_heat_score REAL NOT NULL DEFAULT 0,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  freshness_status_counts TEXT NOT NULL DEFAULT '{}',
+  source_platforms TEXT NOT NULL DEFAULT '[]',
+  source_types TEXT NOT NULL DEFAULT '[]',
+  authority_levels TEXT NOT NULL DEFAULT '[]',
+  keyword_values TEXT NOT NULL DEFAULT '[]',
+  raw_item_ids TEXT NOT NULL DEFAULT '[]',
+  analysis_attempts INTEGER NOT NULL DEFAULT 0,
+  last_analysis_error TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS candidate_groups_pending_priority_idx
+ON candidate_groups(status, priority_score DESC, last_seen_at DESC);
 
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY,

@@ -18,6 +18,7 @@ import {
   fetchSources,
   triggerScan,
   updateKeywordEnabled,
+  updateSource as updateSourceRequest,
 } from './api';
 import { ArticlesPanel } from './components/ArticlesPanel';
 import { EventFeed } from './components/EventFeed';
@@ -183,6 +184,16 @@ export function App() {
     }
   }
 
+  async function handleToggleSource(id: string, enabled: boolean) {
+    setError(null);
+    try {
+      await updateSourceRequest(id, { enabled });
+      await loadSources();
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : '来源更新失败');
+    }
+  }
+
   async function handleSearchArticles(query: string) {
     setError(null);
     setArticleQuery(query);
@@ -196,6 +207,7 @@ export function App() {
           keywords={keywords}
           onCreateKeyword={handleCreateKeyword}
           onToggleKeyword={handleToggleKeyword}
+          onToggleSource={handleToggleSource}
           sources={sources}
         />
       );

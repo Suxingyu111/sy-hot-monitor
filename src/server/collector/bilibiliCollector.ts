@@ -13,6 +13,10 @@ import {
   stringValue,
   stripHtml,
 } from './webCollectorUtils.js';
+import {
+  configuredRealtimeWindowHours,
+  isFreshPublishedAt,
+} from './freshness.js';
 
 type SignParams = (params: Record<string, string>) => Promise<Record<string, string>>;
 type RequestJson = (url: string) => Promise<unknown>;
@@ -287,6 +291,7 @@ export function createBilibiliCollector(deps: BilibiliCollectorDeps = {}): Sourc
       }
 
       const config = input.source.configJson;
+      const recentHours = configuredRealtimeWindowHours(config, input.recentHours);
       const pages = configuredPages(config);
       const maxResults = configuredMaxResults(config);
       const order = stringValue(config.order) ?? 'totalrank';
@@ -336,7 +341,12 @@ export function createBilibiliCollector(deps: BilibiliCollectorDeps = {}): Sourc
 
           const content = stripHtml(stringValue(result.description) ?? '');
           const tags = stringValue(result.tag);
-          if (!hasKeywordSignal([title, content, tags, url], keyword)) {
+          if (!hasKeywordSignal([title, content, url], keyword)) {
+            continue;
+          }
+
+          const normalizedPublishedAt = publishedAt(result);
+          if (!isFreshPublishedAt(normalizedPublishedAt, input.now, recentHours)) {
             continue;
           }
 
@@ -357,7 +367,7 @@ export function createBilibiliCollector(deps: BilibiliCollectorDeps = {}): Sourc
             url,
             title,
             content,
-            publishedAt: publishedAt(result),
+            publishedAt: normalizedPublishedAt,
             collectedAt: input.now.toISOString(),
             score: scoreFromEngagement(engagementJson),
             rawJson: {

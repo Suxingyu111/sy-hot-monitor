@@ -6,6 +6,7 @@ import {
   migrateDatabase,
 } from '../../../src/server/storage/database';
 import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRepository';
+import { createSourcesRepository } from '../../../src/server/storage/sourcesRepository';
 import type { RawCandidate } from '../../../src/shared/types';
 
 function candidate(overrides: Partial<RawCandidate> = {}): RawCandidate {
@@ -35,6 +36,7 @@ describe('articles API', () => {
       const rawItems = createRawItemsRepository(db);
       const older = rawItems.saveMany([
         candidate({
+          url: 'https://openai.com/news/older-model-update',
           title: 'Older AI tooling story',
           collectedAt: '2026-05-03T07:00:00.000Z',
         }),
@@ -68,6 +70,41 @@ describe('articles API', () => {
       expect(response.body.items[1]).toMatchObject({
         id: older.id,
         title: 'Older AI tooling story',
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('labels articles with the source that scanned them', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const source = createSourcesRepository(db).create({
+        name: 'HN New',
+        type: 'community',
+        platform: 'hacker_news',
+        url: 'https://hacker-news.firebaseio.com/v0/newstories.json',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 10,
+        enabled: true,
+      });
+      createRawItemsRepository(db).saveMany([
+        candidate({
+          sourceId: source.id,
+          sourceType: source.type,
+          platform: source.platform,
+          authorityLevel: source.authorityLevel,
+        }),
+      ]);
+
+      const response = await request(createApp({ db })).get('/api/articles');
+
+      expect(response.status).toBe(200);
+      expect(response.body.items[0]).toMatchObject({
+        sourceId: source.id,
+        sourceName: 'HN New',
       });
     } finally {
       db.close();

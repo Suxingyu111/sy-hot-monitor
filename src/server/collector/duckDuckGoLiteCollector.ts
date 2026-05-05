@@ -13,6 +13,12 @@ import {
   renderQuery,
   stripHtml,
 } from './webCollectorUtils.js';
+import {
+  configuredRealtimeWindowHours,
+  isFreshPublishedAt,
+  publishedAtFromText,
+  stripLeadingPublishDate,
+} from './freshness.js';
 
 interface DuckDuckGoLiteDeps {
   fetchText?: (url: string) => Promise<string>;
@@ -92,6 +98,7 @@ export function createDuckDuckGoLiteCollector(
       }
 
       const config = input.source.configJson;
+      const recentHours = configuredRealtimeWindowHours(config, input.recentHours);
       const maxResults = configuredMaxResults(config);
       const seen = new Set<string>();
       const items: RawCandidate[] = [];
@@ -127,8 +134,13 @@ export function createDuckDuckGoLiteCollector(
             return;
           }
 
-          const content = siblingSnippet($, element) || snippets[organicIndex] || '';
+          const rawContent = siblingSnippet($, element) || snippets[organicIndex] || '';
           organicIndex += 1;
+          const publishedAt = publishedAtFromText(rawContent, input.now);
+          if (!isFreshPublishedAt(publishedAt, input.now, recentHours)) {
+            return;
+          }
+          const content = stripLeadingPublishDate(rawContent);
           if (!hasKeywordSignal([title, content, url], keyword)) {
             return;
           }
@@ -147,6 +159,7 @@ export function createDuckDuckGoLiteCollector(
             url,
             title,
             content,
+            publishedAt,
             collectedAt: input.now.toISOString(),
             score: 0,
             rawJson: {

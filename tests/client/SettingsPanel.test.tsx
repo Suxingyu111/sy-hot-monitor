@@ -200,4 +200,61 @@ describe('SettingsPanel', () => {
     expect(screen.getByText('尚未成功扫描')).toBeInTheDocument();
     expect(screen.getByText(/Fetch failed/)).toBeInTheDocument();
   });
+
+  it('marks disabled sources separately from sources that have not succeeded', () => {
+    render(
+      <SettingsPanel
+        keywords={[keyword]}
+        onCreateKeyword={() => undefined}
+        onToggleKeyword={() => undefined}
+        onToggleSource={() => undefined}
+        sources={[
+          {
+            ...source,
+            id: 'source_2',
+            name: 'SearXNG Meta Search',
+            platform: 'searxng',
+            enabled: false,
+            lastScannedAt: undefined,
+            lastSuccessAt: undefined,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('已停用')).toBeInTheDocument();
+    expect(screen.queryByText('尚未成功扫描')).not.toBeInTheDocument();
+  });
+
+  it('toggles source collection on and off', () => {
+    const onToggleSource = vi.fn();
+
+    render(
+      <SettingsPanel
+        keywords={[keyword]}
+        onCreateKeyword={() => undefined}
+        onToggleKeyword={() => undefined}
+        onToggleSource={onToggleSource}
+        sources={[
+          {
+            ...source,
+            id: 'source_2',
+            name: 'SearXNG Meta Search',
+            platform: 'searxng',
+            enabled: false,
+          },
+        ]}
+      />,
+    );
+
+    const sourceSwitch = screen.getByRole('switch', {
+      name: '开启 SearXNG Meta Search 来源',
+    });
+
+    expect(sourceSwitch).not.toBeChecked();
+
+    fireEvent.click(sourceSwitch);
+
+    expect(onToggleSource).toHaveBeenCalledWith('source_2', true);
+  });
 });

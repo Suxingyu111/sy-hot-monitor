@@ -203,7 +203,7 @@ describe('configuration repositories', () => {
       name: 'OpenAI Blog',
       type: 'official',
       platform: 'rss',
-      scanIntervalMinutes: 15,
+      scanIntervalMinutes: 60,
       configJson: { feedUrl: 'https://openai.com/blog/rss.xml' },
       cursorJson: {},
       lastScannedAt: undefined,

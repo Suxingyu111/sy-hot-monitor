@@ -1,4 +1,5 @@
 import type { SourceConfig, SourcePlatform } from '../../shared/types.js';
+import { minSourceScanIntervalMinutes } from '../collector/freshness.js';
 import { createId, nowIso, type AppDatabase } from './database.js';
 
 export interface CreateSourceInput {
@@ -76,7 +77,8 @@ function minutesElapsed(lastScannedAt: string | undefined, now: string): number 
 }
 
 function normalizeScanIntervalMinutes(value: number | undefined): number {
-  return Number.isFinite(value) && value && value > 0 ? value : 60;
+  const normalized = Number.isFinite(value) && value && value > 0 ? value : 60;
+  return Math.max(minSourceScanIntervalMinutes, normalized);
 }
 
 function mapSource(row: SourceRow): SourceConfig {
@@ -258,7 +260,9 @@ export function createSourcesRepository(db: AppDatabase) {
         url: input.url ?? existing.url,
         authorityLevel: input.authorityLevel ?? existing.authorityLevel,
         scanIntervalMinutes:
-          input.scanIntervalMinutes ?? existing.scanIntervalMinutes,
+          input.scanIntervalMinutes === undefined
+            ? existing.scanIntervalMinutes
+            : normalizeScanIntervalMinutes(input.scanIntervalMinutes),
         configJson: input.configJson ?? existing.configJson,
         cursorJson: input.cursorJson ?? existing.cursorJson,
         enabled: input.enabled ?? existing.enabled,

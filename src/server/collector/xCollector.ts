@@ -115,6 +115,13 @@ function booleanConfig(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
+function nonNegativeIntegerConfig(value: unknown, fallback: number): number {
+  const configured = numberValue(value);
+  return configured !== undefined && configured >= 0
+    ? Math.floor(configured)
+    : fallback;
+}
+
 function maxResultsConfig(value: unknown): number {
   const configured = positiveInteger(value, MAX_RESULTS_DEFAULT);
   return Math.min(MAX_RESULTS_LIMIT, Math.max(1, configured));
@@ -202,6 +209,43 @@ function keywordTerms(config: Record<string, unknown>, keyword: string): string[
 function keywordQueryExpression(config: Record<string, unknown>, keyword: string): string {
   const terms = keywordTerms(config, keyword).map(quoteQueryTerm);
   return terms.length === 1 ? terms[0] ?? quoteQueryTerm(keyword) : `(${terms.join(' OR ')})`;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function textContainsTerm(text: string, term: string): boolean {
+  const normalizedTerm = term.replace(/\s+/g, ' ').trim();
+  if (!normalizedTerm) {
+    return false;
+  }
+
+  if (/^[a-z0-9][a-z0-9\s.+#/-]*$/i.test(normalizedTerm)) {
+    const pattern = normalizedTerm
+      .split(/\s+/)
+      .map(escapeRegExp)
+      .join('\\s+');
+    return new RegExp(`(^|[^a-z0-9])${pattern}([^a-z0-9]|$)`, 'i').test(text);
+  }
+
+  return text.toLowerCase().includes(normalizedTerm.toLowerCase());
+}
+
+function contentFilterMetadata(
+  input: SourceCollectInput,
+  content: string,
+): Record<string, unknown> {
+  const keyword = input.keyword?.value.trim();
+  const mode = keyword ? 'keyword' : 'missing_keyword';
+  const terms = keyword ? [keyword] : [];
+  const matchedTerms = terms.filter((term) => textContainsTerm(content, term));
+
+  return {
+    matched: matchedTerms.length > 0,
+    mode,
+    matchedTerms,
+  };
 }
 
 function isValidHandle(value: string): boolean {
@@ -347,6 +391,11 @@ function recentSearchQueries(input: SourceCollectInput, recentHours: number): st
       input.source.configJson,
       input.now,
       recentHours,
+      {
+        requireVerified: booleanConfig(input.source.configJson.requireVerified, false),
+        requireLinks: booleanConfig(input.source.configJson.requireLinks, false),
+        excludeReplies: booleanConfig(input.source.configJson.excludeReplies, false),
+      },
     ),
   );
 }
@@ -364,7 +413,16 @@ function watchlistQueries(input: SourceCollectInput, recentHours: number): strin
     : `(${accountQuery})`;
 
   return [
-    appendQueryFilters(query, input.source.configJson, input.now, recentHours),
+    appendQueryFilters(
+      query,
+      input.source.configJson,
+      input.now,
+      recentHours,
+      {
+        requireLinks: booleanConfig(input.source.configJson.requireLinks, false),
+        excludeReplies: booleanConfig(input.source.configJson.excludeReplies, false),
+      },
+    ),
   ];
 }
 
@@ -759,11 +817,241 @@ function momentumMetadata(
   };
 }
 
+function xQualityGateConfig(config: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (isRecord(config.xQualityGate)) {
+    return config.xQualityGate;
+  }
+
+  return isRecord(config.qualityGate) ? config.qualityGate : undefined;
+}
+
+function authorIsVerified(user: TwitterApiUser | undefined): boolean {
+  return (
+    booleanValue(user?.isBlueVerified) === true ||
+    stringValue(user?.verifiedType) !== undefined
+  );
+}
+
+function freshnessScoreForAge(ageHours: number): number {
+  if (ageHours <= 1) return 100;
+  if (ageHours <= 6) return 85;
+  if (ageHours <= 24) return 65;
+  return 30;
+}
+
+function qualityTierFromReliability(reliability: Record<string, unknown>): SourceTrustTier {
+  return trustTierConfig(reliability.sourceTrustTier) ?? 'unknown';
+}
+
+function xQualityMetadata(
+  input: SourceCollectInput,
+  tweet: TwitterApiTweet,
+  user: TwitterApiUser | undefined,
+  reliability: Record<string, unknown>,
+  momentum: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const gate = xQualityGateConfig(input.source.configJson);
+  if (!gate || booleanConfig(gate.enabled, true) === false) {
+    return undefined;
+  }
+
+  const minLikes = nonNegativeIntegerConfig(gate.minLikes, 10);
+  const minReposts = nonNegativeIntegerConfig(gate.minReposts, 5);
+  const minViews = nonNegativeIntegerConfig(gate.minViews, 500);
+  const minAuthorFollowers = nonNegativeIntegerConfig(gate.minAuthorFollowers, 100);
+  const minLikesWhenViewsMissing = nonNegativeIntegerConfig(
+    gate.minLikesWhenViewsMissing,
+    Math.max(25, minLikes * 3),
+  );
+  const minRepostsWhenViewsMissing = nonNegativeIntegerConfig(
+    gate.minRepostsWhenViewsMissing,
+    Math.max(8, minReposts * 2),
+  );
+  const requireOriginalPost = booleanConfig(gate.requireOriginalPost, true);
+  const allowMissingViews = booleanConfig(gate.allowMissingViews, true);
+  const officialBypass = booleanConfig(gate.officialBypass, false);
+  const earlyWindowMinutes = nonNegativeIntegerConfig(gate.earlyWindowMinutes, 30);
+  const earlyMinAuthorFollowers = nonNegativeIntegerConfig(
+    gate.earlyMinAuthorFollowers,
+    10_000,
+  );
+  const earlyMinLikes = nonNegativeIntegerConfig(gate.earlyMinLikes, 3);
+  const earlyMinReposts = nonNegativeIntegerConfig(gate.earlyMinReposts, 1);
+  const earlyMinViews = nonNegativeIntegerConfig(gate.earlyMinViews, 200);
+
+  const retweets = numberValue(tweet.retweetCount) ?? 0;
+  const replies = numberValue(tweet.replyCount) ?? 0;
+  const likes = numberValue(tweet.likeCount) ?? 0;
+  const quotes = numberValue(tweet.quoteCount) ?? 0;
+  const reposts = retweets + quotes;
+  const views = numberValue(tweet.viewCount);
+  const bookmarks = numberValue(tweet.bookmarkCount) ?? 0;
+  const authorFollowers = numberValue(user?.followers) ?? 0;
+  const verified = authorIsVerified(user);
+  const reply = isReplyTweet(tweet);
+  const retweet = isRetweet(tweet);
+  const ageHours = tweetAgeHours(tweet, input.now);
+  const ageMinutes = ageHours * 60;
+  const trustTier = qualityTierFromReliability(reliability);
+  const reliabilityScore = numberValue(reliability.score) ?? 0;
+  const momentumScore = numberValue(momentum.score) ?? 0;
+  const attentionScore = clampScore(
+    logarithmicScore(likes, 4) * 0.22 +
+    logarithmicScore(reposts, 3) * 0.24 +
+    logarithmicScore((views ?? 0) / 100, 3) * 0.22 +
+    logarithmicScore(bookmarks, 3) * 0.08 +
+    logarithmicScore(authorFollowers / 100, 4) * 0.14 +
+    (verified ? 10 : 0),
+  );
+  const score = clampScore(
+    attentionScore * 0.4 +
+    momentumScore * 0.25 +
+    reliabilityScore * 0.25 +
+    freshnessScoreForAge(ageHours) * 0.1,
+  );
+  const metrics = {
+    likes,
+    retweets,
+    quotes,
+    reposts,
+    replies,
+    views,
+    bookmarks,
+    authorFollowers,
+    authorVerified: verified,
+    isReply: reply,
+    isRetweet: retweet,
+    ageMinutes: Math.round(ageMinutes * 100) / 100,
+  };
+  const thresholds = {
+    minLikes,
+    minReposts,
+    minViews,
+    minAuthorFollowers,
+    minLikesWhenViewsMissing,
+    minRepostsWhenViewsMissing,
+    earlyWindowMinutes,
+    earlyMinAuthorFollowers,
+    earlyMinLikes,
+    earlyMinReposts,
+    earlyMinViews,
+  };
+  const reasons: string[] = [];
+
+  if (requireOriginalPost && reply) {
+    return {
+      passed: false,
+      tier: 'rejected',
+      score,
+      attentionScore,
+      reasons: ['reply'],
+      metrics,
+      thresholds,
+    };
+  }
+
+  if (requireOriginalPost && retweet) {
+    return {
+      passed: false,
+      tier: 'rejected',
+      score,
+      attentionScore,
+      reasons: ['retweet'],
+      metrics,
+      thresholds,
+    };
+  }
+
+  if (!reply) reasons.push('not_reply');
+  if (!retweet) reasons.push('not_retweet');
+
+  if (officialBypass && trustTier === 'official') {
+    return {
+      passed: true,
+      tier: 'official_bypass',
+      score: Math.max(score, 75),
+      attentionScore,
+      reasons: [...reasons, 'official_bypass'],
+      metrics,
+      thresholds,
+    };
+  }
+
+  const followersPass = authorFollowers >= minAuthorFollowers;
+  const likesPass = likes >= minLikes;
+  const repostsPass = reposts >= minReposts;
+  const viewsPass =
+    views === undefined
+      ? allowMissingViews &&
+        likes >= minLikesWhenViewsMissing &&
+        reposts >= minRepostsWhenViewsMissing
+      : views >= minViews;
+
+  if (followersPass && likesPass && repostsPass && viewsPass) {
+    return {
+      passed: true,
+      tier: 'high_attention',
+      score,
+      attentionScore,
+      reasons: [
+        ...reasons,
+        'followers>=min',
+        'likes>=min',
+        'reposts>=min',
+        views === undefined ? 'views_missing_strong_engagement' : 'views>=min',
+      ],
+      metrics,
+      thresholds,
+    };
+  }
+
+  const earlyAuthorPass =
+    verified ||
+    trustTier === 'staff' ||
+    trustTier === 'media' ||
+    trustTier === 'research' ||
+    trustTier === 'trusted' ||
+    authorFollowers >= earlyMinAuthorFollowers;
+  const earlyAttentionPass =
+    likes >= earlyMinLikes ||
+    reposts >= earlyMinReposts ||
+    (views !== undefined && views >= earlyMinViews);
+
+  if (ageMinutes <= earlyWindowMinutes && earlyAuthorPass && earlyAttentionPass) {
+    return {
+      passed: true,
+      tier: 'early_watch',
+      score: Math.max(score, 55),
+      attentionScore,
+      reasons: [...reasons, 'early_attention'],
+      metrics,
+      thresholds,
+    };
+  }
+
+  const rejectReasons = [...reasons];
+  if (!followersPass) rejectReasons.push('low_author_followers');
+  if (!likesPass) rejectReasons.push('low_likes');
+  if (!repostsPass) rejectReasons.push('low_reposts');
+  if (!viewsPass) rejectReasons.push(views === undefined ? 'missing_or_weak_views' : 'low_views');
+
+  return {
+    passed: false,
+    tier: 'rejected',
+    score,
+    attentionScore,
+    reasons: rejectReasons,
+    metrics,
+    thresholds,
+  };
+}
+
 function engagementJson(
   tweet: TwitterApiTweet,
   user: TwitterApiUser | undefined,
   reliability: Record<string, unknown>,
   momentum: Record<string, unknown>,
+  quality: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   const retweets = numberValue(tweet.retweetCount);
@@ -797,12 +1085,21 @@ function engagementJson(
   result.controversyScore = momentum.controversyScore;
   result.priorityScore = momentum.priorityScore;
   result.engagementPattern = momentum.engagementPattern;
+  if (quality) {
+    result.xQualityScore = quality.score;
+    result.attentionScore = quality.attentionScore;
+    result.attentionTier = quality.tier;
+  }
 
   return result;
 }
 
 function engagementScore(engagement: Record<string, unknown>): number {
-  return numberValue(engagement.momentumScore) ?? 0;
+  return (
+    numberValue(engagement.xQualityScore) ??
+    numberValue(engagement.momentumScore) ??
+    0
+  );
 }
 
 function candidateFromTweet(
@@ -818,10 +1115,22 @@ function candidateFromTweet(
 
   const user = isRecord(tweet.author) ? tweet.author : undefined;
   const content = cleanPostText(text);
+  const contentFilter = contentFilterMetadata(input, content);
+
+  if (contentFilter.matched !== true) {
+    return undefined;
+  }
+
   const username = stringValue(user?.userName);
   const reliability = reliabilityMetadata(input, tweet, user);
   const momentum = momentumMetadata(input, tweet, user, reliability);
-  const engagement = engagementJson(tweet, user, reliability, momentum);
+  const xQuality = xQualityMetadata(input, tweet, user, reliability, momentum);
+
+  if (xQuality && xQuality.passed !== true) {
+    return undefined;
+  }
+
+  const engagement = engagementJson(tweet, user, reliability, momentum, xQuality);
 
   return {
     sourceId: input.source.id,
@@ -841,8 +1150,10 @@ function candidateFromTweet(
       keywordId: input.keyword?.id,
       keywordValue: input.keyword?.value,
       provider: 'twitterapi.io',
+      contentFilter,
       reliability,
       momentum,
+      ...(xQuality ? { xQuality } : {}),
     },
   };
 }

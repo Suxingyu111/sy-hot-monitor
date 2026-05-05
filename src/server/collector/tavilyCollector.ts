@@ -180,27 +180,47 @@ function keywordTokens(keyword: string): string[] {
   return tokens.length > 0 ? tokens : [normalizedKeyword];
 }
 
-function hasKeywordSignal(result: TavilyResult, keyword: string): boolean {
+function hasKeywordSignal(
+  result: TavilyResult,
+  keyword: string,
+  options: { allowContentOnly?: boolean } = {},
+): boolean {
   const normalizedKeyword = keyword.trim().toLowerCase();
   if (!normalizedKeyword) {
     return true;
   }
 
-  const haystack = [
+  const strongHaystack = [
     result.title,
     result.url,
-    result.content,
-    result.rawContent,
   ]
     .map((value) => String(value ?? '').toLowerCase())
     .join('\n');
 
-  if (haystack.includes(normalizedKeyword)) {
+  if (strongHaystack.includes(normalizedKeyword)) {
     return true;
   }
 
   const tokens = keywordTokens(keyword);
-  return tokens.length > 0 && tokens.every((token) => haystack.includes(token));
+  if (tokens.length > 0 && tokens.every((token) => strongHaystack.includes(token))) {
+    return true;
+  }
+
+  if (!options.allowContentOnly) {
+    return false;
+  }
+
+  const contentHaystack = [
+    result.content,
+  ]
+    .map((value) => String(value ?? '').toLowerCase())
+    .join('\n');
+
+  if (contentHaystack.includes(normalizedKeyword)) {
+    return true;
+  }
+
+  return tokens.length > 0 && tokens.every((token) => contentHaystack.includes(token));
 }
 
 function errorSummary(error: unknown): string {
@@ -311,6 +331,10 @@ async function collectSourceAware(
   const recentHours = positiveInteger(config.windowHours, input.recentHours);
   const options = sourceSearchOptions(config, recentHours);
   const requireKeywordMatch = booleanConfig(config.requireKeywordMatch, true);
+  const allowContentOnlyKeywordMatch = booleanConfig(
+    config.allowContentOnlyKeywordMatch,
+    false,
+  );
   const collectedAt = input.now.toISOString();
   const seen = new Set<string>();
   const items: RawCandidate[] = [];
@@ -342,7 +366,12 @@ async function collectSourceAware(
         continue;
       }
 
-      if (requireKeywordMatch && !hasKeywordSignal(result, keyword.value)) {
+      if (
+        requireKeywordMatch &&
+        !hasKeywordSignal(result, keyword.value, {
+          allowContentOnly: allowContentOnlyKeywordMatch,
+        })
+      ) {
         continue;
       }
 
