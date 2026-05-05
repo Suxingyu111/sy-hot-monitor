@@ -1,24 +1,81 @@
 import { Router } from 'express';
+import type {
+  Confidence,
+  EventStatus,
+  FreshnessStatus,
+  NotificationLevel,
+  SourceAuthorityLevel,
+  SourcePlatform,
+  SpoofRisk,
+} from '../../shared/types.js';
 import type { AppDatabase } from '../storage/database.js';
-import { createEventsRepository } from '../storage/eventsRepository.js';
+import { createEventsRepository, type EventListSort } from '../storage/eventsRepository.js';
+import {
+  parseCsvEnum,
+  parseDirection,
+  parseFiniteNumber,
+  parseIntegerLimit,
+  parseIsoDateQuery,
+  parseQueryText,
+  parseSort,
+} from './queryParsing.js';
 
-function parseLimit(value: unknown): number {
-  const parsed = Number(value ?? 50);
-
-  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 1) {
-    return 50;
-  }
-
-  return Math.min(parsed, 100);
-}
+const confidences = ['high', 'medium', 'low'] as const satisfies readonly Confidence[];
+const spoofRisks = ['high', 'medium', 'low'] as const satisfies readonly SpoofRisk[];
+const notificationLevels = ['immediate', 'digest', 'none'] as const satisfies readonly NotificationLevel[];
+const eventStatuses = ['active', 'pending_analysis', 'dismissed'] as const satisfies readonly EventStatus[];
+const sourcePlatforms = [
+  'rss',
+  'github',
+  'hacker_news',
+  'tavily',
+  'x',
+  'search_rss',
+  'searxng',
+  'duckduckgo_lite',
+  'sogou_weixin',
+  'bilibili',
+  'weibo_hot',
+] as const satisfies readonly SourcePlatform[];
+const sourceTypes = ['official', 'community', 'search'] as const;
+const authorityLevels = ['official', 'trusted', 'community'] as const satisfies readonly SourceAuthorityLevel[];
+const freshnessStatuses = ['fresh', 'late', 'stale', 'unknown'] as const satisfies readonly FreshnessStatus[];
+const eventSorts = [
+  'newest',
+  'updated',
+  'heat',
+  'confidence',
+  'risk',
+  'notification',
+  'evidence',
+] as const satisfies readonly EventListSort[];
 
 export function createEventsRoutes(db: AppDatabase) {
   const router = Router();
   const events = createEventsRepository(db);
 
   router.get('/', (req, res) => {
-    const limit = parseLimit(req.query.limit);
-    res.json({ items: events.list({ limit }) });
+    res.json({
+      items: events.list({
+        limit: parseIntegerLimit(req.query.limit, { fallback: 50, max: 100 }),
+        query: parseQueryText(req.query.q),
+        confidence: parseCsvEnum(req.query.confidence, confidences),
+        spoofRisk: parseCsvEnum(req.query.spoofRisk, spoofRisks),
+        notificationLevel: parseCsvEnum(req.query.notificationLevel, notificationLevels),
+        status: parseCsvEnum(req.query.status, eventStatuses),
+        eventType: parseQueryText(req.query.eventType),
+        minHeat: parseFiniteNumber(req.query.minHeat),
+        maxHeat: parseFiniteNumber(req.query.maxHeat),
+        platform: parseCsvEnum(req.query.platform, sourcePlatforms),
+        sourceType: parseCsvEnum(req.query.sourceType, sourceTypes),
+        authorityLevel: parseCsvEnum(req.query.authorityLevel, authorityLevels),
+        freshnessStatus: parseCsvEnum(req.query.freshnessStatus, freshnessStatuses),
+        seenAfter: parseIsoDateQuery(req.query.seenAfter),
+        seenBefore: parseIsoDateQuery(req.query.seenBefore),
+        sort: parseSort(req.query.sort, eventSorts, 'newest'),
+        direction: parseDirection(req.query.direction),
+      }),
+    });
   });
 
   router.get('/:id', (req, res) => {

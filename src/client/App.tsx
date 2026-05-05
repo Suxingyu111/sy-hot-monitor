@@ -26,7 +26,13 @@ import { ScanRunsPanel } from './components/ScanRunsPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { StatusPanel } from './components/StatusPanel';
 import { BackgroundBeams, Spotlight } from './components/ui/aceternity';
-import type { ScanRun } from './api';
+import type {
+  ArticleQueryOptions,
+  EventQueryOptions,
+  ScanRun,
+  ScanRunQueryOptions,
+  SourceQueryOptions,
+} from './api';
 import type { HotEvent, Keyword, SearchArticle, SourceConfig } from '../shared/types';
 
 type ActiveTab = 'feed' | 'settings' | 'scans' | 'articles';
@@ -52,13 +58,31 @@ function formatLastUpdated(date: Date) {
   });
 }
 
+function hasSourceFilters(filters: SourceQueryOptions): boolean {
+  return Boolean(
+    filters.q ||
+      filters.platform ||
+      filters.type ||
+      filters.authorityLevel ||
+      filters.enabled !== undefined ||
+      filters.health ||
+      filters.sort ||
+      filters.direction,
+  );
+}
+
 export function App() {
   const [events, setEvents] = useState<HotEvent[]>([]);
   const [keywords, setKeywords] = useState<Keyword[]>([]);
   const [scanRuns, setScanRuns] = useState<ScanRun[]>([]);
   const [articles, setArticles] = useState<SearchArticle[]>([]);
   const [sources, setSources] = useState<SourceConfig[]>([]);
+  const [sourceRows, setSourceRows] = useState<SourceConfig[]>([]);
   const [articleQuery, setArticleQuery] = useState('');
+  const [eventFilters, setEventFilters] = useState<EventQueryOptions>({});
+  const [articleFilters, setArticleFilters] = useState<ArticleQueryOptions>({});
+  const [scanRunFilters, setScanRunFilters] = useState<ScanRunQueryOptions>({});
+  const [sourceFilters, setSourceFilters] = useState<SourceQueryOptions>({});
   const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -69,14 +93,17 @@ export function App() {
   const latestScanRunsRequestId = useRef(0);
   const latestArticlesRequestId = useRef(0);
   const latestSourcesRequestId = useRef(0);
+  const latestSourceRowsRequestId = useRef(0);
   const scanInFlightRef = useRef(false);
 
-  const loadEvents = useCallback(async () => {
+  const loadEvents = useCallback(async (
+    filters: EventQueryOptions = {},
+  ) => {
     const requestId = latestEventsRequestId.current + 1;
     latestEventsRequestId.current = requestId;
     setLoading(true);
     try {
-      const nextEvents = await fetchEvents();
+      const nextEvents = await fetchEvents(filters);
       if (requestId !== latestEventsRequestId.current) return;
       setEvents(nextEvents);
       setLastUpdatedLabel(formatLastUpdated(new Date()));
@@ -101,11 +128,13 @@ export function App() {
     }
   }, []);
 
-  const loadScanRuns = useCallback(async () => {
+  const loadScanRuns = useCallback(async (
+    filters: ScanRunQueryOptions = {},
+  ) => {
     const requestId = latestScanRunsRequestId.current + 1;
     latestScanRunsRequestId.current = requestId;
     try {
-      const nextScanRuns = await fetchScanRuns();
+      const nextScanRuns = await fetchScanRuns(filters);
       if (requestId !== latestScanRunsRequestId.current) return;
       setScanRuns(nextScanRuns);
     } catch (loadError) {
@@ -114,11 +143,13 @@ export function App() {
     }
   }, []);
 
-  const loadArticles = useCallback(async (query = '') => {
+  const loadArticles = useCallback(async (
+    filters: ArticleQueryOptions = {},
+  ) => {
     const requestId = latestArticlesRequestId.current + 1;
     latestArticlesRequestId.current = requestId;
     try {
-      const nextArticles = await fetchArticles(query);
+      const nextArticles = await fetchArticles(filters);
       if (requestId !== latestArticlesRequestId.current) return;
       setArticles(nextArticles);
     } catch (loadError) {
@@ -127,25 +158,47 @@ export function App() {
     }
   }, []);
 
-  const loadSources = useCallback(async () => {
+  const loadSources = useCallback(async (syncRows = false) => {
     const requestId = latestSourcesRequestId.current + 1;
     latestSourcesRequestId.current = requestId;
+    const sourceRowsRequestId = syncRows
+      ? latestSourceRowsRequestId.current + 1
+      : 0;
+    if (syncRows) {
+      latestSourceRowsRequestId.current = sourceRowsRequestId;
+    }
     try {
       const nextSources = await fetchSources();
       if (requestId !== latestSourcesRequestId.current) return;
       setSources(nextSources);
+      if (syncRows && sourceRowsRequestId === latestSourceRowsRequestId.current) {
+        setSourceRows(nextSources);
+      }
     } catch (loadError) {
       if (requestId !== latestSourcesRequestId.current) return;
       setError(loadError instanceof Error ? loadError.message : '来源加载失败');
     }
   }, []);
 
+  const loadSourceRows = useCallback(async (filters: SourceQueryOptions = sourceFilters) => {
+    const requestId = latestSourceRowsRequestId.current + 1;
+    latestSourceRowsRequestId.current = requestId;
+    try {
+      const nextSources = await fetchSources(filters);
+      if (requestId !== latestSourceRowsRequestId.current) return;
+      setSourceRows(nextSources);
+    } catch (loadError) {
+      if (requestId !== latestSourceRowsRequestId.current) return;
+      setError(loadError instanceof Error ? loadError.message : '来源加载失败');
+    }
+  }, [sourceFilters]);
+
   useEffect(() => {
     void loadEvents();
     void loadKeywords();
     void loadScanRuns();
     void loadArticles();
-    void loadSources();
+    void loadSources(true);
   }, [loadArticles, loadEvents, loadKeywords, loadScanRuns, loadSources]);
 
   async function handleScan() {
@@ -155,7 +208,14 @@ export function App() {
     setError(null);
     try {
       await triggerScan();
-      await Promise.all([loadEvents(), loadScanRuns(), loadArticles(articleQuery), loadSources()]);
+      await Promise.all([
+        loadEvents(eventFilters),
+        loadScanRuns(scanRunFilters),
+        loadArticles(articleFilters),
+        hasSourceFilters(sourceFilters)
+          ? Promise.all([loadSources(false), loadSourceRows(sourceFilters)])
+          : loadSources(true),
+      ]);
     } catch (scanError) {
       setError(scanError instanceof Error ? scanError.message : '扫描触发失败');
     } finally {
@@ -188,16 +248,37 @@ export function App() {
     setError(null);
     try {
       await updateSourceRequest(id, { enabled });
-      await loadSources();
+      await (hasSourceFilters(sourceFilters)
+        ? Promise.all([loadSources(false), loadSourceRows(sourceFilters)])
+        : loadSources(true));
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : '来源更新失败');
     }
   }
 
-  async function handleSearchArticles(query: string) {
+  async function handleApplyEventFilters(filters: EventQueryOptions) {
     setError(null);
-    setArticleQuery(query);
-    await loadArticles(query);
+    setEventFilters(filters);
+    await loadEvents(filters);
+  }
+
+  async function handleSearchArticles(filters: ArticleQueryOptions) {
+    setError(null);
+    setArticleQuery(filters.q ?? '');
+    setArticleFilters(filters);
+    await loadArticles(filters);
+  }
+
+  async function handleApplyScanFilters(filters: ScanRunQueryOptions) {
+    setError(null);
+    setScanRunFilters(filters);
+    await loadScanRuns(filters);
+  }
+
+  async function handleApplySourceFilters(filters: SourceQueryOptions) {
+    setError(null);
+    setSourceFilters(filters);
+    await loadSourceRows(filters);
   }
 
   function renderActivePanel() {
@@ -208,22 +289,40 @@ export function App() {
           onCreateKeyword={handleCreateKeyword}
           onToggleKeyword={handleToggleKeyword}
           onToggleSource={handleToggleSource}
-          sources={sources}
+          sourceFilters={sourceFilters}
+          onApplySourceFilters={handleApplySourceFilters}
+          sources={sourceRows}
         />
       );
     }
 
-    if (activeTab === 'scans') return <ScanRunsPanel runs={scanRuns} />;
+    if (activeTab === 'scans') {
+      return (
+        <ScanRunsPanel
+          filters={scanRunFilters}
+          onApplyFilters={handleApplyScanFilters}
+          runs={scanRuns}
+        />
+      );
+    }
     if (activeTab === 'articles') {
       return (
         <ArticlesPanel
           articles={articles}
+          filters={articleFilters}
           onSearch={handleSearchArticles}
           query={articleQuery}
         />
       );
     }
-    return <EventFeed events={events} loading={loading} />;
+    return (
+      <EventFeed
+        events={events}
+        filters={eventFilters}
+        loading={loading}
+        onApplyFilters={handleApplyEventFilters}
+      />
+    );
   }
 
   const activeKeywordCount = keywords.filter((keyword) => keyword.enabled).length;

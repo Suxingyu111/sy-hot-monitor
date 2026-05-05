@@ -1,17 +1,75 @@
 import { Router } from 'express';
+import type {
+  FreshnessStatus,
+  SourceAuthorityLevel,
+  SourcePlatform,
+} from '../../shared/types.js';
 import type { AppDatabase } from '../storage/database.js';
-import { createRawItemsRepository } from '../storage/rawItemsRepository.js';
+import {
+  createRawItemsRepository,
+  type ArticleListSort,
+} from '../storage/rawItemsRepository.js';
+import {
+  parseBooleanQuery,
+  parseCsvEnum,
+  parseDirection,
+  parseFiniteNumber,
+  parseIntegerLimit,
+  parseIsoDateQuery,
+  parseQueryText,
+  parseSort,
+} from './queryParsing.js';
 
-function parseQuery(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
-}
+const sourcePlatforms = [
+  'rss',
+  'github',
+  'hacker_news',
+  'tavily',
+  'x',
+  'search_rss',
+  'searxng',
+  'duckduckgo_lite',
+  'sogou_weixin',
+  'bilibili',
+  'weibo_hot',
+] as const satisfies readonly SourcePlatform[];
+const sourceTypes = ['official', 'community', 'search'] as const;
+const authorityLevels = ['official', 'trusted', 'community'] as const satisfies readonly SourceAuthorityLevel[];
+const freshnessStatuses = ['fresh', 'late', 'stale', 'unknown'] as const satisfies readonly FreshnessStatus[];
+const articleSorts = [
+  'collected',
+  'published',
+  'score',
+  'authority',
+  'freshness',
+  'platform',
+] as const satisfies readonly ArticleListSort[];
 
 export function createArticlesRoutes(db: AppDatabase) {
   const router = Router();
   const rawItems = createRawItemsRepository(db);
 
   router.get('/', (req, res) => {
-    res.json({ items: rawItems.list({ query: parseQuery(req.query.q) }) });
+    res.json({
+      items: rawItems.list({
+        query: parseQueryText(req.query.q),
+        platform: parseCsvEnum(req.query.platform, sourcePlatforms),
+        sourceType: parseCsvEnum(req.query.sourceType, sourceTypes),
+        authorityLevel: parseCsvEnum(req.query.authorityLevel, authorityLevels),
+        freshnessStatus: parseCsvEnum(req.query.freshnessStatus, freshnessStatuses),
+        sourceId: parseQueryText(req.query.sourceId),
+        minScore: parseFiniteNumber(req.query.minScore),
+        maxScore: parseFiniteNumber(req.query.maxScore),
+        collectedAfter: parseIsoDateQuery(req.query.collectedAfter),
+        collectedBefore: parseIsoDateQuery(req.query.collectedBefore),
+        publishedAfter: parseIsoDateQuery(req.query.publishedAfter),
+        publishedBefore: parseIsoDateQuery(req.query.publishedBefore),
+        hasPublishedAt: parseBooleanQuery(req.query.hasPublishedAt),
+        sort: parseSort(req.query.sort, articleSorts, 'collected'),
+        direction: parseDirection(req.query.direction),
+        limit: parseIntegerLimit(req.query.limit, { fallback: 100, max: 200 }),
+      }),
+    });
   });
 
   return router;

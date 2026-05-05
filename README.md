@@ -40,12 +40,12 @@ MAIL_TO=
 
 系统支持 RSS、GitHub、Hacker News、Tavily、X/Twitter、搜索 RSS、SearXNG、DuckDuckGo Lite、搜狗微信、Bilibili 和微博热搜。RSS/GitHub/HN 用于官方和社区的较高频扫描，Tavily 用于广域搜索和 24 小时补漏，X/Twitter 用于捕捉社区早期信号；新增的无 key 来源用于搜索引擎、论文和国内内容补漏。X/Twitter 当前通过 twitterapi.io 的 `GET /twitter/tweet/advanced_search` 查询，使用 `X-API-Key` 鉴权，默认走可信账号白名单而不是开放关键词搜索，并会为每条 X 候选计算可靠性分数。
 
-首次启动且 `sources` 表为空时，系统会创建一组可编辑默认来源：OpenAI、Hugging Face、Google DeepMind RSS，Hacker News AI，GitHub AI Watchlist，两条 Tavily 搜索来源，默认关闭的 X/Twitter Early Signals，以及 Bing News、Google News、arXiv、SearXNG、DuckDuckGo Lite、搜狗微信、Bilibili、微博热搜。Anthropic 官方新闻来源也会保留为可编辑配置，但由于当前未发现稳定 RSS，默认关闭，避免一启动就产生来源健康错误。启用 X/Twitter 来源前需要先填写 `TWITTERAPI_IO_API_KEY`，或继续使用兼容的 `X_BEARER_TOKEN`。
+首次启动且 `sources` 表为空时，系统会创建一组可编辑默认来源：OpenAI、Hugging Face、Google DeepMind RSS，Hacker News AI，GitHub AI Watchlist，两条 Tavily 搜索来源，默认关闭的 X/Twitter Early Signals，以及 Bing News、Google News、arXiv、DuckDuckGo Lite、搜狗微信、Bilibili、微博热搜。Anthropic News RSS 和 SearXNG Meta Search 不再作为默认来源创建。启用 X/Twitter 来源前需要先填写 `TWITTERAPI_IO_API_KEY`，或继续使用兼容的 `X_BEARER_TOKEN`。
 
 无 key 来源默认策略：
 
 - `search_rss`：默认开启 Bing News、Google News 和 arXiv。它通过 `urlTemplate` 和 `queryTemplates` 生成 RSS/Atom 查询，解析结果后进入同一条候选流水线。
-- `searxng`：默认关闭。需要先自建或指定可访问的 SearXNG 实例，再把来源配置里的 `baseUrl` 改成实际地址。
+- `searxng`：仍支持手动添加自建或可访问的 SearXNG 实例，但不会再预置 `SearXNG Meta Search` 默认来源。
 - `duckduckgo_lite`、`sogou_weixin`、`bilibili`、`weibo_hot`：默认关闭，作为低权重补漏来源。它们不需要 API key，但平台可能限频或风控；系统会把验证码、voucher 或接口异常记录到来源健康状态，不影响其他来源扫描。
 - `bilibili`：使用公开 WBI 搜索接口，运行时会自动获取 `buvid3` cookie 和 WBI key 并生成签名。若平台返回 `v_voucher`，表示当前请求被风控，需要稍后重试或手动降低频率。
 

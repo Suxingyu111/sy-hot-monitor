@@ -9,6 +9,8 @@ import {
   createEventsRepository,
   type CreateEventInput,
 } from '../../../src/server/storage/eventsRepository';
+import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRepository';
+import type { RawCandidate } from '../../../src/shared/types';
 
 function createEventInput(
   overrides: Partial<CreateEventInput> = {},
@@ -32,6 +34,22 @@ function createEventInput(
       },
     ],
     analysisJson: { shouldNotify: true },
+    ...overrides,
+  };
+}
+
+function rawCandidate(overrides: Partial<RawCandidate> = {}): RawCandidate {
+  return {
+    sourceType: 'search',
+    platform: 'tavily',
+    authorityLevel: 'trusted',
+    url: 'https://example.com/model-update',
+    title: 'OpenAI model update source',
+    content: 'Official source content',
+    publishedAt: '2026-05-03T07:30:00.000Z',
+    collectedAt: '2026-05-03T08:00:00.000Z',
+    score: 0.8,
+    rawJson: { keywordValue: 'OpenAI' },
     ...overrides,
   };
 }
@@ -120,6 +138,130 @@ describe('events routes', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.items).toHaveLength(100);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('filters events by trust and evidence platform then sorts by heat', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const app = createApp({ db });
+      const events = createEventsRepository(db);
+      const rawItems = createRawItemsRepository(db);
+
+      const rssItem = rawItems.saveMany([
+        rawCandidate({
+          platform: 'rss',
+          sourceType: 'official',
+          authorityLevel: 'official',
+          url: 'https://openai.com/news/rss-update',
+        }),
+      ])[0];
+      const xItem = rawItems.saveMany([
+        rawCandidate({
+          platform: 'x',
+          sourceType: 'community',
+          authorityLevel: 'community',
+          url: 'https://x.com/example/status/1',
+        }),
+      ])[0];
+
+      events.createEvent(
+        createEventInput({
+          title: '低热度官方更新',
+          confidence: 'high',
+          heatScore: 61,
+          evidence: [{
+            rawItemId: rssItem.id,
+            url: rssItem.url,
+            title: rssItem.title,
+            reason: '官方 RSS',
+          }],
+        }),
+      );
+      events.createEvent(
+        createEventInput({
+          title: '高热度官方更新',
+          confidence: 'high',
+          heatScore: 94,
+          evidence: [{
+            rawItemId: rssItem.id,
+            url: rssItem.url,
+            title: rssItem.title,
+            reason: '官方 RSS',
+          }],
+        }),
+      );
+      events.createEvent(
+        createEventInput({
+          title: '社区传闻',
+          confidence: 'low',
+          heatScore: 99,
+          spoofRisk: 'high',
+          notificationLevel: 'none',
+          evidence: [{
+            rawItemId: xItem.id,
+            url: xItem.url,
+            title: xItem.title,
+            reason: 'X 单源',
+          }],
+        }),
+      );
+
+      const response = await request(app)
+        .get('/api/events')
+        .query({
+          confidence: 'high',
+          platform: 'rss',
+          minHeat: '60',
+          sort: 'heat',
+          direction: 'desc',
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.items.map((item: { title: string }) => item.title)).toEqual([
+        '高热度官方更新',
+        '低热度官方更新',
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('searches events by title summary and evidence text', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const app = createApp({ db });
+      const events = createEventsRepository(db);
+
+      events.createEvent(createEventInput({ title: 'OpenAI 模型发布' }));
+      events.createEvent(
+        createEventInput({
+          title: 'DeepMind 研究更新',
+          summary: 'Gemini 推理能力提升。',
+          evidence: [{
+            rawItemId: undefined,
+            url: 'https://deepmind.google/discover',
+            title: 'Gemini source',
+            reason: '官方来源',
+          }],
+        }),
+      );
+
+      const response = await request(app)
+        .get('/api/events')
+        .query({ q: 'Gemini', sort: 'newest' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.items).toHaveLength(1);
+      expect(response.body.items[0]).toMatchObject({
+        title: 'DeepMind 研究更新',
+      });
     } finally {
       db.close();
     }

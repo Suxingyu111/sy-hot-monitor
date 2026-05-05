@@ -5,13 +5,18 @@ import {
   RadioTower,
   ScanLine,
   ShieldCheck,
+  SlidersHorizontal,
   TriangleAlert,
 } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import type { EventQueryOptions } from '../api';
 import type { HotEvent, NotificationLevel } from '../../shared/types';
 
 interface EventFeedProps {
   events: HotEvent[];
   loading: boolean;
+  filters?: EventQueryOptions;
+  onApplyFilters?: (filters: EventQueryOptions) => void | Promise<void>;
 }
 
 function getNotificationLabel(level: NotificationLevel) {
@@ -33,10 +38,109 @@ function isSafeSourceUrl(url: string) {
   }
 }
 
-export function EventFeed({ events, loading }: EventFeedProps) {
+export function EventFeed({
+  events,
+  filters = {},
+  loading,
+  onApplyFilters = () => undefined,
+}: EventFeedProps) {
+  const [query, setQuery] = useState(filters.q ?? '');
+  const [confidence, setConfidence] = useState(filters.confidence?.toString() ?? '');
+  const [platform, setPlatform] = useState(filters.platform?.toString() ?? '');
+  const [sort, setSort] = useState<EventQueryOptions['sort']>(filters.sort ?? 'newest');
+
+  useEffect(() => {
+    setQuery(filters.q ?? '');
+    setConfidence(filters.confidence?.toString() ?? '');
+    setPlatform(filters.platform?.toString() ?? '');
+    setSort(filters.sort ?? 'newest');
+  }, [filters]);
+
+  function handleFilterSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void onApplyFilters({
+      q: query.trim() || undefined,
+      confidence: confidence ? confidence as EventQueryOptions['confidence'] : undefined,
+      platform: platform ? platform as EventQueryOptions['platform'] : undefined,
+      sort,
+      direction: 'desc',
+    });
+  }
+
+  const filterControls = (
+    <form className="filter-toolbar" onSubmit={handleFilterSubmit}>
+      <label className="filter-field" htmlFor="event-filter-query">
+        <span>筛选热点</span>
+        <input
+          className="deck-input"
+          id="event-filter-query"
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="标题、摘要、证据"
+          type="search"
+          value={query}
+        />
+      </label>
+      <label className="filter-field" htmlFor="event-filter-sort">
+        <span>热点排序</span>
+        <select
+          className="deck-select"
+          id="event-filter-sort"
+          onChange={(event) => setSort(event.target.value as EventQueryOptions['sort'])}
+          value={sort}
+        >
+          <option value="newest">最新发现</option>
+          <option value="updated">最近更新</option>
+          <option value="heat">热度最高</option>
+          <option value="confidence">可信优先</option>
+          <option value="risk">低风险优先</option>
+          <option value="notification">通知优先</option>
+          <option value="evidence">证据最多</option>
+        </select>
+      </label>
+      <label className="filter-field" htmlFor="event-filter-confidence">
+        <span>热点可信度</span>
+        <select
+          className="deck-select"
+          id="event-filter-confidence"
+          onChange={(event) => setConfidence(event.target.value)}
+          value={confidence}
+        >
+          <option value="">全部可信度</option>
+          <option value="high">高可信</option>
+          <option value="medium">中可信</option>
+          <option value="low">低可信</option>
+        </select>
+      </label>
+      <label className="filter-field" htmlFor="event-filter-platform">
+        <span>热点平台</span>
+        <select
+          className="deck-select"
+          id="event-filter-platform"
+          onChange={(event) => setPlatform(event.target.value)}
+          value={platform}
+        >
+          <option value="">全部平台</option>
+          <option value="rss">RSS</option>
+          <option value="github">GitHub</option>
+          <option value="hacker_news">Hacker News</option>
+          <option value="tavily">Tavily</option>
+          <option value="search_rss">搜索 RSS</option>
+          <option value="x">X/Twitter</option>
+          <option value="bilibili">Bilibili</option>
+          <option value="weibo_hot">微博热搜</option>
+        </select>
+      </label>
+      <button className="console-button filter-toolbar__button" type="submit">
+        <SlidersHorizontal aria-hidden="true" size={16} />
+        应用热点筛选
+      </button>
+    </form>
+  );
+
   if (loading) {
     return (
       <section className="feed-panel feed-panel--loading" aria-label="热点信息流">
+        {filterControls}
         <div className="radar-loader" role="status" aria-live="polite">
           <ScanLine aria-hidden="true" size={22} />
           <span>正在同步雷达信号</span>
@@ -48,12 +152,15 @@ export function EventFeed({ events, loading }: EventFeedProps) {
   if (events.length === 0) {
     return (
       <section className="feed-panel empty-state" aria-label="热点信息流">
-        <div className="empty-state__marker" aria-hidden="true">
-          <RadioTower size={28} />
-        </div>
-        <div>
-          <h2>等待第一次扫描</h2>
-          <p>添加并开启搜索关键字后，系统会展示可信热点、来源证据和邮件通知状态。</p>
+        {filterControls}
+        <div className="empty-state__content">
+          <div className="empty-state__marker" aria-hidden="true">
+            <RadioTower size={28} />
+          </div>
+          <div>
+            <h2>等待第一次扫描</h2>
+            <p>添加并开启搜索关键字后，系统会展示可信热点、来源证据和邮件通知状态。</p>
+          </div>
         </div>
       </section>
     );
@@ -61,6 +168,7 @@ export function EventFeed({ events, loading }: EventFeedProps) {
 
   return (
     <section className="feed-panel event-feed" aria-label="热点信息流">
+      {filterControls}
       {events.map((event) => (
         <article className="event-card" key={event.id}>
           <div className="event-card__signal" aria-hidden="true" />

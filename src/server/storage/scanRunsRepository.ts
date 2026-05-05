@@ -11,6 +11,27 @@ export interface ScanRunRecord {
   errorMessage: string;
 }
 
+export type ScanRunListSort =
+  | 'started'
+  | 'finished'
+  | 'candidateCount'
+  | 'eventCount'
+  | 'notificationCount'
+  | 'status';
+
+export interface ScanRunListOptions {
+  limit: number;
+  query?: string;
+  status?: Array<ScanRunRecord['status']>;
+  startedAfter?: string;
+  startedBefore?: string;
+  minCandidateCount?: number;
+  minEventCount?: number;
+  minNotificationCount?: number;
+  sort?: ScanRunListSort;
+  direction?: 'asc' | 'desc';
+}
+
 interface ScanRunRow {
   id: string;
   status: ScanRunRecord['status'];
@@ -33,6 +54,38 @@ function mapScanRun(row: ScanRunRow): ScanRunRecord {
     notificationCount: row.notification_count,
     errorMessage: row.error_message,
   };
+}
+
+function escapeLikeTerm(value: string): string {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+function addInFilter(
+  where: string[],
+  params: Record<string, unknown>,
+  expression: string,
+  values: readonly string[] | undefined,
+  prefix: string,
+): void {
+  if (!values?.length) {
+    return;
+  }
+
+  const placeholders = values.map((value, index) => {
+    const key = `${prefix}${index}`;
+    params[key] = value;
+    return `@${key}`;
+  });
+  where.push(`${expression} IN (${placeholders.join(', ')})`);
+}
+
+function scanSortExpression(sort: ScanRunListSort | undefined): string {
+  if (sort === 'finished') return "COALESCE(finished_at, '')";
+  if (sort === 'candidateCount') return 'candidate_count';
+  if (sort === 'eventCount') return 'event_count';
+  if (sort === 'notificationCount') return 'notification_count';
+  if (sort === 'status') return 'status';
+  return 'started_at';
 }
 
 export function createScanRunsRepository(db: AppDatabase) {
@@ -151,14 +204,60 @@ export function createScanRunsRepository(db: AppDatabase) {
       return result.changes;
     },
 
-    list(limit: number): ScanRunRecord[] {
+    list(optionsOrLimit: number | ScanRunListOptions): ScanRunRecord[] {
+      const options: ScanRunListOptions =
+        typeof optionsOrLimit === 'number'
+          ? { limit: optionsOrLimit }
+          : optionsOrLimit;
+      const where: string[] = [];
+      const params: Record<string, unknown> = { limit: options.limit };
+
+      if (options.query?.trim()) {
+        params.query = `%${escapeLikeTerm(options.query.trim())}%`;
+        where.push(
+          `(id LIKE @query ESCAPE '\\'
+            OR status LIKE @query ESCAPE '\\'
+            OR error_message LIKE @query ESCAPE '\\')`,
+        );
+      }
+
+      addInFilter(where, params, 'status', options.status, 'status');
+
+      if (options.startedAfter) {
+        params.startedAfter = options.startedAfter;
+        where.push('started_at >= @startedAfter');
+      }
+
+      if (options.startedBefore) {
+        params.startedBefore = options.startedBefore;
+        where.push('started_at <= @startedBefore');
+      }
+
+      if (options.minCandidateCount !== undefined) {
+        params.minCandidateCount = options.minCandidateCount;
+        where.push('candidate_count >= @minCandidateCount');
+      }
+
+      if (options.minEventCount !== undefined) {
+        params.minEventCount = options.minEventCount;
+        where.push('event_count >= @minEventCount');
+      }
+
+      if (options.minNotificationCount !== undefined) {
+        params.minNotificationCount = options.minNotificationCount;
+        where.push('notification_count >= @minNotificationCount');
+      }
+
+      const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+      const direction = options.direction === 'asc' ? 'ASC' : 'DESC';
       const rows = db
         .prepare(
           `SELECT * FROM scan_runs
-          ORDER BY started_at DESC, id DESC
+          ${whereSql}
+          ORDER BY ${scanSortExpression(options.sort)} ${direction}, started_at DESC, id DESC
           LIMIT @limit`,
         )
-        .all({ limit }) as ScanRunRow[];
+        .all(params) as ScanRunRow[];
 
       return rows.map(mapScanRun);
     },

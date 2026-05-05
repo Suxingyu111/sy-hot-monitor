@@ -1,11 +1,34 @@
 import { Router } from 'express';
 import type { AppDatabase } from '../storage/database.js';
-import { createScanRunsRepository } from '../storage/scanRunsRepository.js';
+import {
+  createScanRunsRepository,
+  type ScanRunListSort,
+  type ScanRunRecord,
+} from '../storage/scanRunsRepository.js';
+import {
+  parseCsvEnum,
+  parseDirection,
+  parseFiniteNumber,
+  parseIntegerLimit,
+  parseIsoDateQuery,
+  parseQueryText,
+  parseSort,
+} from './queryParsing.js';
 
 export interface RunScanOptions {
   sourceId?: string;
   forceAllSources?: boolean;
 }
+
+const scanStatuses = ['running', 'success', 'failed'] as const satisfies readonly ScanRunRecord['status'][];
+const scanSorts = [
+  'started',
+  'finished',
+  'candidateCount',
+  'eventCount',
+  'notificationCount',
+  'status',
+] as const satisfies readonly ScanRunListSort[];
 
 export function createScansRoutes(
   db: AppDatabase,
@@ -14,8 +37,21 @@ export function createScansRoutes(
   const router = Router();
   const scanRuns = createScanRunsRepository(db);
 
-  router.get('/', (_req, res) => {
-    res.json({ items: scanRuns.list(50) });
+  router.get('/', (req, res) => {
+    res.json({
+      items: scanRuns.list({
+        limit: parseIntegerLimit(req.query.limit, { fallback: 50, max: 200 }),
+        query: parseQueryText(req.query.q),
+        status: parseCsvEnum(req.query.status, scanStatuses),
+        startedAfter: parseIsoDateQuery(req.query.startedAfter),
+        startedBefore: parseIsoDateQuery(req.query.startedBefore),
+        minCandidateCount: parseFiniteNumber(req.query.minCandidateCount),
+        minEventCount: parseFiniteNumber(req.query.minEventCount),
+        minNotificationCount: parseFiniteNumber(req.query.minNotificationCount),
+        sort: parseSort(req.query.sort, scanSorts, 'started'),
+        direction: parseDirection(req.query.direction),
+      }),
+    });
   });
 
   router.post('/', async (req, res) => {

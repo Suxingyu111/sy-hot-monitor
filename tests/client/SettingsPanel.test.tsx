@@ -212,7 +212,7 @@ describe('SettingsPanel', () => {
           {
             ...source,
             id: 'source_2',
-            name: 'SearXNG Meta Search',
+            name: 'Custom SearXNG Search',
             platform: 'searxng',
             enabled: false,
             lastScannedAt: undefined,
@@ -239,7 +239,7 @@ describe('SettingsPanel', () => {
           {
             ...source,
             id: 'source_2',
-            name: 'SearXNG Meta Search',
+            name: 'Custom SearXNG Search',
             platform: 'searxng',
             enabled: false,
           },
@@ -248,7 +248,7 @@ describe('SettingsPanel', () => {
     );
 
     const sourceSwitch = screen.getByRole('switch', {
-      name: '开启 SearXNG Meta Search 来源',
+      name: '开启 Custom SearXNG Search 来源',
     });
 
     expect(sourceSwitch).not.toBeChecked();

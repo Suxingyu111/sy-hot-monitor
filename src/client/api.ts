@@ -37,6 +37,70 @@ export type UpdateSourceInput = Partial<
   >
 >;
 
+type SortDirection = 'asc' | 'desc';
+
+type QueryValue = string | number | boolean | string[] | undefined;
+
+export interface EventQueryOptions {
+  q?: string;
+  confidence?: HotEvent['confidence'] | HotEvent['confidence'][];
+  spoofRisk?: HotEvent['spoofRisk'] | HotEvent['spoofRisk'][];
+  notificationLevel?: HotEvent['notificationLevel'] | HotEvent['notificationLevel'][];
+  status?: HotEvent['status'] | HotEvent['status'][];
+  eventType?: string;
+  minHeat?: number;
+  maxHeat?: number;
+  platform?: SourceConfig['platform'] | SourceConfig['platform'][];
+  sourceType?: SourceConfig['type'] | SourceConfig['type'][];
+  authorityLevel?: SourceConfig['authorityLevel'] | SourceConfig['authorityLevel'][];
+  freshnessStatus?: SearchArticle['freshnessStatus'] | NonNullable<SearchArticle['freshnessStatus']>[];
+  seenAfter?: string;
+  seenBefore?: string;
+  sort?: 'newest' | 'updated' | 'heat' | 'confidence' | 'risk' | 'notification' | 'evidence';
+  direction?: SortDirection;
+}
+
+export interface ArticleQueryOptions {
+  q?: string;
+  platform?: SourceConfig['platform'] | SourceConfig['platform'][];
+  sourceType?: SourceConfig['type'] | SourceConfig['type'][];
+  authorityLevel?: SourceConfig['authorityLevel'] | SourceConfig['authorityLevel'][];
+  freshnessStatus?: SearchArticle['freshnessStatus'] | NonNullable<SearchArticle['freshnessStatus']>[];
+  sourceId?: string;
+  minScore?: number;
+  maxScore?: number;
+  collectedAfter?: string;
+  collectedBefore?: string;
+  publishedAfter?: string;
+  publishedBefore?: string;
+  hasPublishedAt?: boolean;
+  sort?: 'collected' | 'published' | 'score' | 'authority' | 'freshness' | 'platform';
+  direction?: SortDirection;
+}
+
+export interface ScanRunQueryOptions {
+  q?: string;
+  status?: ScanRun['status'] | ScanRun['status'][];
+  startedAfter?: string;
+  startedBefore?: string;
+  minCandidateCount?: number;
+  minEventCount?: number;
+  minNotificationCount?: number;
+  sort?: 'started' | 'finished' | 'candidateCount' | 'eventCount' | 'notificationCount' | 'status';
+  direction?: SortDirection;
+}
+
+export interface SourceQueryOptions {
+  q?: string;
+  platform?: SourceConfig['platform'] | SourceConfig['platform'][];
+  type?: SourceConfig['type'] | SourceConfig['type'][];
+  authorityLevel?: SourceConfig['authorityLevel'] | SourceConfig['authorityLevel'][];
+  enabled?: boolean;
+  health?: 'error' | 'healthy' | 'never_success';
+  sort?: 'created' | 'name' | 'platform' | 'scanInterval' | 'lastSuccess' | 'errorCount' | 'enabled';
+  direction?: SortDirection;
+}
+
 const sourceTypes = [
   'official',
   'community',
@@ -195,6 +259,18 @@ function isSourcesResponse(data: unknown): data is SourceConfig[] {
   return Array.isArray(data) && data.every(isSourceConfig);
 }
 
+function withQuery(path: string, entries: Array<[string, QueryValue]>): string {
+  const params: string[] = [];
+  for (const [key, value] of entries) {
+    if (value === undefined) continue;
+    const normalized = Array.isArray(value) ? value.join(',') : String(value);
+    if (!normalized.trim()) continue;
+    params.push(`${encodeURIComponent(key)}=${encodeURIComponent(normalized)}`);
+  }
+  const query = params.join('&');
+  return query ? `${path}?${query}` : path;
+}
+
 function isSearchArticle(data: unknown): data is SearchArticle {
   if (!isRecord(data)) return false;
 
@@ -222,9 +298,28 @@ function isArticlesResponse(data: unknown): data is { items: SearchArticle[] } {
   return isRecord(data) && Array.isArray(data.items) && data.items.every(isSearchArticle);
 }
 
-export async function fetchEvents(): Promise<HotEvent[]> {
+export async function fetchEvents(options: EventQueryOptions = {}): Promise<HotEvent[]> {
   try {
-    const response = await fetch('/api/events');
+    const response = await fetch(
+      withQuery('/api/events', [
+        ['q', options.q],
+        ['confidence', options.confidence],
+        ['spoofRisk', options.spoofRisk],
+        ['notificationLevel', options.notificationLevel],
+        ['status', options.status],
+        ['eventType', options.eventType],
+        ['platform', options.platform],
+        ['sourceType', options.sourceType],
+        ['authorityLevel', options.authorityLevel],
+        ['freshnessStatus', options.freshnessStatus],
+        ['minHeat', options.minHeat],
+        ['maxHeat', options.maxHeat],
+        ['seenAfter', options.seenAfter],
+        ['seenBefore', options.seenBefore],
+        ['sort', options.sort],
+        ['direction', options.direction],
+      ]),
+    );
     if (!response.ok) throw new Error('热点列表加载失败');
     const data = (await response.json()) as unknown;
     if (!isEventsResponse(data)) throw new Error('热点列表加载失败');
@@ -304,9 +399,20 @@ export async function updateKeywordEnabled(id: string, enabled: boolean): Promis
   }
 }
 
-export async function fetchSources(): Promise<SourceConfig[]> {
+export async function fetchSources(options: SourceQueryOptions = {}): Promise<SourceConfig[]> {
   try {
-    const response = await fetch('/api/sources');
+    const response = await fetch(
+      withQuery('/api/sources', [
+        ['q', options.q],
+        ['platform', options.platform],
+        ['type', options.type],
+        ['authorityLevel', options.authorityLevel],
+        ['enabled', options.enabled],
+        ['health', options.health],
+        ['sort', options.sort],
+        ['direction', options.direction],
+      ]),
+    );
     if (!response.ok) throw new Error('来源加载失败');
     const data = (await response.json()) as unknown;
     if (!isSourcesResponse(data)) throw new Error('来源加载失败');
@@ -370,9 +476,21 @@ export async function triggerScan(sourceId?: string): Promise<void> {
   }
 }
 
-export async function fetchScanRuns(): Promise<ScanRun[]> {
+export async function fetchScanRuns(options: ScanRunQueryOptions = {}): Promise<ScanRun[]> {
   try {
-    const response = await fetch('/api/scans');
+    const response = await fetch(
+      withQuery('/api/scans', [
+        ['q', options.q],
+        ['status', options.status],
+        ['startedAfter', options.startedAfter],
+        ['startedBefore', options.startedBefore],
+        ['minCandidateCount', options.minCandidateCount],
+        ['minEventCount', options.minEventCount],
+        ['minNotificationCount', options.minNotificationCount],
+        ['sort', options.sort],
+        ['direction', options.direction],
+      ]),
+    );
     if (!response.ok) throw new Error('扫描记录加载失败');
     const data = (await response.json()) as unknown;
     if (!isScanRunsResponse(data)) throw new Error('扫描记录加载失败');
@@ -382,12 +500,31 @@ export async function fetchScanRuns(): Promise<ScanRun[]> {
   }
 }
 
-export async function fetchArticles(query = ''): Promise<SearchArticle[]> {
+export async function fetchArticles(
+  queryOrOptions: string | ArticleQueryOptions = '',
+): Promise<SearchArticle[]> {
   try {
-    const trimmedQuery = query.trim();
-    const path = trimmedQuery
-      ? `/api/articles?q=${encodeURIComponent(trimmedQuery)}`
-      : '/api/articles';
+    const options =
+      typeof queryOrOptions === 'string'
+        ? { q: queryOrOptions }
+        : queryOrOptions;
+    const path = withQuery('/api/articles', [
+      ['q', options.q],
+      ['platform', options.platform],
+      ['sourceType', options.sourceType],
+      ['authorityLevel', options.authorityLevel],
+      ['freshnessStatus', options.freshnessStatus],
+      ['sourceId', options.sourceId],
+      ['minScore', options.minScore],
+      ['maxScore', options.maxScore],
+      ['collectedAfter', options.collectedAfter],
+      ['collectedBefore', options.collectedBefore],
+      ['publishedAfter', options.publishedAfter],
+      ['publishedBefore', options.publishedBefore],
+      ['hasPublishedAt', options.hasPublishedAt],
+      ['sort', options.sort],
+      ['direction', options.direction],
+    ]);
     const response = await fetch(path);
     if (!response.ok) throw new Error('文章加载失败');
     const data = (await response.json()) as unknown;

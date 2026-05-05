@@ -1,4 +1,10 @@
-import type { RawCandidate, SearchArticle } from '../../shared/types.js';
+import type {
+  FreshnessStatus,
+  RawCandidate,
+  SearchArticle,
+  SourceAuthorityLevel,
+  SourcePlatform,
+} from '../../shared/types.js';
 import { canonicalizeUrl } from '../analysis/dedupe.js';
 import { evaluateCandidateFreshness } from '../collector/freshness.js';
 import { createId, type AppDatabase } from './database.js';
@@ -50,8 +56,77 @@ interface RawCandidateRow {
   raw_json: string;
 }
 
+export type ArticleListSort =
+  | 'collected'
+  | 'published'
+  | 'score'
+  | 'authority'
+  | 'freshness'
+  | 'platform';
+
+export interface ArticleListOptions {
+  query?: string;
+  platform?: SourcePlatform[];
+  sourceType?: Array<'official' | 'community' | 'search'>;
+  authorityLevel?: SourceAuthorityLevel[];
+  freshnessStatus?: FreshnessStatus[];
+  sourceId?: string;
+  minScore?: number;
+  maxScore?: number;
+  collectedAfter?: string;
+  collectedBefore?: string;
+  publishedAfter?: string;
+  publishedBefore?: string;
+  hasPublishedAt?: boolean;
+  sort?: ArticleListSort;
+  direction?: 'asc' | 'desc';
+  limit?: number;
+}
+
 function escapeLikeTerm(value: string): string {
   return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+function addInFilter(
+  where: string[],
+  params: Record<string, unknown>,
+  expression: string,
+  values: readonly string[] | undefined,
+  prefix: string,
+): void {
+  if (!values?.length) {
+    return;
+  }
+
+  const placeholders = values.map((value, index) => {
+    const key = `${prefix}${index}`;
+    params[key] = value;
+    return `@${key}`;
+  });
+  where.push(`${expression} IN (${placeholders.join(', ')})`);
+}
+
+function articleSortExpression(sort: ArticleListSort | undefined): string {
+  if (sort === 'published') return "COALESCE(raw_items.published_at, '')";
+  if (sort === 'score') return 'raw_items.score';
+  if (sort === 'platform') return 'raw_items.platform';
+  if (sort === 'authority') {
+    return `CASE raw_items.authority_level
+      WHEN 'official' THEN 3
+      WHEN 'trusted' THEN 2
+      ELSE 1
+    END`;
+  }
+  if (sort === 'freshness') {
+    return `CASE raw_items.freshness_status
+      WHEN 'fresh' THEN 4
+      WHEN 'late' THEN 3
+      WHEN 'unknown' THEN 2
+      ELSE 1
+    END`;
+  }
+
+  return 'raw_items.collected_at';
 }
 
 function parseJsonObject(value: string | null): Record<string, unknown> {
@@ -266,41 +341,7 @@ export function createRawItemsRepository(db: AppDatabase) {
       }),
   );
 
-  const listAllRawItems = db.prepare(
-    `SELECT
-      raw_items.id,
-      raw_items.source_id,
-      sources.name AS source_name,
-      raw_items.topic_id,
-      raw_items.source_type,
-      raw_items.platform,
-      raw_items.authority_level,
-      raw_items.external_id,
-      raw_items.engagement_json,
-      raw_items.dedupe_key,
-      raw_items.content_fingerprint,
-      raw_items.published_at_precision,
-      raw_items.freshness_status,
-      raw_items.url,
-      raw_items.title,
-      substr(raw_items.content, 1, 600) AS content_excerpt,
-      json_extract(raw_items.raw_json, '$.content') AS raw_summary,
-      raw_items.published_at,
-      raw_items.collected_at,
-      raw_items.score,
-      json_extract(raw_items.raw_json, '$.keywordValue') AS keyword_value
-    FROM raw_items
-    LEFT JOIN sources ON sources.id = raw_items.source_id
-    WHERE raw_items.platform <> 'x'
-      OR (
-        json_extract(raw_items.raw_json, '$.keywordValue') IS NOT NULL
-        AND instr(lower(raw_items.content), lower(json_extract(raw_items.raw_json, '$.keywordValue'))) > 0
-      )
-    ORDER BY raw_items.collected_at DESC, raw_items.id DESC`,
-  );
-
-  const searchRawItems = db.prepare(
-    `SELECT
+  const rawItemListSelect = `SELECT
       raw_items.id,
       raw_items.source_id,
       sources.name AS source_name,
@@ -325,20 +366,12 @@ export function createRawItemsRepository(db: AppDatabase) {
     FROM raw_items
     LEFT JOIN sources ON sources.id = raw_items.source_id
     WHERE (
-        raw_items.platform <> 'x'
-        OR (
-          json_extract(raw_items.raw_json, '$.keywordValue') IS NOT NULL
-          AND instr(lower(raw_items.content), lower(json_extract(raw_items.raw_json, '$.keywordValue'))) > 0
-        )
+      raw_items.platform <> 'x'
+      OR (
+        json_extract(raw_items.raw_json, '$.keywordValue') IS NOT NULL
+        AND instr(lower(raw_items.content), lower(json_extract(raw_items.raw_json, '$.keywordValue'))) > 0
       )
-      AND (
-        raw_items.title LIKE @query ESCAPE '\\'
-        OR raw_items.content LIKE @query ESCAPE '\\'
-        OR raw_items.url LIKE @query ESCAPE '\\'
-        OR raw_items.raw_json LIKE @query ESCAPE '\\'
-      )
-    ORDER BY raw_items.collected_at DESC, raw_items.id DESC`,
-  );
+    )`;
   const getRawItemById = db.prepare(
     `SELECT
       id,
@@ -374,11 +407,91 @@ export function createRawItemsRepository(db: AppDatabase) {
       return saveManyInTransaction(candidates);
     },
 
-    list(options: { query?: string } = {}): SearchArticle[] {
+    list(options: ArticleListOptions = {}): SearchArticle[] {
+      const where: string[] = [];
+      const params: Record<string, unknown> = {
+        limit: Math.max(1, Math.floor(options.limit ?? 100)),
+      };
       const query = options.query?.trim();
-      const rows = query
-        ? searchRawItems.all({ query: `%${escapeLikeTerm(query)}%` })
-        : listAllRawItems.all();
+
+      if (query) {
+        params.query = `%${escapeLikeTerm(query)}%`;
+        where.push(
+          `(raw_items.title LIKE @query ESCAPE '\\'
+            OR raw_items.content LIKE @query ESCAPE '\\'
+            OR raw_items.url LIKE @query ESCAPE '\\'
+            OR raw_items.raw_json LIKE @query ESCAPE '\\')`,
+        );
+      }
+
+      addInFilter(where, params, 'raw_items.platform', options.platform, 'platform');
+      addInFilter(where, params, 'raw_items.source_type', options.sourceType, 'sourceType');
+      addInFilter(
+        where,
+        params,
+        'raw_items.authority_level',
+        options.authorityLevel,
+        'authorityLevel',
+      );
+      addInFilter(
+        where,
+        params,
+        'raw_items.freshness_status',
+        options.freshnessStatus,
+        'freshnessStatus',
+      );
+
+      if (options.sourceId?.trim()) {
+        params.sourceId = options.sourceId.trim();
+        where.push('raw_items.source_id = @sourceId');
+      }
+
+      if (options.minScore !== undefined) {
+        params.minScore = options.minScore;
+        where.push('raw_items.score >= @minScore');
+      }
+
+      if (options.maxScore !== undefined) {
+        params.maxScore = options.maxScore;
+        where.push('raw_items.score <= @maxScore');
+      }
+
+      if (options.collectedAfter) {
+        params.collectedAfter = options.collectedAfter;
+        where.push('raw_items.collected_at >= @collectedAfter');
+      }
+
+      if (options.collectedBefore) {
+        params.collectedBefore = options.collectedBefore;
+        where.push('raw_items.collected_at <= @collectedBefore');
+      }
+
+      if (options.publishedAfter) {
+        params.publishedAfter = options.publishedAfter;
+        where.push('raw_items.published_at >= @publishedAfter');
+      }
+
+      if (options.publishedBefore) {
+        params.publishedBefore = options.publishedBefore;
+        where.push('raw_items.published_at <= @publishedBefore');
+      }
+
+      if (options.hasPublishedAt === true) {
+        where.push('raw_items.published_at IS NOT NULL');
+      } else if (options.hasPublishedAt === false) {
+        where.push('raw_items.published_at IS NULL');
+      }
+
+      const whereSql = where.length > 0 ? ` AND ${where.join(' AND ')}` : '';
+      const direction = options.direction === 'asc' ? 'ASC' : 'DESC';
+      const rows = db.prepare(
+        `${rawItemListSelect}
+        ${whereSql}
+        ORDER BY ${articleSortExpression(options.sort)} ${direction},
+          raw_items.collected_at DESC,
+          raw_items.id DESC
+        LIMIT @limit`,
+      ).all(params);
 
       return (rows as RawItemRow[]).map(toSearchArticle);
     },

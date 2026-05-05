@@ -37,7 +37,7 @@ export function StatusPanel({
       .at(-1) ?? '尚未成功扫描';
 
   return (
-    <aside className="status-panel" aria-label="扫描状态">
+    <aside className="status-panel" aria-label="雷达扫描状态">
       <div className="status-panel__header">
         <span className="status-panel__kicker">
           <Radar aria-hidden="true" size={16} />

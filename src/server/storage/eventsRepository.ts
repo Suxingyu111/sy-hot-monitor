@@ -4,7 +4,10 @@ import type {
   EventStatus,
   HotEvent,
   NotificationLevel,
+  SourceAuthorityLevel,
+  SourcePlatform,
   SpoofRisk,
+  FreshnessStatus,
 } from '../../shared/types.js';
 import { createId, nowIso, type AppDatabase } from './database.js';
 
@@ -55,6 +58,35 @@ interface EventEvidenceRow {
   created_at: string;
 }
 
+export type EventListSort =
+  | 'newest'
+  | 'updated'
+  | 'heat'
+  | 'confidence'
+  | 'risk'
+  | 'notification'
+  | 'evidence';
+
+export interface EventListOptions {
+  limit: number;
+  query?: string;
+  confidence?: Confidence[];
+  spoofRisk?: SpoofRisk[];
+  notificationLevel?: NotificationLevel[];
+  status?: EventStatus[];
+  eventType?: string;
+  minHeat?: number;
+  maxHeat?: number;
+  platform?: SourcePlatform[];
+  sourceType?: Array<'official' | 'community' | 'search'>;
+  authorityLevel?: SourceAuthorityLevel[];
+  freshnessStatus?: FreshnessStatus[];
+  seenAfter?: string;
+  seenBefore?: string;
+  sort?: EventListSort;
+  direction?: 'asc' | 'desc';
+}
+
 function mapEvidence(row: EventEvidenceRow): EventEvidence {
   return {
     id: row.id,
@@ -84,6 +116,61 @@ function mapEvent(row: EventRow, evidence: EventEvidence[]): HotEvent {
     analysisJson: JSON.parse(row.analysis_json) as Record<string, unknown>,
     evidence,
   };
+}
+
+function escapeLikeTerm(value: string): string {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+function addInFilter(
+  where: string[],
+  params: Record<string, unknown>,
+  expression: string,
+  values: readonly string[] | undefined,
+  prefix: string,
+): void {
+  if (!values?.length) {
+    return;
+  }
+
+  const placeholders = values.map((value, index) => {
+    const key = `${prefix}${index}`;
+    params[key] = value;
+    return `@${key}`;
+  });
+  where.push(`${expression} IN (${placeholders.join(', ')})`);
+}
+
+function eventSortExpression(sort: EventListSort | undefined): string {
+  if (sort === 'updated') return 'events.last_seen_at';
+  if (sort === 'heat') return 'events.heat_score';
+  if (sort === 'confidence') {
+    return `CASE events.confidence
+      WHEN 'high' THEN 3
+      WHEN 'medium' THEN 2
+      ELSE 1
+    END`;
+  }
+  if (sort === 'risk') {
+    return `CASE events.spoof_risk
+      WHEN 'low' THEN 3
+      WHEN 'medium' THEN 2
+      ELSE 1
+    END`;
+  }
+  if (sort === 'notification') {
+    return `CASE events.notification_level
+      WHEN 'immediate' THEN 3
+      WHEN 'digest' THEN 2
+      ELSE 1
+    END`;
+  }
+  if (sort === 'evidence') {
+    return `(SELECT COUNT(*) FROM event_evidence
+      WHERE event_evidence.event_id = events.id)`;
+  }
+
+  return 'events.first_seen_at';
 }
 
 export function createEventsRepository(db: AppDatabase) {
@@ -214,14 +301,111 @@ export function createEventsRepository(db: AppDatabase) {
       return event;
     },
 
-    list({ limit }: { limit: number }): HotEvent[] {
+    list(options: EventListOptions): HotEvent[] {
+      const where: string[] = [];
+      const params: Record<string, unknown> = { limit: options.limit };
+
+      if (options.query) {
+        params.query = `%${escapeLikeTerm(options.query)}%`;
+        where.push(
+          `(events.title LIKE @query ESCAPE '\\'
+            OR events.summary LIKE @query ESCAPE '\\'
+            OR events.event_type LIKE @query ESCAPE '\\'
+            OR EXISTS (
+              SELECT 1 FROM event_evidence
+              WHERE event_evidence.event_id = events.id
+                AND (
+                  event_evidence.title LIKE @query ESCAPE '\\'
+                  OR event_evidence.reason LIKE @query ESCAPE '\\'
+                  OR event_evidence.url LIKE @query ESCAPE '\\'
+                )
+            ))`,
+        );
+      }
+
+      addInFilter(where, params, 'events.confidence', options.confidence, 'confidence');
+      addInFilter(where, params, 'events.spoof_risk', options.spoofRisk, 'spoofRisk');
+      addInFilter(
+        where,
+        params,
+        'events.notification_level',
+        options.notificationLevel,
+        'notificationLevel',
+      );
+      addInFilter(where, params, 'events.status', options.status, 'status');
+
+      if (options.eventType?.trim()) {
+        params.eventType = options.eventType.trim();
+        where.push('events.event_type = @eventType');
+      }
+
+      if (options.minHeat !== undefined) {
+        params.minHeat = options.minHeat;
+        where.push('events.heat_score >= @minHeat');
+      }
+
+      if (options.maxHeat !== undefined) {
+        params.maxHeat = options.maxHeat;
+        where.push('events.heat_score <= @maxHeat');
+      }
+
+      if (options.seenAfter) {
+        params.seenAfter = options.seenAfter;
+        where.push('events.first_seen_at >= @seenAfter');
+      }
+
+      if (options.seenBefore) {
+        params.seenBefore = options.seenBefore;
+        where.push('events.first_seen_at <= @seenBefore');
+      }
+
+      const evidenceFilters: string[] = [];
+      addInFilter(evidenceFilters, params, 'raw_items.platform', options.platform, 'platform');
+      addInFilter(
+        evidenceFilters,
+        params,
+        'raw_items.source_type',
+        options.sourceType,
+        'sourceType',
+      );
+      addInFilter(
+        evidenceFilters,
+        params,
+        'raw_items.authority_level',
+        options.authorityLevel,
+        'authorityLevel',
+      );
+      addInFilter(
+        evidenceFilters,
+        params,
+        'raw_items.freshness_status',
+        options.freshnessStatus,
+        'freshnessStatus',
+      );
+
+      if (evidenceFilters.length > 0) {
+        where.push(
+          `EXISTS (
+            SELECT 1 FROM event_evidence
+            JOIN raw_items ON raw_items.id = event_evidence.raw_item_id
+            WHERE event_evidence.event_id = events.id
+              AND ${evidenceFilters.join(' AND ')}
+          )`,
+        );
+      }
+
+      const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+      const direction = options.direction === 'asc' ? 'ASC' : 'DESC';
       const rows = db
         .prepare(
-          `SELECT id FROM events
-          ORDER BY first_seen_at DESC, id DESC
+          `SELECT events.id FROM events
+          ${whereSql}
+          ORDER BY ${eventSortExpression(options.sort)} ${direction},
+            events.first_seen_at DESC,
+            events.id DESC
           LIMIT @limit`,
         )
-        .all({ limit }) as Pick<EventRow, 'id'>[];
+        .all(params) as Pick<EventRow, 'id'>[];
 
       return rows
         .map((row) => getById(row.id))

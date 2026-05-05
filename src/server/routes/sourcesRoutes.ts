@@ -2,7 +2,18 @@ import { Router } from 'express';
 import type { SourceConfig } from '../../shared/types.js';
 import { isRssFeedUrlBasicallySafe } from '../security/safeUrl.js';
 import type { AppDatabase } from '../storage/database.js';
-import { createSourcesRepository } from '../storage/sourcesRepository.js';
+import {
+  createSourcesRepository,
+  type SourceHealthFilter,
+  type SourceListSort,
+} from '../storage/sourcesRepository.js';
+import {
+  parseBooleanQuery,
+  parseCsvEnum,
+  parseDirection,
+  parseQueryText,
+  parseSort,
+} from './queryParsing.js';
 import {
   parseEnum,
   parsePositiveInteger,
@@ -34,6 +45,20 @@ const sourcePlatforms = [
   'bilibili',
   'weibo_hot',
 ] as const satisfies readonly SourceConfig['platform'][];
+const sourceHealthFilters = [
+  'error',
+  'healthy',
+  'never_success',
+] as const satisfies readonly SourceHealthFilter[];
+const sourceSorts = [
+  'created',
+  'name',
+  'platform',
+  'scanInterval',
+  'lastSuccess',
+  'errorCount',
+  'enabled',
+] as const satisfies readonly SourceListSort[];
 
 function optionalJsonObject(value: unknown): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
@@ -63,8 +88,21 @@ export function createSourcesRoutes(db: AppDatabase) {
   const router = Router();
   const sources = createSourcesRepository(db);
 
-  router.get('/', (_req, res) => {
-    res.json(sources.list());
+  router.get('/', (req, res) => {
+    res.json(
+      sources.list({
+        query: parseQueryText(req.query.q),
+        platform: parseCsvEnum(req.query.platform, sourcePlatforms),
+        type: parseCsvEnum(req.query.type, sourceTypes),
+        authorityLevel: parseCsvEnum(req.query.authorityLevel, authorityLevels),
+        enabled: parseBooleanQuery(req.query.enabled),
+        health: parseCsvEnum(req.query.health, sourceHealthFilters)?.[0],
+        sort: parseSort(req.query.sort, sourceSorts, 'created'),
+        direction: req.query.direction === undefined
+          ? undefined
+          : parseDirection(req.query.direction),
+      }),
+    );
   });
 
   router.post('/', (req, res) => {

@@ -148,6 +148,91 @@ describe('articles API', () => {
     }
   });
 
+  it('filters articles by platform and freshness then sorts by score', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItems = createRawItemsRepository(db);
+      rawItems.saveMany([
+        candidate({
+          title: 'Low score RSS story',
+          url: 'https://openai.com/news/low-score',
+          platform: 'rss',
+          authorityLevel: 'official',
+          freshnessStatus: 'fresh',
+          score: 0.4,
+        }),
+        candidate({
+          title: 'High score RSS story',
+          url: 'https://openai.com/news/high-score',
+          platform: 'rss',
+          authorityLevel: 'official',
+          freshnessStatus: 'fresh',
+          score: 0.95,
+        }),
+        candidate({
+          title: 'High score HN story',
+          url: 'https://news.ycombinator.com/item?id=1',
+          platform: 'hacker_news',
+          authorityLevel: 'community',
+          freshnessStatus: 'fresh',
+          score: 0.99,
+        }),
+      ]);
+
+      const response = await request(createApp({ db }))
+        .get('/api/articles')
+        .query({
+          platform: 'rss',
+          freshnessStatus: 'fresh',
+          minScore: '0.5',
+          sort: 'score',
+          direction: 'desc',
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.items.map((item: { title: string }) => item.title)).toEqual([
+        'High score RSS story',
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('filters articles by collected time range', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItems = createRawItemsRepository(db);
+      rawItems.saveMany([
+        candidate({
+          title: 'Older item',
+          url: 'https://example.com/older',
+          collectedAt: '2026-05-03T07:00:00.000Z',
+        }),
+        candidate({
+          title: 'Newer item',
+          url: 'https://example.com/newer',
+          collectedAt: '2026-05-03T10:00:00.000Z',
+        }),
+      ]);
+
+      const response = await request(createApp({ db }))
+        .get('/api/articles')
+        .query({
+          collectedAfter: '2026-05-03T09:00:00.000Z',
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.items).toHaveLength(1);
+      expect(response.body.items[0]).toMatchObject({ title: 'Newer item' });
+    } finally {
+      db.close();
+    }
+  });
+
   it('does not expose the removed summary report endpoint', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

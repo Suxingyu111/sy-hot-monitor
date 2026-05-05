@@ -152,13 +152,14 @@ function appFetchMock({
   sources?: SourceConfig[];
 } = {}) {
   return vi.fn((url: string, init?: RequestInit) => {
-    if (url === '/api/events') return Promise.resolve(eventResponse(events));
+    if (url.startsWith('/api/events')) return Promise.resolve(eventResponse(events));
     if (url === '/api/keywords') return Promise.resolve(keywordResponse(keywords));
-    if (url === '/api/sources') return Promise.resolve(sourcesResponse(sources));
+    if (url.startsWith('/api/sources')) return Promise.resolve(sourcesResponse(sources));
     if (url === '/api/scans' && init?.method === 'POST') return Promise.resolve({ ok: true });
-    if (url === '/api/scans') return Promise.resolve(scanRunsResponse(scanRuns));
+    if (url.startsWith('/api/scans')) return Promise.resolve(scanRunsResponse(scanRuns));
     if (url === '/api/articles') return Promise.resolve(articlesResponse(articles));
     if (url === '/api/articles?q=Claude') return Promise.resolve(articlesResponse(searchedArticles));
+    if (url.startsWith('/api/articles')) return Promise.resolve(articlesResponse(articles));
     throw new Error(`Unexpected URL: ${url}`);
   });
 }
@@ -329,6 +330,91 @@ describe('App', () => {
 
     await screen.findByText('Claude Code adds terminal agents');
     expect(fetchMock).toHaveBeenCalledWith('/api/articles?q=Claude');
+  });
+
+  it('applies sorting and filters across dashboard panels', async () => {
+    const fetchMock = appFetchMock({
+      keywords: [keyword],
+      scanRuns: [scanRun],
+      articles: [article],
+      sources: [
+        source,
+        {
+          ...source,
+          id: 'source_2',
+          name: 'RSS',
+          platform: 'rss',
+          errorCount: 2,
+          lastErrorMessage: 'RSS timeout',
+        },
+      ],
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    await screen.findByText('等待第一次扫描');
+
+    fireEvent.change(screen.getByLabelText('筛选热点'), {
+      target: { value: 'Gemini' },
+    });
+    fireEvent.change(screen.getByLabelText('热点排序'), {
+      target: { value: 'heat' },
+    });
+    fireEvent.change(screen.getByLabelText('热点可信度'), {
+      target: { value: 'high' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '应用热点筛选' }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/events?q=Gemini&confidence=high&sort=heat&direction=desc',
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '搜索文章' }));
+    fireEvent.change(screen.getByLabelText('文章平台'), {
+      target: { value: 'rss' },
+    });
+    fireEvent.change(screen.getByLabelText('文章排序'), {
+      target: { value: 'score' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '应用文章筛选' }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/articles?platform=rss&sort=score&direction=desc',
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '扫描记录' }));
+    fireEvent.change(screen.getByLabelText('扫描状态'), {
+      target: { value: 'failed' },
+    });
+    fireEvent.change(screen.getByLabelText('扫描排序'), {
+      target: { value: 'candidateCount' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '应用扫描筛选' }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/scans?status=failed&sort=candidateCount&direction=desc',
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+    fireEvent.change(screen.getByLabelText('来源健康筛选'), {
+      target: { value: 'error' },
+    });
+    fireEvent.change(screen.getByLabelText('来源排序'), {
+      target: { value: 'errorCount' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '应用来源筛选' }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/sources?health=error&sort=errorCount&direction=desc',
+      ),
+    );
   });
 
   it('toggles source collection from settings', async () => {

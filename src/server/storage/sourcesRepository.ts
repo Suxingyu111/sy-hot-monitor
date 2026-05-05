@@ -26,6 +26,27 @@ export interface UpdateSourceInput {
   enabled?: boolean;
 }
 
+export type SourceHealthFilter = 'error' | 'healthy' | 'never_success';
+export type SourceListSort =
+  | 'created'
+  | 'name'
+  | 'platform'
+  | 'scanInterval'
+  | 'lastSuccess'
+  | 'errorCount'
+  | 'enabled';
+
+export interface SourceListOptions {
+  query?: string;
+  platform?: SourcePlatform[];
+  type?: SourceConfig['type'][];
+  authorityLevel?: SourceConfig['authorityLevel'][];
+  enabled?: boolean;
+  health?: SourceHealthFilter;
+  sort?: SourceListSort;
+  direction?: 'asc' | 'desc';
+}
+
 interface SourceRow {
   id: string;
   name: string;
@@ -79,6 +100,39 @@ function minutesElapsed(lastScannedAt: string | undefined, now: string): number 
 function normalizeScanIntervalMinutes(value: number | undefined): number {
   const normalized = Number.isFinite(value) && value && value > 0 ? value : 60;
   return Math.max(minSourceScanIntervalMinutes, normalized);
+}
+
+function escapeLikeTerm(value: string): string {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+function addInFilter(
+  where: string[],
+  params: Record<string, unknown>,
+  expression: string,
+  values: readonly string[] | undefined,
+  prefix: string,
+): void {
+  if (!values?.length) {
+    return;
+  }
+
+  const placeholders = values.map((value, index) => {
+    const key = `${prefix}${index}`;
+    params[key] = value;
+    return `@${key}`;
+  });
+  where.push(`${expression} IN (${placeholders.join(', ')})`);
+}
+
+function sourceSortExpression(sort: SourceListSort | undefined): string {
+  if (sort === 'name') return 'name';
+  if (sort === 'platform') return 'platform';
+  if (sort === 'scanInterval') return 'scan_interval_minutes';
+  if (sort === 'lastSuccess') return "COALESCE(last_success_at, '')";
+  if (sort === 'errorCount') return 'error_count';
+  if (sort === 'enabled') return 'enabled';
+  return 'created_at';
 }
 
 function mapSource(row: SourceRow): SourceConfig {
@@ -205,10 +259,55 @@ export function createSourcesRepository(db: AppDatabase) {
       return source;
     },
 
-    list(): SourceConfig[] {
+    list(options: SourceListOptions = {}): SourceConfig[] {
+      const where: string[] = [];
+      const params: Record<string, unknown> = {};
+
+      if (options.query?.trim()) {
+        params.query = `%${escapeLikeTerm(options.query.trim())}%`;
+        where.push(
+          `(name LIKE @query ESCAPE '\\'
+            OR platform LIKE @query ESCAPE '\\'
+            OR type LIKE @query ESCAPE '\\'
+            OR url LIKE @query ESCAPE '\\'
+            OR last_error_message LIKE @query ESCAPE '\\')`,
+        );
+      }
+
+      addInFilter(where, params, 'platform', options.platform, 'platform');
+      addInFilter(where, params, 'type', options.type, 'type');
+      addInFilter(
+        where,
+        params,
+        'authority_level',
+        options.authorityLevel,
+        'authorityLevel',
+      );
+
+      if (options.enabled !== undefined) {
+        params.enabled = fromBoolean(options.enabled);
+        where.push('enabled = @enabled');
+      }
+
+      if (options.health === 'error') {
+        where.push('error_count > 0');
+      } else if (options.health === 'healthy') {
+        where.push('enabled = 1 AND error_count = 0 AND last_success_at IS NOT NULL');
+      } else if (options.health === 'never_success') {
+        where.push('last_success_at IS NULL');
+      }
+
+      const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+      const direction = options.direction
+        ? options.direction === 'asc' ? 'ASC' : 'DESC'
+        : 'ASC';
       const rows = db
-        .prepare('SELECT * FROM sources ORDER BY created_at ASC, rowid ASC')
-        .all() as SourceRow[];
+        .prepare(
+          `SELECT * FROM sources
+          ${whereSql}
+          ORDER BY ${sourceSortExpression(options.sort)} ${direction}, rowid ASC`,
+        )
+        .all(params) as SourceRow[];
 
       return rows.map(mapSource);
     },

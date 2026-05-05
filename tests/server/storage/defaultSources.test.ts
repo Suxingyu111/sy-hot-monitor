@@ -18,7 +18,6 @@ describe('default sources seeding', () => {
 
       expect(sources.map((source) => source.name)).toEqual([
         'OpenAI Blog RSS',
-        'Anthropic News RSS',
         'Google DeepMind Blog RSS',
         'Hugging Face Blog RSS',
         'GitHub AI Watchlist',
@@ -33,14 +32,12 @@ describe('default sources seeding', () => {
         'Bing News RSS Search',
         'Google News RSS Search',
         'arXiv AI Search',
-        'SearXNG Meta Search',
         'DuckDuckGo Lite Backfill',
         'Sogou Weixin Articles',
         'Bilibili AI Videos',
         'Weibo Hot Search',
       ]);
       expect(sources.map((source) => source.platform)).toEqual([
-        'rss',
         'rss',
         'rss',
         'rss',
@@ -56,7 +53,6 @@ describe('default sources seeding', () => {
         'search_rss',
         'search_rss',
         'search_rss',
-        'searxng',
         'duckduckgo_lite',
         'sogou_weixin',
         'bilibili',
@@ -66,16 +62,6 @@ describe('default sources seeding', () => {
       const openAiSource = sources.find((source) => source.name === 'OpenAI Blog RSS');
       expect(openAiSource?.url).toBe('https://openai.com/news/rss.xml');
       expect(openAiSource?.configJson.feedUrl).toBe('https://openai.com/news/rss.xml');
-
-      const anthropicSource = sources.find((source) => source.name === 'Anthropic News RSS');
-      expect(anthropicSource).toMatchObject({
-        enabled: false,
-        url: 'https://www.anthropic.com/news',
-      });
-      expect(anthropicSource?.configJson).toMatchObject({
-        feedUnavailable: true,
-        sourcePage: 'https://www.anthropic.com/news',
-      });
 
       const deepMindSource = sources.find((source) => source.name === 'Google DeepMind Blog RSS');
       expect(deepMindSource?.url).toBe('https://deepmind.google/blog/rss.xml');
@@ -321,12 +307,6 @@ describe('default sources seeding', () => {
           'https://export.arxiv.org/api/query?search_query={query}&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending',
       });
 
-      const searxngSource = sources.find((source) => source.name === 'SearXNG Meta Search');
-      expect(searxngSource).toMatchObject({
-        platform: 'searxng',
-        enabled: false,
-      });
-
       const duckDuckGoSource = sources.find((source) => source.name === 'DuckDuckGo Lite Backfill');
       expect(duckDuckGoSource).toMatchObject({
         platform: 'duckduckgo_lite',
@@ -361,7 +341,7 @@ describe('default sources seeding', () => {
 
       seedDefaultSources(db);
 
-      expect(createSourcesRepository(db).list()).toHaveLength(21);
+      expect(createSourcesRepository(db).list()).toHaveLength(19);
     } finally {
       db.close();
     }
@@ -404,7 +384,7 @@ describe('default sources seeding', () => {
       expect(seededSources.some((source) => source.name === 'Custom Private Feed')).toBe(true);
       expect(seededSources.some((source) => source.name === 'Bing News RSS Search')).toBe(true);
       expect(seededSources.some((source) => source.name === 'Weibo Hot Search')).toBe(true);
-      expect(seededSources).toHaveLength(22);
+      expect(seededSources).toHaveLength(20);
     } finally {
       db.close();
     }

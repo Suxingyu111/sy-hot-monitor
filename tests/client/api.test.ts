@@ -99,6 +99,27 @@ describe('client api', () => {
     await expect(fetchEvents()).resolves.toBe(items);
   });
 
+  it('encodes event sorting and filters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({ items: [] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchEvents({
+      q: 'Gemini',
+      confidence: 'high',
+      platform: 'rss',
+      minHeat: 70,
+      sort: 'heat',
+      direction: 'desc',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/events?q=Gemini&confidence=high&platform=rss&minHeat=70&sort=heat&direction=desc',
+    );
+  });
+
   it('wraps event HTTP failures with a Chinese error', async () => {
     vi.stubGlobal(
       'fetch',
@@ -206,6 +227,25 @@ describe('client api', () => {
     await expect(fetchScanRuns()).resolves.toBe(items);
   });
 
+  it('encodes scan run sorting and filters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({ items: [] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchScanRuns({
+      q: 'timeout',
+      status: 'failed',
+      sort: 'candidateCount',
+      direction: 'desc',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/scans?q=timeout&status=failed&sort=candidateCount&direction=desc',
+    );
+  });
+
   it('wraps scan run HTTP failures with a Chinese error', async () => {
     vi.stubGlobal(
       'fetch',
@@ -251,6 +291,27 @@ describe('client api', () => {
     await fetchArticles('OpenAI model update');
 
     expect(fetchMock).toHaveBeenCalledWith('/api/articles?q=OpenAI%20model%20update');
+  });
+
+  it('encodes article sorting and filters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({ items: [] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchArticles({
+      q: 'Claude',
+      platform: 'hacker_news',
+      freshnessStatus: 'fresh',
+      minScore: 0.5,
+      sort: 'score',
+      direction: 'desc',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/articles?q=Claude&platform=hacker_news&freshnessStatus=fresh&minScore=0.5&sort=score&direction=desc',
+    );
   });
 
   it('wraps article HTTP failures with a Chinese error', async () => {
@@ -494,6 +555,26 @@ describe('client api', () => {
     );
 
     await expect(fetchSources()).resolves.toBe(sources);
+  });
+
+  it('encodes source health sorting and filters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue([]),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchSources({
+      enabled: true,
+      health: 'error',
+      platform: 'rss',
+      sort: 'errorCount',
+      direction: 'desc',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/sources?platform=rss&enabled=true&health=error&sort=errorCount&direction=desc',
+    );
   });
 
   it('rejects malformed source arrays with a Chinese error', async () => {

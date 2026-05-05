@@ -8,12 +8,14 @@ import {
   Tag,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { ArticleQueryOptions } from '../api';
 import type { SearchArticle } from '../../shared/types';
 
 interface ArticlesPanelProps {
   articles: SearchArticle[];
   query: string;
-  onSearch: (query: string) => void | Promise<void>;
+  filters?: ArticleQueryOptions;
+  onSearch: (filters: ArticleQueryOptions) => void | Promise<void>;
 }
 
 function isSafeArticleUrl(url: string) {
@@ -33,14 +35,23 @@ function getArticleHost(url: string) {
   }
 }
 
-export function ArticlesPanel({ articles, query, onSearch }: ArticlesPanelProps) {
-  const [searchValue, setSearchValue] = useState(query);
+export function ArticlesPanel({
+  articles,
+  filters = {},
+  query,
+  onSearch,
+}: ArticlesPanelProps) {
+  const [searchValue, setSearchValue] = useState(filters.q ?? query);
+  const [platform, setPlatform] = useState(filters.platform?.toString() ?? '');
+  const [sort, setSort] = useState(filters.sort ?? '');
   const [searching, setSearching] = useState(false);
   const searchInFlightRef = useRef(false);
 
   useEffect(() => {
-    setSearchValue(query);
-  }, [query]);
+    setSearchValue(filters.q ?? query);
+    setPlatform(filters.platform?.toString() ?? '');
+    setSort(filters.sort ?? '');
+  }, [filters, query]);
 
   async function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -49,7 +60,12 @@ export function ArticlesPanel({ articles, query, onSearch }: ArticlesPanelProps)
     searchInFlightRef.current = true;
     setSearching(true);
     try {
-      await onSearch(searchValue.trim());
+      await onSearch({
+        q: searchValue.trim() || undefined,
+        platform: platform ? platform as ArticleQueryOptions['platform'] : undefined,
+        sort: sort ? sort as ArticleQueryOptions['sort'] : undefined,
+        direction: sort ? 'desc' : undefined,
+      });
     } finally {
       searchInFlightRef.current = false;
       setSearching(false);
@@ -82,6 +98,48 @@ export function ArticlesPanel({ articles, query, onSearch }: ArticlesPanelProps)
           <button className="console-button" disabled={searching} type="submit">
             <Search aria-hidden="true" size={17} />
             搜索
+          </button>
+        </div>
+        <div className="filter-toolbar filter-toolbar--inline">
+          <label className="filter-field" htmlFor="article-filter-platform">
+            <span>文章平台</span>
+            <select
+              className="deck-select"
+              id="article-filter-platform"
+              onChange={(event) => setPlatform(event.target.value)}
+              value={platform}
+            >
+              <option value="">全部平台</option>
+              <option value="rss">RSS</option>
+              <option value="github">GitHub</option>
+              <option value="hacker_news">Hacker News</option>
+              <option value="tavily">Tavily</option>
+              <option value="search_rss">搜索 RSS</option>
+              <option value="x">X/Twitter</option>
+              <option value="bilibili">Bilibili</option>
+              <option value="weibo_hot">微博热搜</option>
+            </select>
+          </label>
+          <label className="filter-field" htmlFor="article-filter-sort">
+            <span>文章排序</span>
+            <select
+              className="deck-select"
+              id="article-filter-sort"
+              onChange={(event) => setSort(event.target.value)}
+              value={sort}
+            >
+              <option value="">默认排序</option>
+              <option value="collected">最新采集</option>
+              <option value="published">最新发布</option>
+              <option value="score">分数最高</option>
+              <option value="authority">权威优先</option>
+              <option value="freshness">新鲜度优先</option>
+              <option value="platform">平台名称</option>
+            </select>
+          </label>
+          <button className="console-button" disabled={searching} type="submit">
+            <Search aria-hidden="true" size={17} />
+            应用文章筛选
           </button>
         </div>
       </form>

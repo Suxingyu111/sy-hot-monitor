@@ -758,6 +758,23 @@ p {
   padding: var(--space-xl);
 }
 
+.feed-panel.empty-state {
+  display: grid;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+}
+
+.empty-state__content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 240px;
+  gap: var(--space-md);
+  padding: var(--space-xl);
+}
+
 .empty-state__marker {
   display: grid;
   flex: 0 0 54px;
@@ -1054,7 +1071,65 @@ p {
 }
 
 .deck-select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid rgba(109, 246, 194, 0.28);
+  border-radius: var(--radius-panel);
+  background: rgba(8, 9, 6, 0.74);
+  color: var(--color-on-primary);
+  padding: 10px 36px 10px 12px;
+  line-height: 1.35;
   color-scheme: dark;
+  transition: background 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.deck-select:hover:not(:disabled) {
+  border-color: rgba(109, 246, 194, 0.52);
+}
+
+.filter-toolbar {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)) auto;
+  align-items: end;
+  min-width: 0;
+  gap: 10px;
+  border-bottom: 1px solid rgba(43, 51, 39, 0.86);
+  background:
+    linear-gradient(90deg, rgba(109, 246, 194, 0.08), transparent 46%),
+    rgba(9, 12, 8, 0.74);
+  padding: 14px;
+}
+
+.filter-toolbar--inline {
+  margin-top: var(--space-sm);
+  border: 1px solid rgba(43, 51, 39, 0.72);
+  border-radius: var(--radius-panel);
+  background: rgba(8, 9, 6, 0.42);
+  padding: 12px;
+}
+
+.filter-field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.filter-field span {
+  min-width: 0;
+  color: var(--color-muted);
+  font-family: "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-transform: uppercase;
+}
+
+.filter-toolbar__button {
+  align-self: end;
 }
 
 .console-button {
@@ -1593,6 +1668,17 @@ p {
     padding: var(--space-lg);
   }
 
+  .feed-panel.empty-state {
+    padding: 0;
+  }
+
+  .empty-state__content {
+    align-items: flex-start;
+    flex-direction: column;
+    min-height: 220px;
+    padding: var(--space-lg);
+  }
+
   .deck-tabs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1603,6 +1689,14 @@ p {
 
   .control-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .filter-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .filter-toolbar__button {
+    width: 100%;
   }
 
   .console-button {

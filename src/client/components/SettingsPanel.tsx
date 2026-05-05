@@ -1,5 +1,6 @@
 import { KeyRound, Plus, RadioTower, SlidersHorizontal, TriangleAlert } from 'lucide-react';
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { SourceQueryOptions } from '../api';
 import type { Keyword, SourceConfig } from '../../shared/types';
 
 interface SettingsPanelProps {
@@ -8,6 +9,8 @@ interface SettingsPanelProps {
   onCreateKeyword: (value: string) => void | Promise<void>;
   onToggleKeyword: (id: string, enabled: boolean) => void | Promise<void>;
   onToggleSource?: (id: string, enabled: boolean) => void | Promise<void>;
+  sourceFilters?: SourceQueryOptions;
+  onApplySourceFilters?: (filters: SourceQueryOptions) => void | Promise<void>;
 }
 
 export function SettingsPanel({
@@ -16,13 +19,28 @@ export function SettingsPanel({
   onCreateKeyword,
   onToggleKeyword,
   onToggleSource = () => undefined,
+  sourceFilters = {},
+  onApplySourceFilters = () => undefined,
 }: SettingsPanelProps) {
   const [keyword, setKeyword] = useState('');
   const [creatingKeyword, setCreatingKeyword] = useState(false);
   const [updatingSourceIds, setUpdatingSourceIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [sourceHealth, setSourceHealth] = useState(sourceFilters.health ?? '');
+  const [sourceSort, setSourceSort] = useState<SourceQueryOptions['sort']>(
+    sourceFilters.sort ?? 'created',
+  );
+  const [sourcePlatform, setSourcePlatform] = useState(
+    sourceFilters.platform?.toString() ?? '',
+  );
   const keywordSubmitInFlightRef = useRef(false);
+
+  useEffect(() => {
+    setSourceHealth(sourceFilters.health ?? '');
+    setSourceSort(sourceFilters.sort ?? 'created');
+    setSourcePlatform(sourceFilters.platform?.toString() ?? '');
+  }, [sourceFilters]);
 
   async function handleCreateKeyword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -55,6 +73,16 @@ export function SettingsPanel({
         return next;
       });
     }
+  }
+
+  function handleSourceFilterSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void onApplySourceFilters({
+      health: sourceHealth ? sourceHealth as SourceQueryOptions['health'] : undefined,
+      platform: sourcePlatform ? sourcePlatform as SourceQueryOptions['platform'] : undefined,
+      sort: sourceSort,
+      direction: 'desc',
+    });
   }
 
   function sourceStatusText(source: SourceConfig): string {
@@ -131,6 +159,61 @@ export function SettingsPanel({
             <RadioTower aria-hidden="true" size={18} />
             <span>来源健康</span>
           </div>
+          <form className="filter-toolbar filter-toolbar--inline" onSubmit={handleSourceFilterSubmit}>
+            <label className="filter-field" htmlFor="source-filter-health">
+              <span>来源健康筛选</span>
+              <select
+                className="deck-select"
+                id="source-filter-health"
+                onChange={(event) => setSourceHealth(event.target.value)}
+                value={sourceHealth}
+              >
+                <option value="">全部健康状态</option>
+                <option value="error">异常来源</option>
+                <option value="healthy">健康来源</option>
+                <option value="never_success">尚未成功</option>
+              </select>
+            </label>
+            <label className="filter-field" htmlFor="source-filter-platform">
+              <span>来源平台</span>
+              <select
+                className="deck-select"
+                id="source-filter-platform"
+                onChange={(event) => setSourcePlatform(event.target.value)}
+                value={sourcePlatform}
+              >
+                <option value="">全部平台</option>
+                <option value="rss">RSS</option>
+                <option value="github">GitHub</option>
+                <option value="hacker_news">Hacker News</option>
+                <option value="tavily">Tavily</option>
+                <option value="search_rss">搜索 RSS</option>
+                <option value="x">X/Twitter</option>
+                <option value="bilibili">Bilibili</option>
+                <option value="weibo_hot">微博热搜</option>
+              </select>
+            </label>
+            <label className="filter-field" htmlFor="source-filter-sort">
+              <span>来源排序</span>
+              <select
+                className="deck-select"
+                id="source-filter-sort"
+                onChange={(event) => setSourceSort(event.target.value as SourceQueryOptions['sort'])}
+                value={sourceSort}
+              >
+                <option value="created">创建时间</option>
+                <option value="name">名称</option>
+                <option value="platform">平台</option>
+                <option value="lastSuccess">最近成功</option>
+                <option value="errorCount">错误次数</option>
+                <option value="enabled">启用状态</option>
+              </select>
+            </label>
+            <button className="console-button filter-toolbar__button" type="submit">
+              <SlidersHorizontal aria-hidden="true" size={16} />
+              应用来源筛选
+            </button>
+          </form>
           {sources.length > 0 ? (
             <ul className="source-list">
               {sources.map((source) => (
