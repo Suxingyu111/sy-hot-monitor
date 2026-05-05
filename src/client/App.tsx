@@ -6,6 +6,7 @@ import {
   KeyRound,
   Newspaper,
   RadioTower,
+  RotateCw,
   ScanSearch,
   Settings,
 } from 'lucide-react';
@@ -25,7 +26,13 @@ import { EventFeed } from './components/EventFeed';
 import { ScanRunsPanel } from './components/ScanRunsPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { StatusPanel } from './components/StatusPanel';
-import { BackgroundBeams, Spotlight } from './components/ui/aceternity';
+import {
+  BackgroundBeams,
+  BentoGrid,
+  BentoGridItem,
+  MovingBorderButton,
+  Spotlight,
+} from './components/ui/aceternity';
 import type {
   ArticleQueryOptions,
   EventQueryOptions,
@@ -370,15 +377,32 @@ export function App() {
             盯住模型发布、AI 编程工具和可信来源，把值得第一时间分享的信号推到眼前。
           </p>
         </div>
-        <div className="deck-status" aria-label="雷达状态">
-          <span className="deck-status__dot" aria-hidden="true" />
-          <span>{scanning ? 'SCAN ACTIVE' : 'WATCHING'}</span>
+        <div className="deck-header__actions">
+          <div className="deck-status" aria-label="雷达状态">
+            <span className="deck-status__dot" aria-hidden="true" />
+            <span>{scanning ? 'SCAN ACTIVE' : 'WATCHING'}</span>
+          </div>
+          <MovingBorderButton
+            aria-label={scanning ? '快速扫描进行中' : '快速扫描热点'}
+            className="deck-scan-button"
+            disabled={scanning}
+            duration={1800}
+            onClick={handleScan}
+            type="button"
+          >
+            <RotateCw
+              aria-hidden="true"
+              className={scanning ? 'icon-spin' : undefined}
+              size={18}
+            />
+            {scanning ? '扫描中' : '快速扫描'}
+          </MovingBorderButton>
         </div>
       </header>
 
-      <section className="signal-snapshot" aria-label="信号概览">
+      <BentoGrid className="signal-snapshot" aria-label="信号概览">
         {snapshot.map(({ detail, Icon, id, label, value }) => (
-          <article className={`snapshot-card snapshot-card--${id}`} key={id}>
+          <BentoGridItem className={`snapshot-card snapshot-card--${id}`} key={id}>
             <span className="snapshot-card__icon" aria-hidden="true">
               <Icon size={18} />
             </span>
@@ -387,9 +411,9 @@ export function App() {
               <strong>{value}</strong>
               <span className="snapshot-card__detail">{detail}</span>
             </div>
-          </article>
+          </BentoGridItem>
         ))}
-      </section>
+      </BentoGrid>
 
       <nav className="deck-tabs" aria-label="Signal Deck sections">
         {deckTabs.map(({ id, label, Icon }) => (

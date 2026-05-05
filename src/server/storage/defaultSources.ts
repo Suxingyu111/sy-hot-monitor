@@ -108,7 +108,7 @@ const xTrustedNetworkAccounts = [
   {
     handle: 'karpathy',
     tier: 'trusted',
-    domains: ['karpathy.ai', 'github.io'],
+    domains: ['karpathy.ai'],
   },
   {
     handle: 'TechCrunch',
@@ -321,25 +321,6 @@ const xSources: CreateSourceInput[] = [
 const defaultSources: CreateSourceInput[] = [
   ...rssSources,
   {
-    name: 'GitHub AI Watchlist',
-    type: 'community',
-    platform: 'github',
-    url: 'github://watchlist',
-    authorityLevel: 'community',
-    scanIntervalMinutes: 60,
-    configJson: {
-      windowHours: realtimeWindowHours,
-      repos: [],
-      exampleRepos: [
-        'openai/openai-python',
-        'anthropics/anthropic-sdk-typescript',
-        'huggingface/transformers',
-      ],
-      eventTypes: ['ReleaseEvent', 'WatchEvent', 'ForkEvent', 'PushEvent'],
-    },
-    enabled: true,
-  },
-  {
     name: 'Hacker News AI',
     type: 'community',
     platform: 'hacker_news',
@@ -350,54 +331,6 @@ const defaultSources: CreateSourceInput[] = [
       windowHours: realtimeWindowHours,
       lists: ['newstories', 'topstories'],
       maxItems: 30,
-    },
-    enabled: true,
-  },
-  {
-    name: 'Tavily AI News',
-    type: 'search',
-    platform: 'tavily',
-    url: 'tavily://ai-news',
-    authorityLevel: 'trusted',
-    scanIntervalMinutes: 60,
-    configJson: {
-      windowHours: realtimeWindowHours,
-      topic: 'news',
-      searchDepth: 'basic',
-      maxResults: 10,
-      includeDomains: [],
-      excludeDomains: [],
-      queryTemplates: [
-        '"{keyword}" latest AI news',
-        '"{keyword}" announcement',
-        '"{keyword}" release',
-        '"{keyword}" launch',
-        '"{keyword}" benchmark',
-      ],
-    },
-    enabled: true,
-  },
-  {
-    name: 'Tavily 24h Backfill',
-    type: 'search',
-    platform: 'tavily',
-    url: 'tavily://ai-news/backfill',
-    authorityLevel: 'trusted',
-    scanIntervalMinutes: 360,
-    configJson: {
-      windowHours: 48,
-      backfillMode: 'delayed_evidence',
-      topic: 'news',
-      searchDepth: 'advanced',
-      maxResults: 10,
-      includeDomains: [],
-      excludeDomains: [],
-      queryTemplates: [
-        '"{keyword}" AI news past 24 hours',
-        '"{keyword}" product announcement',
-        '"{keyword}" research release',
-        '"{keyword}" GitHub release',
-      ],
     },
     enabled: true,
   },
@@ -551,6 +484,7 @@ function shouldUpgradeExistingDefaultSource(
   return (
     source.name === existing.name &&
     (
+      hasRetiredGitHubDomain(existing.configJson) ||
       existing.configJson.windowHours !== realtimeWindowHours ||
       existing.configJson.maxResults !== source.configJson?.maxResults ||
       existing.configJson.pages !== source.configJson?.pages ||
@@ -563,6 +497,22 @@ function shouldUpgradeExistingDefaultSource(
       existing.configJson.keywordAliases !== undefined
     )
   );
+}
+
+function hasRetiredGitHubDomain(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return value.trim().toLowerCase() === 'github.io';
+  }
+
+  if (Array.isArray(value)) {
+    return value.some(hasRetiredGitHubDomain);
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.values(value).some(hasRetiredGitHubDomain);
+  }
+
+  return false;
 }
 
 export function seedDefaultSources(db: AppDatabase): void {

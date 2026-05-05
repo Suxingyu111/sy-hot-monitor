@@ -14,10 +14,14 @@ const ADVANCED_SEARCH_PATH = '/twitter/tweet/advanced_search';
 const MAX_RESULTS_DEFAULT = 10;
 const MAX_RESULTS_LIMIT = 100;
 const MAX_PAGES_LIMIT = 5;
+const defaultTwitterApiTimeoutMs = 20_000;
+const defaultTwitterApiMaxAttempts = 3;
+const twitterApiRetryBaseDelayMs = 750;
 
 interface XCollectorDeps {
   apiKey?: string;
   requestJson?: (params: Record<string, string>) => Promise<unknown>;
+  requestTimeoutMs?: number;
 }
 
 interface XConfiguredCollectorDeps {
@@ -1174,43 +1178,95 @@ function redactToken(message: string, apiKey?: string): string {
   return redactedMessage;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status >= 500;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function defaultRequestJson(
   params: Record<string, string>,
   apiKey: string | undefined,
+  timeoutMs = defaultTwitterApiTimeoutMs,
 ): Promise<unknown> {
   const url = new URL(`${TWITTERAPI_IO_BASE_URL}${ADVANCED_SEARCH_PATH}`);
   for (const [key, value] of Object.entries(params)) {
     url.searchParams.set(key, value);
   }
 
-  let response: Response;
+  let lastError: Error | undefined;
 
-  try {
-    response = await fetch(url.toString(), {
-      headers: {
-        Accept: 'application/json',
-        ...(apiKey ? { 'X-API-Key': apiKey } : {}),
-      },
-    });
-  } catch (error) {
-    throw new Error(
-      `TwitterAPI.io request failed for ${ADVANCED_SEARCH_PATH}: ${redactToken(errorMessage(error), apiKey)}`,
-    );
+  for (let attempt = 1; attempt <= defaultTwitterApiMaxAttempts; attempt += 1) {
+    let response: Response;
+
+    try {
+      response = await fetchWithTimeout(
+        url.toString(),
+        {
+          headers: {
+            Accept: 'application/json',
+            ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+          },
+        },
+        timeoutMs,
+      );
+    } catch (error) {
+      lastError = new Error(
+        `TwitterAPI.io request failed for ${ADVANCED_SEARCH_PATH}: ${redactToken(errorMessage(error), apiKey)}`,
+      );
+      if (attempt < defaultTwitterApiMaxAttempts) {
+        await sleep(twitterApiRetryBaseDelayMs * attempt);
+        continue;
+      }
+      throw lastError;
+    }
+
+    if (!response.ok) {
+      lastError = new Error(
+        `TwitterAPI.io request failed for ${ADVANCED_SEARCH_PATH}: ${response.status} ${redactToken(response.statusText, apiKey)}`.trim(),
+      );
+      if (attempt < defaultTwitterApiMaxAttempts && isRetryableStatus(response.status)) {
+        await sleep(twitterApiRetryBaseDelayMs * attempt);
+        continue;
+      }
+      throw lastError;
+    }
+
+    try {
+      return await response.json();
+    } catch (error) {
+      lastError = new Error(
+        `TwitterAPI.io response JSON parse failed for ${ADVANCED_SEARCH_PATH}: ${redactToken(errorMessage(error), apiKey)}`,
+      );
+      if (attempt < defaultTwitterApiMaxAttempts) {
+        await sleep(twitterApiRetryBaseDelayMs * attempt);
+        continue;
+      }
+      throw lastError;
+    }
   }
 
-  if (!response.ok) {
-    throw new Error(
-      `TwitterAPI.io request failed for ${ADVANCED_SEARCH_PATH}: ${response.status} ${redactToken(response.statusText, apiKey)}`.trim(),
-    );
-  }
-
-  try {
-    return await response.json();
-  } catch (error) {
-    throw new Error(
-      `TwitterAPI.io response JSON parse failed for ${ADVANCED_SEARCH_PATH}: ${redactToken(errorMessage(error), apiKey)}`,
-    );
-  }
+  throw lastError ?? new Error(`TwitterAPI.io request failed for ${ADVANCED_SEARCH_PATH}`);
 }
 
 async function collectQuery(
@@ -1275,7 +1331,7 @@ function createFailingXCollector(errorMessage: string): SourceCollector {
 
 export function createXCollector(deps: XCollectorDeps = {}): SourceCollector {
   const requestJson = deps.requestJson ?? ((params: Record<string, string>) =>
-    defaultRequestJson(params, deps.apiKey));
+    defaultRequestJson(params, deps.apiKey, deps.requestTimeoutMs));
 
   return {
     platform: 'x',
@@ -1298,8 +1354,23 @@ export function createXCollector(deps: XCollectorDeps = {}): SourceCollector {
         };
       }
 
+      const queryErrors: string[] = [];
+      let successfulQueries = 0;
       for (const query of queries) {
-        items.push(...await collectQuery(input, query, requestJson));
+        try {
+          items.push(...await collectQuery(input, query, requestJson));
+          successfulQueries += 1;
+        } catch (error) {
+          queryErrors.push(errorMessage(error));
+        }
+      }
+
+      if (successfulQueries === 0 && queryErrors.length > 0) {
+        if (queryErrors.length === 1) {
+          throw new Error(queryErrors[0]);
+        }
+
+        throw new Error(`TwitterAPI.io 所有查询失败: ${queryErrors.slice(0, 3).join('；')}`);
       }
 
       return {

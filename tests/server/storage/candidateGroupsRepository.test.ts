@@ -7,12 +7,12 @@ import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRe
 function rawCandidate(overrides: {
   url: string;
   title: string;
-  platform?: 'tavily' | 'x' | 'rss';
+  platform?: 'x' | 'rss' | 'search_rss';
   score?: number;
 }) {
   return {
     sourceType: 'search' as const,
-    platform: overrides.platform ?? 'tavily',
+    platform: overrides.platform ?? 'search_rss',
     authorityLevel: 'trusted' as const,
     url: overrides.url,
     title: overrides.title,
@@ -64,7 +64,7 @@ describe('candidate groups repository', () => {
         title: 'OpenAI ships a new model',
         status: 'pending',
         rawItemIds: [firstRawItem.id, secondRawItem.id],
-        sourcePlatforms: ['tavily', 'x'],
+        sourcePlatforms: ['search_rss', 'x'],
         analysisAttempts: 0,
       });
 

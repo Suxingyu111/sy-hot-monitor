@@ -1,6 +1,7 @@
 import { Activity, CircleAlert, Database, MailCheck, ScanLine } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ScanRunQueryOptions } from '../api';
+import { SignalSelect, type SignalSelectOption } from './ui/SignalSelect';
 
 export interface ScanRunItem {
   id: string;
@@ -18,7 +19,25 @@ interface ScanRunsPanelProps {
   onApplyFilters?: (filters: ScanRunQueryOptions) => void | Promise<void>;
 }
 
+type ScanRunSort = NonNullable<ScanRunQueryOptions['sort']>;
+
 const maxVisibleErrorLength = 160;
+
+const scanStatusOptions: SignalSelectOption[] = [
+  { value: '', label: '全部状态', tone: 'muted' },
+  { value: 'success', label: '成功', tone: 'green', hint: '已产出结果' },
+  { value: 'failed', label: '失败', tone: 'red', hint: '需要排查来源' },
+  { value: 'running', label: '运行中', tone: 'cyan', hint: '正在扫描' },
+];
+
+const scanSortOptions: SignalSelectOption[] = [
+  { value: 'started', label: '最新扫描', tone: 'cyan' },
+  { value: 'finished', label: '最近完成', tone: 'green' },
+  { value: 'candidateCount', label: '候选最多', tone: 'amber' },
+  { value: 'eventCount', label: '事件最多', tone: 'hot' },
+  { value: 'notificationCount', label: '通知最多', tone: 'violet' },
+  { value: 'status', label: '状态', tone: 'muted' },
+];
 
 function formatErrorMessage(errorMessage: string): string {
   if (errorMessage.length <= maxVisibleErrorLength) {
@@ -34,9 +53,7 @@ export function ScanRunsPanel({
   runs,
 }: ScanRunsPanelProps) {
   const [status, setStatus] = useState(filters.status?.toString() ?? '');
-  const [sort, setSort] = useState<ScanRunQueryOptions['sort']>(
-    filters.sort ?? 'started',
-  );
+  const [sort, setSort] = useState<ScanRunSort>(filters.sort ?? 'started');
 
   useEffect(() => {
     setStatus(filters.status?.toString() ?? '');
@@ -63,36 +80,20 @@ export function ScanRunsPanel({
       </div>
 
       <form className="filter-toolbar" onSubmit={handleFilterSubmit}>
-        <label className="filter-field" htmlFor="scan-filter-status">
-          <span>扫描状态</span>
-          <select
-            className="deck-select"
-            id="scan-filter-status"
-            onChange={(event) => setStatus(event.target.value)}
-            value={status}
-          >
-            <option value="">全部状态</option>
-            <option value="success">成功</option>
-            <option value="failed">失败</option>
-            <option value="running">运行中</option>
-          </select>
-        </label>
-        <label className="filter-field" htmlFor="scan-filter-sort">
-          <span>扫描排序</span>
-          <select
-            className="deck-select"
-            id="scan-filter-sort"
-            onChange={(event) => setSort(event.target.value as ScanRunQueryOptions['sort'])}
-            value={sort}
-          >
-            <option value="started">最新扫描</option>
-            <option value="finished">最近完成</option>
-            <option value="candidateCount">候选最多</option>
-            <option value="eventCount">事件最多</option>
-            <option value="notificationCount">通知最多</option>
-            <option value="status">状态</option>
-          </select>
-        </label>
+        <SignalSelect
+          id="scan-filter-status"
+          label="扫描状态"
+          onChange={setStatus}
+          options={scanStatusOptions}
+          value={status}
+        />
+        <SignalSelect
+          id="scan-filter-sort"
+          label="扫描排序"
+          onChange={(nextValue) => setSort(nextValue as ScanRunSort)}
+          options={scanSortOptions}
+          value={sort}
+        />
         <button className="console-button filter-toolbar__button" type="submit">
           <ScanLine aria-hidden="true" size={16} />
           应用扫描筛选

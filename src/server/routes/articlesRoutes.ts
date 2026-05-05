@@ -22,9 +22,7 @@ import {
 
 const sourcePlatforms = [
   'rss',
-  'github',
   'hacker_news',
-  'tavily',
   'x',
   'search_rss',
   'searxng',

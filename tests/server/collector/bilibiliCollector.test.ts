@@ -174,6 +174,77 @@ describe('Bilibili collector', () => {
     });
   });
 
+  it('falls back to the public all search endpoint when WBI search keeps returning vouchers', async () => {
+    const resetSession = vi.fn();
+    const requestJson = vi
+      .fn()
+      .mockResolvedValueOnce({
+        code: 0,
+        message: 'OK',
+        data: { v_voucher: 'voucher-id' },
+      })
+      .mockResolvedValueOnce({
+        code: 0,
+        message: 'OK',
+        data: { v_voucher: 'voucher-id' },
+      })
+      .mockResolvedValueOnce({
+        code: 0,
+        message: 'OK',
+        data: {
+          result: [
+            {
+              result_type: 'video',
+              data: [
+                {
+                  bvid: 'BVfallback',
+                  title: 'OpenAI <em class="keyword">Codex</em> 热点解读',
+                  description: 'Codex 更新视频',
+                  arcurl: 'http://www.bilibili.com/video/BVfallback',
+                  author: 'AI 科技',
+                  play: 1200,
+                  video_review: 8,
+                  favorites: 20,
+                  review: 6,
+                  pubdate: Date.parse('2026-05-04T00:30:00.000Z') / 1000,
+                  tag: 'OpenAI,Codex,AI',
+                },
+              ],
+            },
+          ],
+        },
+      });
+    const collector = createBilibiliCollector({
+      signParams: async (params) => params,
+      requestJson,
+      resetSession,
+    });
+
+    const result = await collector.collect({
+      source: source({ configJson: { order: 'pubdate', maxResults: 5 } }),
+      keyword: {
+        id: 'keyword_codex',
+        value: 'OpenAI Codex',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T01:00:00.000Z'),
+      recentHours: 24,
+    });
+
+    expect(resetSession).toHaveBeenCalledOnce();
+    expect(requestJson).toHaveBeenCalledTimes(3);
+    expect(requestJson.mock.calls[2]?.[0]).toContain('/search/all/v2');
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({
+      externalId: 'BVfallback',
+      title: 'OpenAI Codex 热点解读',
+      url: 'https://www.bilibili.com/video/BVfallback',
+    });
+  });
+
   it('drops videos published outside the realtime window', async () => {
     const requestJson = vi.fn().mockResolvedValue({
       code: 0,

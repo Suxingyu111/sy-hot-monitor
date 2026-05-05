@@ -17,12 +17,12 @@ import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRe
 import { createSourcesRepository } from '../../../src/server/storage/sourcesRepository';
 import { createTopicsRepository } from '../../../src/server/storage/topicsRepository';
 
-function createDueTavilySource(db: AppDatabase) {
+function createDueSearchSource(db: AppDatabase) {
   return createSourcesRepository(db).create({
-    name: 'Tavily',
+    name: 'Search RSS',
     type: 'search',
-    platform: 'tavily',
-    url: 'tavily://news',
+    platform: 'search_rss',
+    url: 'https://www.bing.com/news/search',
     authorityLevel: 'trusted',
     scanIntervalMinutes: 60,
     enabled: true,
@@ -181,10 +181,10 @@ describe('scan service', () => {
     try {
       const sources = createSourcesRepository(db);
       const source = sources.create({
-        name: 'Tavily',
+        name: 'Search RSS',
         type: 'search',
-        platform: 'tavily',
-        url: 'tavily://news',
+        platform: 'search_rss',
+        url: 'https://www.bing.com/news/search',
         authorityLevel: 'trusted',
         scanIntervalMinutes: 60,
         enabled: true,
@@ -229,10 +229,10 @@ describe('scan service', () => {
     try {
       const sources = createSourcesRepository(db);
       const firstSource = sources.create({
-        name: 'Tavily',
+        name: 'Search RSS',
         type: 'search',
-        platform: 'tavily',
-        url: 'tavily://news',
+        platform: 'search_rss',
+        url: 'https://www.bing.com/news/search',
         authorityLevel: 'trusted',
         scanIntervalMinutes: 60,
         enabled: true,
@@ -351,7 +351,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
-      const source = createDueTavilySource(db);
+      const source = createDueSearchSource(db);
       createKeywordsRepository(db).create({
         value: 'OpenAI',
         matchMode: 'semantic',
@@ -363,7 +363,7 @@ describe('scan service', () => {
           items: [
             {
               sourceType: 'search',
-              platform: 'tavily',
+              platform: 'search_rss',
               authorityLevel: 'trusted',
               url: 'https://example.com/late-openai',
               title: 'OpenAI released a model yesterday',
@@ -416,7 +416,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
-      createDueTavilySource(db);
+      createDueSearchSource(db);
       createKeywordsRepository(db).create({
         value: 'OpenAI',
         matchMode: 'semantic',
@@ -428,7 +428,7 @@ describe('scan service', () => {
           items: [
             {
               sourceType: 'search',
-              platform: 'tavily',
+              platform: 'search_rss',
               authorityLevel: 'trusted',
               url: 'https://example.com/stale-openai',
               title: 'Old OpenAI announcement',
@@ -916,10 +916,10 @@ describe('scan service', () => {
         enabled: true,
       });
       const working = sources.create({
-        name: 'Tavily',
+        name: 'Search RSS',
         type: 'search',
-        platform: 'tavily',
-        url: 'tavily://news',
+        platform: 'search_rss',
+        url: 'https://www.bing.com/news/search',
         authorityLevel: 'trusted',
         scanIntervalMinutes: 60,
         enabled: true,
@@ -1079,7 +1079,7 @@ describe('scan service', () => {
 
     try {
       const keywords = createKeywordsRepository(db);
-      const source = createDueTavilySource(db);
+      const source = createDueSearchSource(db);
       const enabledKeyword = keywords.create({
         value: 'Claude Code',
         matchMode: 'semantic',
@@ -1157,7 +1157,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
-      const source = createDueTavilySource(db);
+      const source = createDueSearchSource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',
@@ -1224,7 +1224,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
-      const source = createDueTavilySource(db);
+      const source = createDueSearchSource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',
@@ -1297,7 +1297,7 @@ describe('scan service', () => {
 
     try {
       vi.useFakeTimers();
-      createDueTavilySource(db);
+      createDueSearchSource(db);
 
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
@@ -1394,7 +1394,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
-      createDueTavilySource(db);
+      createDueSearchSource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',
@@ -1471,7 +1471,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
-      createDueTavilySource(db);
+      createDueSearchSource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',
@@ -1554,7 +1554,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
-      const source = createDueTavilySource(db);
+      const source = createDueSearchSource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',
@@ -1635,7 +1635,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
-      createDueTavilySource(db);
+      createDueSearchSource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 官方发布',
         description: 'official releases',
@@ -1813,7 +1813,7 @@ describe('scan service', () => {
     migrateDatabase(db);
 
     try {
-      createDueTavilySource(db);
+      createDueSearchSource(db);
       const topic = createTopicsRepository(db).create({
         name: 'AI 编程',
         description: 'coding tools',

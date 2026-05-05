@@ -90,9 +90,7 @@ function authorityLabel(value: string): string {
 function platformLabel(value: string): string {
   const labels: Record<string, string> = {
     rss: 'RSS',
-    github: 'GitHub',
     hacker_news: 'Hacker News',
-    tavily: 'Tavily',
     x: 'X',
     search_rss: '搜索 RSS',
     searxng: 'SearXNG',

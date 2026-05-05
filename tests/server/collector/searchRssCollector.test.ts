@@ -145,6 +145,87 @@ describe('search RSS collector', () => {
     });
   });
 
+  it('continues with later query templates when one search RSS request fails', async () => {
+    const fetchText = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('RSS feed request failed: 429 Unknown Error'))
+      .mockResolvedValueOnce(`<?xml version="1.0"?>
+      <rss version="2.0">
+        <channel>
+          <item>
+            <guid>bing-retry-1</guid>
+            <title>OpenAI Codex ships a scanner fix</title>
+            <link>https://example.com/scanner-fix</link>
+            <description>Scanner reliability update</description>
+            <pubDate>Mon, 04 May 2026 00:00:00 GMT</pubDate>
+          </item>
+        </channel>
+      </rss>`);
+    const collector = createSearchRssCollector({
+      fetchText,
+      resolveHostname: resolvePublicHost,
+    });
+
+    const result = await collector.collect({
+      source: source({
+        configJson: {
+          provider: 'bing_news',
+          urlTemplate: 'https://www.bing.com/news/search?q={query}&format=rss',
+          queryTemplates: ['"{keyword}" launch', '"{keyword}" release'],
+          maxResults: 10,
+        },
+      }),
+      keyword: {
+        id: 'keyword_codex',
+        value: 'OpenAI Codex',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T01:00:00.000Z'),
+      recentHours: 24,
+    });
+
+    expect(fetchText).toHaveBeenCalledTimes(2);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.externalId).toBe('bing-retry-1');
+    expect(result.nextCursor).toEqual({ lastQueryAt: '2026-05-04T01:00:00.000Z' });
+  });
+
+  it('throws when every search RSS query fails', async () => {
+    const fetchText = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('first request failed'))
+      .mockRejectedValueOnce(new Error('second request failed'));
+    const collector = createSearchRssCollector({
+      fetchText,
+      resolveHostname: resolvePublicHost,
+    });
+
+    await expect(
+      collector.collect({
+        source: source({
+          configJson: {
+            provider: 'bing_news',
+            urlTemplate: 'https://www.bing.com/news/search?q={query}&format=rss',
+            queryTemplates: ['"{keyword}" launch', '"{keyword}" release'],
+          },
+        }),
+        keyword: {
+          id: 'keyword_codex',
+          value: 'OpenAI Codex',
+          matchMode: 'semantic',
+          enabled: true,
+          createdAt: '',
+          updatedAt: '',
+        },
+        now: new Date('2026-05-04T01:00:00.000Z'),
+        recentHours: 24,
+      }),
+    ).rejects.toThrow('Search RSS 所有查询失败');
+  });
+
   it('returns no items and keeps cursor when no keyword is available', async () => {
     const fetchText = vi.fn();
     const collector = createSearchRssCollector({ fetchText });

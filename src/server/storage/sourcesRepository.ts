@@ -185,7 +185,7 @@ export function createSourcesRepository(db: AppDatabase) {
         id,
         name: input.name,
         type: input.type,
-        platform: input.platform ?? 'tavily',
+        platform: input.platform ?? 'rss',
         url: input.url,
         authorityLevel: input.authorityLevel,
         scanIntervalMinutes: normalizeScanIntervalMinutes(input.scanIntervalMinutes),

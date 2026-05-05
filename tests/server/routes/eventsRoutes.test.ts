@@ -41,7 +41,7 @@ function createEventInput(
 function rawCandidate(overrides: Partial<RawCandidate> = {}): RawCandidate {
   return {
     sourceType: 'search',
-    platform: 'tavily',
+    platform: 'search_rss',
     authorityLevel: 'trusted',
     url: 'https://example.com/model-update',
     title: 'OpenAI model update source',

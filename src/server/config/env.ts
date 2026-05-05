@@ -4,8 +4,6 @@ export interface ServerConfig {
   port: number;
   databasePath: string;
   scanIntervalMinutes: number;
-  tavily: { apiKey?: string };
-  github: { token?: string };
   x: { apiKey?: string };
   openRouter: {
     apiKey?: string;
@@ -23,8 +21,6 @@ export interface ServerConfig {
     mailTo?: string;
   };
   status: {
-    tavilyConfigured: boolean;
-    githubConfigured: boolean;
     xConfigured: boolean;
     openRouterConfigured: boolean;
     smtpConfigured: boolean;
@@ -77,8 +73,6 @@ function parseModels(raw: string | undefined): string[] {
 }
 
 export function getServerConfig(): ServerConfig {
-  const tavilyApiKey = optionalEnv('TAVILY_API_KEY');
-  const githubToken = optionalEnv('GITHUB_TOKEN');
   const xApiKey = optionalEnv('TWITTERAPI_IO_API_KEY') ?? optionalEnv('X_BEARER_TOKEN');
   const openRouterApiKey = optionalEnv('OPENROUTER_API_KEY');
   const smtpHost = optionalEnv('SMTP_HOST');
@@ -95,8 +89,6 @@ export function getServerConfig(): ServerConfig {
     scanIntervalMinutes: integerFromEnv('SCAN_INTERVAL_MINUTES', 120, '大于 0 的整数', {
       min: 1,
     }),
-    tavily: { apiKey: tavilyApiKey },
-    github: { token: githubToken },
     x: { apiKey: xApiKey },
     openRouter: {
       apiKey: openRouterApiKey,
@@ -114,8 +106,6 @@ export function getServerConfig(): ServerConfig {
       mailTo,
     },
     status: {
-      tavilyConfigured: Boolean(tavilyApiKey),
-      githubConfigured: Boolean(githubToken),
       xConfigured: Boolean(xApiKey),
       openRouterConfigured: Boolean(openRouterApiKey),
       smtpConfigured,

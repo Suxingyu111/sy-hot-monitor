@@ -3,14 +3,10 @@ import {
   createOpenRouterAnalyzer,
   createOpenRouterClient,
 } from './analysis/openRouterAnalyzer.js';
-import {
-  createConfiguredTavilyCollector,
-} from './collector/tavilyCollector.js';
 import { createBilibiliCollector } from './collector/bilibiliCollector.js';
 import { createConfiguredXCollector } from './collector/xCollector.js';
 import { createCollectorRegistry } from './collector/collectorRegistry.js';
 import { createDuckDuckGoLiteCollector } from './collector/duckDuckGoLiteCollector.js';
-import { createGitHubCollector } from './collector/githubCollector.js';
 import { createHackerNewsCollector } from './collector/hackerNewsCollector.js';
 import { createRssCollector } from './collector/rssCollector.js';
 import { createSearchRssCollector } from './collector/searchRssCollector.js';
@@ -43,16 +39,8 @@ import { createScanRunsRepository } from './storage/scanRunsRepository.js';
 loadDotenv();
 const config = getServerConfig();
 
-if (!config.status.tavilyConfigured) {
-  console.warn('TAVILY_API_KEY 未配置，仅 Tavily 来源会记录配置错误，RSS/GitHub/HN 仍可运行');
-}
-
 if (!config.status.openRouterConfigured) {
   console.warn('OPENROUTER_API_KEY 未配置，扫描会失败直到配置完成');
-}
-
-if (!config.status.githubConfigured) {
-  console.warn('GITHUB_TOKEN 未配置，GitHub 来源会使用未认证请求或受限于公共 API 限额');
 }
 
 if (!config.status.xConfigured) {
@@ -69,9 +57,7 @@ seedDefaultSources(db);
 createScanRunsRepository(db).failRunning('服务重启前扫描未完成');
 
 const rssCollector = createRssCollector();
-const githubCollector = createGitHubCollector({ token: config.github.token });
 const hackerNewsCollector = createHackerNewsCollector();
-const tavilyCollector = createConfiguredTavilyCollector(config.tavily.apiKey);
 const xCollector = createConfiguredXCollector(config.x.apiKey);
 const searchRssCollector = createSearchRssCollector();
 const searxngCollector = createSearxngCollector();
@@ -81,9 +67,7 @@ const bilibiliCollector = createBilibiliCollector();
 const weiboHotCollector = createWeiboHotCollector();
 const collectorRegistry = createCollectorRegistry([
   rssCollector,
-  githubCollector,
   hackerNewsCollector,
-  tavilyCollector,
   xCollector,
   searchRssCollector,
   searxngCollector,

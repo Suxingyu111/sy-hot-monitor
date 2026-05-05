@@ -77,4 +77,78 @@ describe('database migration', () => {
 
     db.close();
   });
+
+  it('removes retired Tavily and GitHub source data during migration', () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    db.exec(`
+      INSERT INTO sources (
+        id,
+        name,
+        type,
+        platform,
+        url,
+        authority_level,
+        scan_interval_minutes,
+        config_json,
+        cursor_json,
+        enabled,
+        created_at,
+        updated_at
+      ) VALUES
+        ('source_tavily', 'Retired Tavily', 'search', 'tavily', 'https://example.com/tavily', 'trusted', 60, '{}', '{}', 1, '2026-05-04T00:00:00.000Z', '2026-05-04T00:00:00.000Z'),
+        ('source_github', 'Retired GitHub', 'repository', 'github', 'https://example.com/github', 'community', 60, '{}', '{}', 1, '2026-05-04T00:00:00.000Z', '2026-05-04T00:00:00.000Z'),
+        ('source_rss', 'Active RSS', 'official', 'rss', 'https://example.com/rss.xml', 'official', 60, '{}', '{}', 1, '2026-05-04T00:00:00.000Z', '2026-05-04T00:00:00.000Z');
+
+      INSERT INTO raw_items (
+        id,
+        source_id,
+        source_type,
+        platform,
+        authority_level,
+        dedupe_key,
+        content_fingerprint,
+        url,
+        title,
+        content,
+        collected_at,
+        score,
+        raw_json
+      ) VALUES
+        ('raw_tavily', 'source_tavily', 'search', 'tavily', 'trusted', 'https://example.com/tavily', 'fp_tavily', 'https://example.com/tavily', 'Tavily old item', '', '2026-05-04T00:00:00.000Z', 0.5, '{}'),
+        ('raw_github', 'source_github', 'repository', 'github', 'community', 'https://example.com/github', 'fp_github', 'https://example.com/github', 'GitHub old item', '', '2026-05-04T00:00:00.000Z', 0.5, '{}'),
+        ('raw_rss', 'source_rss', 'official', 'rss', 'official', 'https://example.com/rss', 'fp_rss', 'https://example.com/rss', 'RSS item', '', '2026-05-04T00:00:00.000Z', 0.8, '{}');
+
+      INSERT INTO candidate_groups (
+        group_key,
+        title,
+        source_platforms,
+        source_types,
+        authority_levels,
+        keyword_values,
+        raw_item_ids,
+        created_at,
+        updated_at,
+        first_seen_at,
+        last_seen_at
+      ) VALUES
+        ('group_retired', 'Retired group', '["tavily","x"]', '["search"]', '["trusted"]', '[]', '["raw_tavily"]', '2026-05-04T00:00:00.000Z', '2026-05-04T00:00:00.000Z', '2026-05-04T00:00:00.000Z', '2026-05-04T00:00:00.000Z'),
+        ('group_active', 'Active group', '["rss"]', '["official"]', '["official"]', '[]', '["raw_rss"]', '2026-05-04T00:00:00.000Z', '2026-05-04T00:00:00.000Z', '2026-05-04T00:00:00.000Z', '2026-05-04T00:00:00.000Z');
+    `);
+
+    migrateDatabase(db);
+
+    expect(db.prepare('SELECT id FROM sources ORDER BY id').all()).toEqual([
+      { id: 'source_rss' },
+    ]);
+    expect(db.prepare('SELECT id FROM raw_items ORDER BY id').all()).toEqual([
+      { id: 'raw_rss' },
+    ]);
+    expect(db.prepare('SELECT group_key FROM candidate_groups ORDER BY group_key').all()).toEqual([
+      { group_key: 'group_active' },
+    ]);
+
+    db.close();
+  });
 });

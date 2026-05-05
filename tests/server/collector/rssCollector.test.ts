@@ -405,8 +405,16 @@ describe('rss collector', () => {
     ).rejects.toThrow(/RSS feed URL 不安全/);
 
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(fetchImpl).toHaveBeenCalledWith('https://example.com/feed.xml', {
-      redirect: 'manual',
-    });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'https://example.com/feed.xml',
+      expect.objectContaining({
+        redirect: 'manual',
+        headers: expect.objectContaining({
+          Accept: expect.stringContaining('application/rss+xml'),
+          'User-Agent': expect.stringContaining('sy-hot-monitor'),
+        }),
+        signal: expect.any(AbortSignal),
+      }),
+    );
   });
 });

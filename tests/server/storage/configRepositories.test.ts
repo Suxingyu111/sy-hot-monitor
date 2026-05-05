@@ -255,10 +255,10 @@ describe('configuration repositories', () => {
       enabled: true,
     });
     const fresh = sources.create({
-      name: 'Tavily',
+      name: 'Search RSS',
       type: 'search',
-      platform: 'tavily',
-      url: 'tavily://news',
+      platform: 'search_rss',
+      url: 'https://www.bing.com/news/search',
       authorityLevel: 'trusted',
       scanIntervalMinutes: 60,
       enabled: true,
@@ -328,7 +328,7 @@ describe('configuration repositories', () => {
     });
     keywords.create({
       topicId: otherTopic.id,
-      value: 'GitHub',
+      value: '开源发布',
       matchMode: 'exact',
       enabled: true,
     });
@@ -352,7 +352,7 @@ describe('configuration repositories', () => {
     expect(sources.listEnabled()).toEqual([enabledSource]);
     expect(keywords.listEnabled()).toEqual([
       enabledKeyword,
-      expect.objectContaining({ value: 'GitHub' }),
+      expect.objectContaining({ value: '开源发布' }),
     ]);
     expect(keywords.listEnabledByTopic(enabledTopic.id)).toEqual([
       enabledKeyword,

@@ -235,7 +235,6 @@ function selectCandidateGroupsForAnalysis(groups: CandidateGroupRecord[]): Candi
 
 const sourceOnlyPlatforms = new Set<SourcePlatform>([
   'rss',
-  'github',
   'hacker_news',
 ]);
 const alwaysSourceOnlyPlatforms = new Set<SourcePlatform>();

@@ -132,6 +132,36 @@ describe('hacker news collector', () => {
     expect(result.nextCursor).toEqual({ seen: ['5'] });
   });
 
+  it('skips item detail request failures instead of failing the whole source', async () => {
+    const requestJson = vi.fn(async (path: string) => {
+      if (path === '/newstories.json') {
+        return [11, 12];
+      }
+
+      if (path === '/item/11.json') {
+        throw new Error('Hacker News request failed for /item/11.json: fetch failed');
+      }
+
+      return {
+        id: 12,
+        type: 'story',
+        title: 'OpenAI launch discussion',
+        time: 1777852800,
+      };
+    });
+
+    const collector = createHackerNewsCollector({ requestJson });
+    const result = await collector.collect({
+      source: hackerNewsSource({ configJson: { maxItems: 2 } }),
+      keyword: { id: 'keyword_openai', value: 'OpenAI', matchMode: 'exact', enabled: true, createdAt: '', updatedAt: '' },
+      now: new Date('2026-05-04T00:05:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(result.items.map((item) => item.externalId)).toEqual(['12']);
+    expect(result.nextCursor).toEqual({ seen: ['12'] });
+  });
+
   it('keeps existing cursor entries and does not fetch item details for seen ids', async () => {
     const requestJson = vi
       .fn()

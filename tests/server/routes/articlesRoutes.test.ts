@@ -18,7 +18,7 @@ function candidate(overrides: Partial<RawCandidate> = {}): RawCandidate {
     publishedAt: '2026-05-03T07:30:00.000Z',
     collectedAt: '2026-05-03T08:00:00.000Z',
     score: 0.92,
-    rawJson: { provider: 'tavily', keywordValue: 'OpenAI' },
+    rawJson: { provider: 'search_rss', keywordValue: 'OpenAI' },
     ...overrides,
   };
 }
@@ -46,7 +46,7 @@ describe('articles API', () => {
           title: 'Newer AI tooling story',
           content: longContent,
           collectedAt: '2026-05-03T09:00:00.000Z',
-          rawJson: { provider: 'tavily', keywordValue: 'Claude Code' },
+          rawJson: { provider: 'search_rss', keywordValue: 'Claude Code' },
         }),
       ])[0];
 
@@ -121,13 +121,13 @@ describe('articles API', () => {
         candidate({
           title: 'OpenAI release notes',
           content: 'Model capability update',
-          rawJson: { provider: 'tavily', keywordValue: 'OpenAI' },
+          rawJson: { provider: 'search_rss', keywordValue: 'OpenAI' },
         }),
         candidate({
           url: 'https://anthropic.com/news/claude-code',
           title: 'Anthropic developer workflow',
           content: 'Agent terminal workflows',
-          rawJson: { provider: 'tavily', keywordValue: 'Claude Code' },
+          rawJson: { provider: 'search_rss', keywordValue: 'Claude Code' },
         }),
       ]);
 

@@ -34,9 +34,7 @@ const authorityLevels = [
 ] as const satisfies readonly SourceConfig['authorityLevel'][];
 const sourcePlatforms = [
   'rss',
-  'github',
   'hacker_news',
-  'tavily',
   'x',
   'search_rss',
   'searxng',
@@ -111,7 +109,7 @@ export function createSourcesRoutes(db: AppDatabase) {
     const rawType = requiredString(body.type);
     const url = requiredString(body.url);
     const rawAuthorityLevel = requiredString(body.authorityLevel);
-    const platform = parseEnum(body.platform, sourcePlatforms, 'tavily');
+    const platform = parseEnum(body.platform, sourcePlatforms, 'rss');
     const type = parseEnum(rawType, sourceTypes);
     const authorityLevel = parseEnum(rawAuthorityLevel, authorityLevels);
     const scanIntervalMinutes =

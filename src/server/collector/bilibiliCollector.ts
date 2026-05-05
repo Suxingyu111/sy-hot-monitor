@@ -52,6 +52,7 @@ interface BilibiliVideoResult {
 }
 
 const SEARCH_ENDPOINT = 'https://api.bilibili.com/x/web-interface/wbi/search/type';
+const FALLBACK_SEARCH_ENDPOINT = 'https://api.bilibili.com/x/web-interface/search/all/v2';
 const NAV_ENDPOINT = 'https://api.bilibili.com/x/web-interface/nav';
 const FINGER_ENDPOINT = 'https://api.bilibili.com/x/frontend/finger/spi';
 const BILIBILI_REFERER = 'https://www.bilibili.com/';
@@ -207,6 +208,13 @@ function urlWithParams(params: Record<string, string>): string {
   return url.toString();
 }
 
+function fallbackUrl(keyword: string, page: number): string {
+  const url = new URL(FALLBACK_SEARCH_ENDPOINT);
+  url.searchParams.set('keyword', keyword);
+  url.searchParams.set('page', String(page));
+  return url.toString();
+}
+
 function asResponse(value: unknown): BilibiliResponse {
   return isRecord(value) ? (value as BilibiliResponse) : {};
 }
@@ -224,6 +232,34 @@ function resultsFromResponse(response: BilibiliResponse): BilibiliVideoResult[] 
   }
 
   return Array.isArray(data.result) ? (data.result as BilibiliVideoResult[]) : [];
+}
+
+function resultsFromFallbackResponse(response: BilibiliResponse): BilibiliVideoResult[] {
+  if (numberValue(response.code) !== 0) {
+    throw new Error(
+      `Bilibili fallback search failed: ${String(response.code ?? 'unknown')} ${stringValue(response.message) ?? ''}`.trim(),
+    );
+  }
+
+  const data = isRecord(response.data) ? response.data : {};
+  if (stringValue(data.v_voucher)) {
+    throw new Error('Bilibili 返回风控 voucher，当前无 key 采集需要稍后重试或补充 buvid cookie');
+  }
+
+  const sections = Array.isArray(data.result) ? data.result : [];
+  const videos: BilibiliVideoResult[] = [];
+
+  for (const section of sections) {
+    if (!isRecord(section) || stringValue(section.result_type) !== 'video') {
+      continue;
+    }
+
+    if (Array.isArray(section.data)) {
+      videos.push(...(section.data as BilibiliVideoResult[]));
+    }
+  }
+
+  return videos;
 }
 
 function isVoucherError(error: unknown): boolean {
@@ -317,14 +353,39 @@ export function createBilibiliCollector(deps: BilibiliCollectorDeps = {}): Sourc
         try {
           results = resultsFromResponse(response);
         } catch (error) {
-          if (!resetSession || !isVoucherError(error)) {
+          if (!isVoucherError(error)) {
             throw error;
           }
 
-          await resetSession();
-          signed = await signParams(params);
-          response = asResponse(await requestJson(urlWithParams(signed)));
-          results = resultsFromResponse(response);
+          if (resetSession) {
+            await resetSession();
+            signed = await signParams(params);
+            response = asResponse(await requestJson(urlWithParams(signed)));
+
+            try {
+              results = resultsFromResponse(response);
+            } catch (retryError) {
+              if (!isVoucherError(retryError)) {
+                throw retryError;
+              }
+
+              try {
+                results = resultsFromFallbackResponse(
+                  asResponse(await requestJson(fallbackUrl(keyword, page))),
+                );
+              } catch {
+                throw retryError;
+              }
+            }
+          } else {
+            try {
+              results = resultsFromFallbackResponse(
+                asResponse(await requestJson(fallbackUrl(keyword, page))),
+              );
+            } catch {
+              throw error;
+            }
+          }
         }
 
         for (const result of results) {

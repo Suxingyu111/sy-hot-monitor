@@ -6,10 +6,10 @@ import type { SourceConfig } from '../../../src/shared/types';
 function source(overrides: Partial<SourceConfig> = {}): SourceConfig {
   return {
     id: 'source_1',
-    name: 'Tavily News',
+    name: 'Search RSS News',
     type: 'search',
-    platform: 'tavily',
-    url: 'tavily://news',
+    platform: 'search_rss',
+    url: 'https://www.bing.com/news/search',
     authorityLevel: 'trusted',
     scanIntervalMinutes: 60,
     configJson: {},
@@ -25,15 +25,15 @@ function source(overrides: Partial<SourceConfig> = {}): SourceConfig {
 
 describe('collector registry', () => {
   it('dispatches to the collector matching the source platform', async () => {
-    const tavily = {
-      platform: 'tavily' as const,
+    const searchRss = {
+      platform: 'search_rss' as const,
       collect: vi.fn().mockResolvedValue({ items: [], nextCursor: { lastQueryAt: 'now' } }),
     };
-    const registry = createCollectorRegistry([tavily]);
+    const registry = createCollectorRegistry([searchRss]);
 
     await expect(registry.collect({ source: source(), now: new Date('2026-05-04T00:00:00.000Z'), recentHours: 2 }))
       .resolves.toEqual({ items: [], nextCursor: { lastQueryAt: 'now' } });
-    expect(tavily.collect).toHaveBeenCalledOnce();
+    expect(searchRss.collect).toHaveBeenCalledOnce();
   });
 
   it('throws a recoverable unsupported platform error when no x collector is registered', async () => {

@@ -46,7 +46,10 @@ export interface EmailNotifierDependencies {
   translator?: EmailTranslator;
   contentFetcher?: ArticleContentFetcher;
   maxInlineContentCharacters?: number;
+  sendMailTimeoutMs?: number;
 }
+
+const defaultSendMailTimeoutMs = 30_000;
 
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -318,6 +321,25 @@ async function buildEventBrief(
   }
 }
 
+async function withTimeout<T>(
+  operation: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string,
+): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timeout = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+  });
+
+  try {
+    return await Promise.race([operation, timeoutPromise]);
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
+}
+
 export function createEmailNotifier({
   db,
   transporter,
@@ -327,6 +349,7 @@ export function createEmailNotifier({
   translator = createPassthroughEmailTranslator(),
   contentFetcher,
   maxInlineContentCharacters = defaultMaxInlineContentCharacters,
+  sendMailTimeoutMs = defaultSendMailTimeoutMs,
 }: EmailNotifierDependencies) {
   const events = createEventsRepository(db);
   const notifications = createNotificationsRepository(db);
@@ -358,14 +381,18 @@ export function createEmailNotifier({
         });
 
         try {
-          await transporter.sendMail({
-            from: mailFrom,
-            to: mailTo,
-            subject: email.subject,
-            text: email.text,
-            html: email.html,
-            ...(email.attachments?.length ? { attachments: email.attachments } : {}),
-          });
+          await withTimeout(
+            transporter.sendMail({
+              from: mailFrom,
+              to: mailTo,
+              subject: email.subject,
+              text: email.text,
+              html: email.html,
+              ...(email.attachments?.length ? { attachments: email.attachments } : {}),
+            }),
+            sendMailTimeoutMs,
+            '邮件发送超时',
+          );
           notifications.createSent({
             eventId: event.id,
             channel: 'email',

@@ -1029,6 +1029,7 @@ describe('X collector', () => {
         Accept: 'application/json',
         'X-API-Key': 'twitterapi-secret',
       },
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -1057,6 +1058,81 @@ describe('X collector', () => {
     await expect(collector.collect(collectInput())).rejects.toThrow(
       'TwitterAPI.io returned error for query "OpenAI -filter:retweets since_time:1777845900": invalid query',
     );
+  });
+
+  it('continues with later X queries when one twitterapi.io request fails', async () => {
+    const requestJson = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('TwitterAPI.io request failed for /twitter/tweet/advanced_search: fetch failed'))
+      .mockResolvedValueOnce({
+        status: 'success',
+        tweets: [
+          {
+            id: '901',
+            url: 'https://x.com/OpenAI/status/901',
+            text: 'OpenAI Codex scanner reliability update https://t.co/openai',
+            createdAt: 'Mon May 04 00:00:00 +0000 2026',
+            retweetCount: 4,
+            replyCount: 1,
+            likeCount: 40,
+            quoteCount: 0,
+            viewCount: 10000,
+            author: {
+              id: 'u_openai',
+              name: 'OpenAI',
+              userName: 'OpenAI',
+              isBlueVerified: true,
+              followers: 10_000_000,
+            },
+            entities: {
+              urls: [
+                {
+                  expanded_url: 'https://openai.com/news/scanner',
+                  display_url: 'openai.com/news/scanner',
+                },
+              ],
+            },
+          },
+        ],
+        has_next_page: false,
+        next_cursor: '',
+      });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['"{keyword}" launch', '"{keyword}" release'],
+          requireLinks: true,
+          excludeReplies: true,
+          maxResults: 10,
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledTimes(2);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.externalId).toBe('901');
+  });
+
+  it('throws when every X query fails', async () => {
+    const requestJson = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('first request failed'))
+      .mockRejectedValueOnce(new Error('second request failed'));
+    const collector = createXCollector({ requestJson });
+
+    await expect(
+      collector.collect(
+        collectInput({
+          configJson: {
+            mode: 'recent_search',
+            queryTemplates: ['"{keyword}" launch', '"{keyword}" release'],
+          },
+        }),
+      ),
+    ).rejects.toThrow('TwitterAPI.io 所有查询失败');
   });
 });
 

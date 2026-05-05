@@ -26,9 +26,7 @@ const notificationLevels = ['immediate', 'digest', 'none'] as const satisfies re
 const eventStatuses = ['active', 'pending_analysis', 'dismissed'] as const satisfies readonly EventStatus[];
 const sourcePlatforms = [
   'rss',
-  'github',
   'hacker_news',
-  'tavily',
   'x',
   'search_rss',
   'searxng',

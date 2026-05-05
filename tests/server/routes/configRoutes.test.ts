@@ -34,9 +34,9 @@ describe('configuration routes', () => {
       const sourceResponse = await request(app)
         .post('/api/sources')
         .send({
-          name: 'Tavily News',
+          name: 'Search RSS News',
           type: 'search',
-          url: 'tavily://news',
+          url: 'https://www.bing.com/news/search',
           authorityLevel: 'trusted',
         });
 
@@ -187,17 +187,17 @@ describe('configuration routes', () => {
       expect(unsafeFeedUrlResponse.status).toBe(400);
       expect(unsafeFeedUrlResponse.body.error.code).toBe('VALIDATION_ERROR');
 
-      const tavilyResponse = await request(app)
+      const searchRssResponse = await request(app)
         .post('/api/sources')
         .send({
-          name: 'Tavily News',
+          name: 'Search RSS News',
           type: 'search',
-          platform: 'tavily',
-          url: 'tavily://news',
+          platform: 'search_rss',
+          url: 'https://www.bing.com/news/search',
           authorityLevel: 'trusted',
         });
 
-      expect(tavilyResponse.status).toBe(201);
+      expect(searchRssResponse.status).toBe(201);
     } finally {
       db.close();
     }
@@ -232,14 +232,14 @@ describe('configuration routes', () => {
       expect(unsafeFeedUrlResponse.status).toBe(400);
       expect(unsafeFeedUrlResponse.body.error.code).toBe('VALIDATION_ERROR');
 
-      const tavilyResponse = await request(app)
+      const searchRssResponse = await request(app)
         .patch(`/api/sources/${createResponse.body.id}`)
-        .send({ platform: 'tavily', url: 'tavily://news' });
+        .send({ platform: 'search_rss', url: 'https://www.bing.com/news/search' });
 
-      expect(tavilyResponse.status).toBe(200);
-      expect(tavilyResponse.body).toMatchObject({
-        platform: 'tavily',
-        url: 'tavily://news',
+      expect(searchRssResponse.status).toBe(200);
+      expect(searchRssResponse.body).toMatchObject({
+        platform: 'search_rss',
+        url: 'https://www.bing.com/news/search',
       });
     } finally {
       db.close();
@@ -254,8 +254,6 @@ describe('configuration routes', () => {
 
       expect(response.status).toBe(200);
       expect(response.body).toEqual({
-        tavilyConfigured: expect.any(Boolean),
-        githubConfigured: expect.any(Boolean),
         xConfigured: expect.any(Boolean),
         openRouterConfigured: expect.any(Boolean),
         smtpConfigured: expect.any(Boolean),
@@ -351,9 +349,9 @@ describe('configuration routes', () => {
       const invalidTypeResponse = await request(app)
         .post('/api/sources')
         .send({
-          name: 'Tavily News',
+          name: 'Search RSS News',
           type: 'rss',
-          url: 'tavily://news',
+          url: 'https://www.bing.com/news/search',
           authorityLevel: 'trusted',
         });
 
@@ -363,9 +361,9 @@ describe('configuration routes', () => {
       const invalidAuthorityResponse = await request(app)
         .post('/api/sources')
         .send({
-          name: 'Tavily News',
+          name: 'Search RSS News',
           type: 'search',
-          url: 'tavily://news',
+          url: 'https://www.bing.com/news/search',
           authorityLevel: 'unknown',
         });
 
@@ -375,9 +373,9 @@ describe('configuration routes', () => {
       const invalidIntervalResponse = await request(app)
         .post('/api/sources')
         .send({
-          name: 'Tavily News',
+          name: 'Search RSS News',
           type: 'search',
-          url: 'tavily://news',
+          url: 'https://www.bing.com/news/search',
           authorityLevel: 'trusted',
           scanIntervalMinutes: 0,
         });
@@ -388,9 +386,9 @@ describe('configuration routes', () => {
       const invalidConfigResponse = await request(app)
         .post('/api/sources')
         .send({
-          name: 'Tavily News',
+          name: 'Search RSS News',
           type: 'search',
-          url: 'tavily://news',
+          url: 'https://www.bing.com/news/search',
           authorityLevel: 'trusted',
           configJson: ['news'],
         });
@@ -401,9 +399,9 @@ describe('configuration routes', () => {
       const invalidEnabledResponse = await request(app)
         .post('/api/sources')
         .send({
-          name: 'Tavily News',
+          name: 'Search RSS News',
           type: 'search',
-          url: 'tavily://news',
+          url: 'https://www.bing.com/news/search',
           authorityLevel: 'trusted',
           enabled: 'false',
         });

@@ -8,7 +8,7 @@ import type { RawCandidate } from '../../../src/shared/types';
 function candidate(overrides: Partial<RawCandidate> = {}): RawCandidate {
   return {
     sourceType: 'search',
-    platform: 'tavily',
+    platform: 'search_rss',
     authorityLevel: 'community',
     url: 'https://example.com/news',
     title: 'OpenAI releases a new realtime model',
@@ -46,7 +46,7 @@ describe('heat scoring', () => {
   it('boosts groups with evidence from multiple platforms', () => {
     const singleSource = scoreGroupHeat([candidate()], now);
     const crossSource = scoreGroupHeat([
-      candidate({ platform: 'tavily', authorityLevel: 'trusted' }),
+      candidate({ platform: 'search_rss', authorityLevel: 'trusted' }),
       candidate({
         platform: 'weibo_hot',
         url: 'https://weibo.com/detail/1',

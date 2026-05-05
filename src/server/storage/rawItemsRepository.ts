@@ -301,7 +301,7 @@ export function createRawItemsRepository(db: AppDatabase) {
         const savedCandidate: RawCandidate = {
           ...candidate,
           id: createId('raw'),
-          platform: candidate.platform ?? 'tavily',
+          platform: candidate.platform ?? 'search_rss',
           authorityLevel: candidate.authorityLevel ?? 'community',
           engagementJson: candidate.engagementJson ?? {},
           dedupeKey: rawItemDedupeKey(candidate),

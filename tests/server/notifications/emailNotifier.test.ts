@@ -694,6 +694,40 @@ describe('email notifier', () => {
     }
   });
 
+  it('times out a stalled email send and records it as a failed notification', async () => {
+    vi.useFakeTimers();
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const event = createEventsRepository(db).createEvent(
+        createEventInput({ title: '卡住的邮件' }),
+      );
+      const sendMail = vi.fn().mockReturnValue(new Promise(() => {}));
+      const notifier = createEmailNotifier({
+        db,
+        transporter: { sendMail },
+        mailFrom: 'AI Hot Monitor <sender@example.com>',
+        mailTo: 'reader@example.com',
+        appBaseUrl: 'http://localhost:5173',
+        sendMailTimeoutMs: 50,
+      });
+
+      const result = notifier.notifyImmediateEvents();
+      await vi.advanceTimersByTimeAsync(50);
+
+      await expect(result).resolves.toBe(0);
+      expect(createNotificationsRepository(db).list(10)[0]).toMatchObject({
+        eventId: event.id,
+        status: 'failed',
+        errorMessage: '邮件发送超时',
+      });
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
   it('allows retrying an event after a failed notification record', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

@@ -49,6 +49,7 @@ export function migrateDatabase(db: AppDatabase): void {
   db.exec(schema);
   migrateKeywordsTopicIdNullable(db);
   migrateSourceAndRawItemMetadata(db);
+  removeRetiredSourcePlatformData(db);
 }
 
 function hasColumn(db: AppDatabase, table: string, column: string): boolean {
@@ -115,7 +116,7 @@ function migrateKeywordsTopicIdNullable(db: AppDatabase): void {
 }
 
 function migrateSourceAndRawItemMetadata(db: AppDatabase): void {
-  addColumnIfMissing(db, 'sources', "platform TEXT NOT NULL DEFAULT 'tavily'");
+  addColumnIfMissing(db, 'sources', "platform TEXT NOT NULL DEFAULT 'rss'");
   addColumnIfMissing(db, 'sources', 'scan_interval_minutes INTEGER NOT NULL DEFAULT 60');
   addColumnIfMissing(db, 'sources', "config_json TEXT NOT NULL DEFAULT '{}'");
   addColumnIfMissing(db, 'sources', "cursor_json TEXT NOT NULL DEFAULT '{}'");
@@ -124,7 +125,7 @@ function migrateSourceAndRawItemMetadata(db: AppDatabase): void {
   addColumnIfMissing(db, 'sources', 'error_count INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing(db, 'sources', "last_error_message TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(db, 'raw_items', "source_type TEXT NOT NULL DEFAULT 'search'");
-  addColumnIfMissing(db, 'raw_items', "platform TEXT NOT NULL DEFAULT 'tavily'");
+  addColumnIfMissing(db, 'raw_items', "platform TEXT NOT NULL DEFAULT 'search_rss'");
   addColumnIfMissing(db, 'raw_items', "authority_level TEXT NOT NULL DEFAULT 'community'");
   addColumnIfMissing(db, 'raw_items', 'external_id TEXT');
   addColumnIfMissing(db, 'raw_items', "engagement_json TEXT NOT NULL DEFAULT '{}'");
@@ -142,6 +143,20 @@ function migrateSourceAndRawItemMetadata(db: AppDatabase): void {
     SET scan_interval_minutes = @minimum
     WHERE scan_interval_minutes < @minimum`,
   ).run({ minimum: minSourceScanIntervalMinutes });
+}
+
+function removeRetiredSourcePlatformData(db: AppDatabase): void {
+  db.exec(`
+    DELETE FROM candidate_groups
+    WHERE source_platforms LIKE '%"tavily"%'
+       OR source_platforms LIKE '%"github"%';
+
+    DELETE FROM raw_items
+    WHERE platform IN ('tavily', 'github');
+
+    DELETE FROM sources
+    WHERE platform IN ('tavily', 'github');
+  `);
 }
 
 function rawItemDedupeKey(row: RawItemMigrationRow): string {

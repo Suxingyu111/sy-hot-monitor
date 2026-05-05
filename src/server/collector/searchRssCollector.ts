@@ -24,6 +24,7 @@ import {
 } from './webCollectorUtils.js';
 
 type FeedNode = Record<string, unknown>;
+type Sleep = (ms: number) => Promise<void>;
 
 interface SearchFeedItem {
   externalId: string;
@@ -41,6 +42,7 @@ const parser = new XMLParser({
   attributeNamePrefix: '@_',
   trimValues: true,
 });
+const arxivRequestDelayMs = 3_200;
 
 function textFragments(value: unknown): string[] {
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
@@ -182,11 +184,35 @@ function configuredUrlTemplate(config: Record<string, unknown>, sourceUrl: strin
   return stringValue(config.urlTemplate) ?? sourceUrl;
 }
 
+function toErrorMessage(error: unknown): string {
+  return error instanceof Error && error.message.trim()
+    ? error.message.trim()
+    : String(error);
+}
+
+function positiveDelay(value: unknown): number | undefined {
+  return Number.isInteger(value) && Number(value) > 0 ? Number(value) : undefined;
+}
+
+function requestDelayMs(
+  provider: string,
+  config: Record<string, unknown>,
+  usesInjectedFetchText: boolean,
+): number {
+  const configured = positiveDelay(config.requestDelayMs);
+  if (configured !== undefined) {
+    return configured;
+  }
+
+  return provider === 'arxiv' && !usesInjectedFetchText ? arxivRequestDelayMs : 0;
+}
+
 export function createSearchRssCollector(
   deps: {
     fetchImpl?: FetchImpl;
     fetchText?: (url: string) => Promise<string>;
     resolveHostname?: ResolveHostname;
+    sleep?: Sleep;
   } = {},
 ): SourceCollector {
   const injectedFetchText = deps.fetchText;
@@ -200,6 +226,7 @@ export function createSearchRssCollector(
           fetchImpl: deps.fetchImpl,
           resolveHostname: deps.resolveHostname,
         });
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
   return {
     platform: 'search_rss',
@@ -217,14 +244,29 @@ export function createSearchRssCollector(
       const provider = configuredProvider(config, input.source.url);
       const template = configuredUrlTemplate(config, input.source.url);
       const requireKeywordMatch = config.requireKeywordMatch !== false;
+      const renderedQueries = queryTemplates(config).map((item) =>
+        renderQuery(item, keyword, recentHours),
+      );
+      const delayMs = requestDelayMs(provider, config, Boolean(injectedFetchText));
+      const queryErrors: string[] = [];
+      let successfulRequests = 0;
       const seen = new Set<string>();
       const items: RawCandidate[] = [];
 
-      for (const query of queryTemplates(config).map((item) =>
-        renderQuery(item, keyword, recentHours),
-      )) {
+      for (const [index, query] of renderedQueries.entries()) {
         const url = renderUrlTemplate(template, { query, keyword, recentHours });
-        const feed = parseFeed(await fetchText(url));
+        let feed: FeedNode;
+
+        try {
+          feed = parseFeed(await fetchText(url));
+          successfulRequests += 1;
+        } catch (error) {
+          queryErrors.push(`${query}: ${toErrorMessage(error)}`);
+          if (delayMs > 0 && index < renderedQueries.length - 1) {
+            await sleep(delayMs);
+          }
+          continue;
+        }
 
         for (const feedItem of normalizeFeedItems(feed)) {
           if (items.length >= maxResults) {
@@ -277,6 +319,14 @@ export function createSearchRssCollector(
         if (items.length >= maxResults) {
           break;
         }
+
+        if (delayMs > 0 && index < renderedQueries.length - 1) {
+          await sleep(delayMs);
+        }
+      }
+
+      if (successfulRequests === 0 && queryErrors.length > 0) {
+        throw new Error(`Search RSS 所有查询失败: ${queryErrors.slice(0, 3).join('；')}`);
       }
 
       return {

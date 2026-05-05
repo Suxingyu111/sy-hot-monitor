@@ -17,7 +17,6 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.test.json --noEmit"
   },
   "dependencies": {
-    "@tavily/core": "^0.5.0",
     "better-sqlite3": "^12.6.2",
     "cheerio": "^1.2.0",
     "cors": "^2.8.5",

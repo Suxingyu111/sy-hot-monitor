@@ -7,9 +7,7 @@ export type PublishedAtPrecision = 'exact' | 'date' | 'relative' | 'unknown';
 export type FreshnessStatus = 'fresh' | 'late' | 'stale' | 'unknown';
 export type SourcePlatform =
   | 'rss'
-  | 'github'
   | 'hacker_news'
-  | 'tavily'
   | 'x'
   | 'search_rss'
   | 'searxng'

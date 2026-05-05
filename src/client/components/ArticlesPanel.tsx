@@ -10,6 +10,8 @@ import {
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ArticleQueryOptions } from '../api';
 import type { SearchArticle } from '../../shared/types';
+import { CardSpotlight } from './ui/aceternity';
+import { SignalSelect, type SignalSelectOption } from './ui/SignalSelect';
 
 interface ArticlesPanelProps {
   articles: SearchArticle[];
@@ -17,6 +19,26 @@ interface ArticlesPanelProps {
   filters?: ArticleQueryOptions;
   onSearch: (filters: ArticleQueryOptions) => void | Promise<void>;
 }
+
+const articlePlatformOptions: SignalSelectOption[] = [
+  { value: '', label: '全部平台', tone: 'muted' },
+  { value: 'rss', label: 'RSS', tone: 'cyan' },
+  { value: 'hacker_news', label: 'Hacker News', tone: 'amber' },
+  { value: 'search_rss', label: '搜索 RSS', tone: 'cyan' },
+  { value: 'x', label: 'X/Twitter', tone: 'hot' },
+  { value: 'bilibili', label: 'Bilibili', tone: 'hot' },
+  { value: 'weibo_hot', label: '微博热搜', tone: 'red' },
+];
+
+const articleSortOptions: SignalSelectOption[] = [
+  { value: '', label: '默认排序', tone: 'muted' },
+  { value: 'collected', label: '最新采集', tone: 'cyan', hint: '最新进入缓存' },
+  { value: 'published', label: '最新发布', tone: 'green', hint: '发布时间优先' },
+  { value: 'score', label: '分数最高', tone: 'hot', hint: '传播分优先' },
+  { value: 'authority', label: '权威优先', tone: 'violet', hint: '来源权威度优先' },
+  { value: 'freshness', label: '新鲜度优先', tone: 'amber', hint: '更适合抢先分享' },
+  { value: 'platform', label: '平台名称', tone: 'cyan' },
+];
 
 function isSafeArticleUrl(url: string) {
   try {
@@ -91,7 +113,7 @@ export function ArticlesPanel({
             className="deck-input"
             id="article-search"
             onChange={(event) => setSearchValue(event.target.value)}
-            placeholder="标题、正文、链接或关键词"
+            placeholder="搜索模型、产品、公司、观点或链接"
             type="search"
             value={searchValue}
           />
@@ -101,42 +123,20 @@ export function ArticlesPanel({
           </button>
         </div>
         <div className="filter-toolbar filter-toolbar--inline">
-          <label className="filter-field" htmlFor="article-filter-platform">
-            <span>文章平台</span>
-            <select
-              className="deck-select"
-              id="article-filter-platform"
-              onChange={(event) => setPlatform(event.target.value)}
-              value={platform}
-            >
-              <option value="">全部平台</option>
-              <option value="rss">RSS</option>
-              <option value="github">GitHub</option>
-              <option value="hacker_news">Hacker News</option>
-              <option value="tavily">Tavily</option>
-              <option value="search_rss">搜索 RSS</option>
-              <option value="x">X/Twitter</option>
-              <option value="bilibili">Bilibili</option>
-              <option value="weibo_hot">微博热搜</option>
-            </select>
-          </label>
-          <label className="filter-field" htmlFor="article-filter-sort">
-            <span>文章排序</span>
-            <select
-              className="deck-select"
-              id="article-filter-sort"
-              onChange={(event) => setSort(event.target.value)}
-              value={sort}
-            >
-              <option value="">默认排序</option>
-              <option value="collected">最新采集</option>
-              <option value="published">最新发布</option>
-              <option value="score">分数最高</option>
-              <option value="authority">权威优先</option>
-              <option value="freshness">新鲜度优先</option>
-              <option value="platform">平台名称</option>
-            </select>
-          </label>
+          <SignalSelect
+            id="article-filter-platform"
+            label="文章平台"
+            onChange={setPlatform}
+            options={articlePlatformOptions}
+            value={platform}
+          />
+          <SignalSelect
+            id="article-filter-sort"
+            label="文章排序"
+            onChange={setSort}
+            options={articleSortOptions}
+            value={sort}
+          />
           <button className="console-button" disabled={searching} type="submit">
             <Search aria-hidden="true" size={17} />
             应用文章筛选
@@ -157,7 +157,12 @@ export function ArticlesPanel({
               article.sourceName ?? article.sourceId ?? article.platform ?? '未关联来源';
 
             return (
-              <article className="article-card" key={article.id}>
+              <CardSpotlight
+                className="article-card"
+                color="rgba(62, 229, 143, 0.12)"
+                key={article.id}
+                radius={360}
+              >
                 <div className="article-card__header">
                   <div>
                     <div className="article-card__source-stack">
@@ -200,10 +205,21 @@ export function ArticlesPanel({
                   ) : null}
                   <span>
                     <Gauge aria-hidden="true" size={14} />
-                    {article.score.toFixed(2)}
+                    传播分 {article.score.toFixed(2)}
                   </span>
+                  {isSafeUrl ? (
+                    <a
+                      className="article-card__open"
+                      href={article.url}
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    >
+                      打开原文
+                      <ExternalLink aria-hidden="true" size={14} />
+                    </a>
+                  ) : null}
                 </div>
-              </article>
+              </CardSpotlight>
             );
           })}
         </div>

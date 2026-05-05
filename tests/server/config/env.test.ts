@@ -16,8 +16,6 @@ function clearConfigEnv(): void {
     'PORT',
     'DATABASE_PATH',
     'SCAN_INTERVAL_MINUTES',
-    'TAVILY_API_KEY',
-    'GITHUB_TOKEN',
     'TWITTERAPI_IO_API_KEY',
     'X_BEARER_TOKEN',
     'OPENROUTER_API_KEY',
@@ -56,8 +54,6 @@ describe('getServerConfig', () => {
     vi.stubEnv('PORT', '4000');
     vi.stubEnv('DATABASE_PATH', './data/test.db');
     vi.stubEnv('SCAN_INTERVAL_MINUTES', '90');
-    vi.stubEnv('TAVILY_API_KEY', 'tvly-test');
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_test');
     vi.stubEnv('TWITTERAPI_IO_API_KEY', 'twitterapi-test');
     vi.stubEnv('OPENROUTER_API_KEY', 'or-test');
     vi.stubEnv('OPENROUTER_MODELS', 'anthropic/claude-sonnet-4.5,openai/gpt-5-mini');
@@ -80,21 +76,15 @@ describe('getServerConfig', () => {
       'openai/gpt-5-mini',
     ]);
     expect(config.status).toEqual({
-      tavilyConfigured: true,
-      githubConfigured: true,
       xConfigured: true,
       openRouterConfigured: true,
       smtpConfigured: true,
     });
     expect(Object.keys(config.status)).toEqual([
-      'tavilyConfigured',
-      'githubConfigured',
       'xConfigured',
       'openRouterConfigured',
       'smtpConfigured',
     ]);
-    expect(JSON.stringify(config.status)).not.toContain('tvly-test');
-    expect(JSON.stringify(config.status)).not.toContain('ghp_test');
     expect(JSON.stringify(config.status)).not.toContain('twitterapi-test');
     expect(JSON.stringify(config.status)).not.toContain('or-test');
     expect(JSON.stringify(config.status)).not.toContain('smtp-pass');
@@ -110,26 +100,10 @@ describe('getServerConfig', () => {
     expect(config.databasePath).toBe('./data/sy-hot-monitor.db');
     expect(config.scanIntervalMinutes).toBe(120);
     expect(config.status).toEqual({
-      tavilyConfigured: false,
-      githubConfigured: false,
       xConfigured: false,
       openRouterConfigured: false,
       smtpConfigured: false,
     });
-  });
-
-  it('reads optional GitHub token without exposing it in status', async () => {
-    clearConfigEnv();
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_test');
-
-    const { getServerConfig } = await loadConfigModule();
-    const config = getServerConfig();
-
-    expect(config.github).toEqual({ token: 'ghp_test' });
-    expect(config.status).toEqual(expect.objectContaining({
-      githubConfigured: true,
-    }));
-    expect(JSON.stringify(config.status)).not.toContain('ghp_test');
   });
 
   it('reads optional TwitterAPI.io key without exposing it in status', async () => {

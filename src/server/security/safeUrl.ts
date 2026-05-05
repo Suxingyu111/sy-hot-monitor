@@ -6,6 +6,13 @@ export type FetchImpl = (input: string, init: RequestInit) => Promise<Response>;
 
 const MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const DEFAULT_RSS_REQUEST_TIMEOUT_MS = 20_000;
+const DEFAULT_RSS_MAX_ATTEMPTS = 3;
+const DEFAULT_RSS_RETRY_DELAY_MS = 600;
+const RSS_REQUEST_HEADERS = {
+  Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.8',
+  'User-Agent': 'sy-hot-monitor/0.1 (+https://localhost)',
+};
 
 function stripIpv6Brackets(hostname: string): string {
   return hostname.startsWith('[') && hostname.endsWith(']')
@@ -274,10 +281,16 @@ export async function safeFetchRssText(
     fetchImpl?: FetchImpl;
     maxRedirects?: number;
     resolveHostname?: ResolveHostname;
+    requestTimeoutMs?: number;
+    maxAttempts?: number;
+    retryDelayMs?: number;
   } = {},
 ): Promise<string> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const maxRedirects = options.maxRedirects ?? MAX_REDIRECTS;
+  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_RSS_REQUEST_TIMEOUT_MS;
+  const maxAttempts = options.maxAttempts ?? DEFAULT_RSS_MAX_ATTEMPTS;
+  const retryDelayMs = options.retryDelayMs ?? DEFAULT_RSS_RETRY_DELAY_MS;
   let currentUrl = value;
 
   for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount += 1) {
@@ -285,7 +298,11 @@ export async function safeFetchRssText(
       resolveHostname: options.resolveHostname,
     });
 
-    const response = await fetchImpl(currentUrl, { redirect: 'manual' });
+    const response = await fetchRssWithRetries(fetchImpl, currentUrl, {
+      requestTimeoutMs,
+      maxAttempts,
+      retryDelayMs,
+    });
 
     if (!REDIRECT_STATUSES.has(response.status)) {
       if (!response.ok) {
@@ -310,4 +327,69 @@ export async function safeFetchRssText(
   }
 
   throw unsafeUrlError('重定向次数过多');
+}
+
+function isRetryableRssStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchRssAttempt(
+  fetchImpl: FetchImpl,
+  url: string,
+  requestTimeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
+
+  try {
+    return await fetchImpl(url, {
+      redirect: 'manual',
+      headers: RSS_REQUEST_HEADERS,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function fetchRssWithRetries(
+  fetchImpl: FetchImpl,
+  url: string,
+  options: {
+    requestTimeoutMs: number;
+    maxAttempts: number;
+    retryDelayMs: number;
+  },
+): Promise<Response> {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
+    try {
+      const response = await fetchRssAttempt(fetchImpl, url, options.requestTimeoutMs);
+      if (
+        !REDIRECT_STATUSES.has(response.status) &&
+        !response.ok &&
+        isRetryableRssStatus(response.status) &&
+        attempt < options.maxAttempts
+      ) {
+        await delay(options.retryDelayMs * attempt);
+        continue;
+      }
+
+      return response;
+    } catch (error) {
+      lastError = error;
+      if (attempt < options.maxAttempts) {
+        await delay(options.retryDelayMs * attempt);
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }

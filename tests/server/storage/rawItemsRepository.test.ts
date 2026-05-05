@@ -6,7 +6,7 @@ import type { RawCandidate } from '../../../src/shared/types';
 function candidate(overrides: Partial<RawCandidate> = {}): RawCandidate {
   return {
     sourceType: 'search',
-    platform: 'tavily',
+    platform: 'search_rss',
     url: 'https://example.com/news?id=1&utm_source=x',
     title: 'OpenAI announces realtime model updates',
     content: 'OpenAI released realtime model updates for developers.',
@@ -93,7 +93,7 @@ describe('raw items repository dedupe metadata', () => {
           rawJson: { keywordValue: 'OpenAI' },
         }),
         candidate({
-          platform: 'tavily',
+          platform: 'search_rss',
           url: 'https://example.com/other',
           title: 'Codex article from search source',
           content: 'Search source results are not filtered by X keyword rules.',

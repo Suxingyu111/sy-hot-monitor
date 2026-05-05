@@ -11,6 +11,8 @@ import {
 import { useEffect, useState, type FormEvent } from 'react';
 import type { EventQueryOptions } from '../api';
 import type { HotEvent, NotificationLevel } from '../../shared/types';
+import { CardSpotlight } from './ui/aceternity';
+import { SignalSelect, type SignalSelectOption } from './ui/SignalSelect';
 
 interface EventFeedProps {
   events: HotEvent[];
@@ -18,6 +20,35 @@ interface EventFeedProps {
   filters?: EventQueryOptions;
   onApplyFilters?: (filters: EventQueryOptions) => void | Promise<void>;
 }
+
+type EventSort = NonNullable<EventQueryOptions['sort']>;
+
+const eventSortOptions: SignalSelectOption[] = [
+  { value: 'newest', label: '最新发现', tone: 'cyan', hint: '按首次捕获时间' },
+  { value: 'updated', label: '最近更新', tone: 'green', hint: '追踪刚变化的信号' },
+  { value: 'heat', label: '热度最高', tone: 'hot', hint: '优先看爆发热点' },
+  { value: 'confidence', label: '可信优先', tone: 'green', hint: '减少误报干扰' },
+  { value: 'risk', label: '低风险优先', tone: 'amber', hint: '避开假冒高风险' },
+  { value: 'notification', label: '通知优先', tone: 'violet', hint: '适合马上分享' },
+  { value: 'evidence', label: '证据最多', tone: 'cyan', hint: '证据链更完整' },
+];
+
+const confidenceOptions: SignalSelectOption[] = [
+  { value: '', label: '全部可信度', tone: 'muted' },
+  { value: 'high', label: '高可信', tone: 'green', hint: '优先分享' },
+  { value: 'medium', label: '中可信', tone: 'amber', hint: '需要快速判断' },
+  { value: 'low', label: '低可信', tone: 'red', hint: '谨慎核验' },
+];
+
+const platformOptions: SignalSelectOption[] = [
+  { value: '', label: '全部平台', tone: 'muted' },
+  { value: 'rss', label: 'RSS', tone: 'cyan' },
+  { value: 'hacker_news', label: 'Hacker News', tone: 'amber' },
+  { value: 'search_rss', label: '搜索 RSS', tone: 'cyan' },
+  { value: 'x', label: 'X/Twitter', tone: 'hot' },
+  { value: 'bilibili', label: 'Bilibili', tone: 'hot' },
+  { value: 'weibo_hot', label: '微博热搜', tone: 'red' },
+];
 
 function getNotificationLabel(level: NotificationLevel) {
   return level === 'immediate' ? '邮件通知' : '信息流';
@@ -27,6 +58,13 @@ function getRiskLabel(risk: HotEvent['spoofRisk']) {
   if (risk === 'high') return '高风险';
   if (risk === 'medium') return '需核验';
   return '低风险';
+}
+
+function getHeatBand(heatScore: number) {
+  if (heatScore >= 85) return 'critical';
+  if (heatScore >= 65) return 'hot';
+  if (heatScore >= 40) return 'watching';
+  return 'calm';
 }
 
 function isSafeSourceUrl(url: string) {
@@ -47,7 +85,7 @@ export function EventFeed({
   const [query, setQuery] = useState(filters.q ?? '');
   const [confidence, setConfidence] = useState(filters.confidence?.toString() ?? '');
   const [platform, setPlatform] = useState(filters.platform?.toString() ?? '');
-  const [sort, setSort] = useState<EventQueryOptions['sort']>(filters.sort ?? 'newest');
+  const [sort, setSort] = useState<EventSort>(filters.sort ?? 'newest');
 
   useEffect(() => {
     setQuery(filters.q ?? '');
@@ -67,8 +105,35 @@ export function EventFeed({
     });
   }
 
+  function applyQuickFilter(nextFilters: EventQueryOptions) {
+    const mergedFilters: EventQueryOptions = {
+      sort,
+      direction: 'desc',
+      ...nextFilters,
+    };
+    setQuery(mergedFilters.q ?? '');
+    setConfidence(mergedFilters.confidence?.toString() ?? '');
+    setPlatform(mergedFilters.platform?.toString() ?? '');
+    setSort(mergedFilters.sort ?? 'newest');
+    void onApplyFilters(mergedFilters);
+  }
+
   const filterControls = (
     <form className="filter-toolbar" onSubmit={handleFilterSubmit}>
+      <div className="quick-filter-row" aria-label="快捷热点筛选">
+        <button type="button" onClick={() => applyQuickFilter({ sort: 'newest' })}>
+          最新
+        </button>
+        <button type="button" onClick={() => applyQuickFilter({ sort: 'heat' })}>
+          最热
+        </button>
+        <button type="button" onClick={() => applyQuickFilter({ confidence: 'high', sort: 'confidence' })}>
+          高可信
+        </button>
+        <button type="button" onClick={() => applyQuickFilter({ sort: 'notification' })}>
+          可通知
+        </button>
+      </div>
       <label className="filter-field" htmlFor="event-filter-query">
         <span>筛选热点</span>
         <input
@@ -80,56 +145,27 @@ export function EventFeed({
           value={query}
         />
       </label>
-      <label className="filter-field" htmlFor="event-filter-sort">
-        <span>热点排序</span>
-        <select
-          className="deck-select"
-          id="event-filter-sort"
-          onChange={(event) => setSort(event.target.value as EventQueryOptions['sort'])}
-          value={sort}
-        >
-          <option value="newest">最新发现</option>
-          <option value="updated">最近更新</option>
-          <option value="heat">热度最高</option>
-          <option value="confidence">可信优先</option>
-          <option value="risk">低风险优先</option>
-          <option value="notification">通知优先</option>
-          <option value="evidence">证据最多</option>
-        </select>
-      </label>
-      <label className="filter-field" htmlFor="event-filter-confidence">
-        <span>热点可信度</span>
-        <select
-          className="deck-select"
-          id="event-filter-confidence"
-          onChange={(event) => setConfidence(event.target.value)}
-          value={confidence}
-        >
-          <option value="">全部可信度</option>
-          <option value="high">高可信</option>
-          <option value="medium">中可信</option>
-          <option value="low">低可信</option>
-        </select>
-      </label>
-      <label className="filter-field" htmlFor="event-filter-platform">
-        <span>热点平台</span>
-        <select
-          className="deck-select"
-          id="event-filter-platform"
-          onChange={(event) => setPlatform(event.target.value)}
-          value={platform}
-        >
-          <option value="">全部平台</option>
-          <option value="rss">RSS</option>
-          <option value="github">GitHub</option>
-          <option value="hacker_news">Hacker News</option>
-          <option value="tavily">Tavily</option>
-          <option value="search_rss">搜索 RSS</option>
-          <option value="x">X/Twitter</option>
-          <option value="bilibili">Bilibili</option>
-          <option value="weibo_hot">微博热搜</option>
-        </select>
-      </label>
+      <SignalSelect
+        id="event-filter-sort"
+        label="热点排序"
+        onChange={(nextValue) => setSort(nextValue as EventSort)}
+        options={eventSortOptions}
+        value={sort}
+      />
+      <SignalSelect
+        id="event-filter-confidence"
+        label="热点可信度"
+        onChange={setConfidence}
+        options={confidenceOptions}
+        value={confidence}
+      />
+      <SignalSelect
+        id="event-filter-platform"
+        label="热点平台"
+        onChange={setPlatform}
+        options={platformOptions}
+        value={platform}
+      />
       <button className="console-button filter-toolbar__button" type="submit">
         <SlidersHorizontal aria-hidden="true" size={16} />
         应用热点筛选
@@ -170,7 +206,11 @@ export function EventFeed({
     <section className="feed-panel event-feed" aria-label="热点信息流">
       {filterControls}
       {events.map((event) => (
-        <article className="event-card" key={event.id}>
+        <CardSpotlight
+          className={`event-card event-card--${getHeatBand(event.heatScore)}`}
+          color="rgba(93, 228, 255, 0.14)"
+          key={event.id}
+        >
           <div className="event-card__signal" aria-hidden="true" />
           <div className="event-card__body">
             <div className="event-card__topline">
@@ -206,6 +246,10 @@ export function EventFeed({
               <span className="signal-pill signal-pill--risk">
                 <TriangleAlert aria-hidden="true" size={16} />
                 假冒风险：{getRiskLabel(event.spoofRisk)}
+              </span>
+              <span className="signal-pill signal-pill--evidence">
+                <Link2 aria-hidden="true" size={16} />
+                证据：{event.evidence.length}
               </span>
             </div>
 
@@ -248,7 +292,7 @@ export function EventFeed({
               </div>
             ) : null}
           </div>
-        </article>
+        </CardSpotlight>
       ))}
     </section>
   );

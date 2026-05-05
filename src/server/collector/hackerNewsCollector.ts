@@ -21,9 +21,13 @@ const DEFAULT_MAX_ITEMS = 30;
 const MAX_ITEMS = 100;
 const MAX_SEEN_IDS = 500;
 const ITEM_CONCURRENCY = 5;
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const DEFAULT_MAX_ATTEMPTS = 3;
+const DEFAULT_RETRY_DELAY_MS = 500;
 
 interface HackerNewsCollectorDeps {
   requestJson?: (path: string) => Promise<unknown>;
+  requestTimeoutMs?: number;
 }
 
 interface NormalizedHackerNewsStory {
@@ -201,25 +205,67 @@ function errorMessage(error: unknown): string {
     : String(error);
 }
 
-async function defaultRequestJson(path: string): Promise<unknown> {
-  let response: Response;
+async function defaultRequestJson(
+  path: string,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<unknown> {
+  let lastError: Error | undefined;
 
-  try {
-    response = await fetch(`${HACKER_NEWS_API_BASE_URL}${path}`);
-  } catch (error) {
-    throw new Error(`Hacker News request failed for ${path}: ${errorMessage(error)}`);
+  for (let attempt = 1; attempt <= DEFAULT_MAX_ATTEMPTS; attempt += 1) {
+    let response: Response;
+
+    try {
+      response = await fetchWithTimeout(
+        `${HACKER_NEWS_API_BASE_URL}${path}`,
+        timeoutMs,
+      );
+    } catch (error) {
+      lastError = new Error(`Hacker News request failed for ${path}: ${errorMessage(error)}`);
+      if (attempt < DEFAULT_MAX_ATTEMPTS) {
+        await delay(DEFAULT_RETRY_DELAY_MS * attempt);
+        continue;
+      }
+      throw lastError;
+    }
+
+    if (!response.ok) {
+      lastError = new Error(
+        `Hacker News request failed for ${path}: ${response.status} ${response.statusText}`.trim(),
+      );
+      if (attempt < DEFAULT_MAX_ATTEMPTS && (response.status === 408 || response.status >= 500)) {
+        await delay(DEFAULT_RETRY_DELAY_MS * attempt);
+        continue;
+      }
+      throw lastError;
+    }
+
+    try {
+      return await response.json();
+    } catch (error) {
+      lastError = new Error(`Hacker News response JSON parse failed for ${path}: ${errorMessage(error)}`);
+      if (attempt < DEFAULT_MAX_ATTEMPTS) {
+        await delay(DEFAULT_RETRY_DELAY_MS * attempt);
+        continue;
+      }
+      throw lastError;
+    }
   }
 
-  if (!response.ok) {
-    throw new Error(
-      `Hacker News request failed for ${path}: ${response.status} ${response.statusText}`.trim(),
-    );
-  }
+  throw lastError ?? new Error(`Hacker News request failed for ${path}`);
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    return await response.json();
-  } catch (error) {
-    throw new Error(`Hacker News response JSON parse failed for ${path}: ${errorMessage(error)}`);
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -254,7 +300,8 @@ function listIds(response: unknown): number[] {
 export function createHackerNewsCollector(
   deps: HackerNewsCollectorDeps = {},
 ): SourceCollector {
-  const requestJson = deps.requestJson ?? defaultRequestJson;
+  const requestJson = deps.requestJson ?? ((path: string) =>
+    defaultRequestJson(path, deps.requestTimeoutMs));
 
   return {
     platform: 'hacker_news',
@@ -291,9 +338,13 @@ export function createHackerNewsCollector(
         }
       }
 
-      const stories = await mapWithConcurrency(selectedIds, ITEM_CONCURRENCY, async (id) =>
-        normalizeStory(await requestJson(`/item/${encodeURIComponent(id)}.json`)),
-      );
+      const stories = await mapWithConcurrency(selectedIds, ITEM_CONCURRENCY, async (id) => {
+        try {
+          return normalizeStory(await requestJson(`/item/${encodeURIComponent(id)}.json`));
+        } catch {
+          return undefined;
+        }
+      });
       const newSeen: string[] = [];
       const items: RawCandidate[] = [];
 

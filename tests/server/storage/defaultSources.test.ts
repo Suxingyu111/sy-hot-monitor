@@ -20,10 +20,7 @@ describe('default sources seeding', () => {
         'OpenAI Blog RSS',
         'Google DeepMind Blog RSS',
         'Hugging Face Blog RSS',
-        'GitHub AI Watchlist',
         'Hacker News AI',
-        'Tavily AI News',
-        'Tavily 24h Backfill',
         'X/Twitter Early Signals',
         'X/Twitter Official Accounts',
         'X/Twitter Global Attention',
@@ -41,10 +38,7 @@ describe('default sources seeding', () => {
         'rss',
         'rss',
         'rss',
-        'github',
         'hacker_news',
-        'tavily',
-        'tavily',
         'x',
         'x',
         'x',
@@ -71,18 +65,6 @@ describe('default sources seeding', () => {
       expect(huggingFaceSource?.url).toBe('https://huggingface.co/blog/feed.xml');
       expect(huggingFaceSource?.configJson.feedUrl).toBe('https://huggingface.co/blog/feed.xml');
 
-      const githubSource = sources.find((source) => source.name === 'GitHub AI Watchlist');
-      expect(githubSource?.configJson.repos).toEqual([]);
-      expect(githubSource?.configJson.exampleRepos).toEqual([
-        'openai/openai-python',
-        'anthropics/anthropic-sdk-typescript',
-        'huggingface/transformers',
-      ]);
-
-      const backfillSource = sources.find((source) => source.name === 'Tavily 24h Backfill');
-      expect(backfillSource?.scanIntervalMinutes).toBe(360);
-      expect(backfillSource?.configJson.windowHours).toBe(48);
-      expect(backfillSource?.configJson.backfillMode).toBe('delayed_evidence');
       expect(sources.every((source) => source.scanIntervalMinutes >= 60)).toBe(true);
 
       const xSource = sources.find((source) => source.name === 'X/Twitter Early Signals');
@@ -341,7 +323,7 @@ describe('default sources seeding', () => {
 
       seedDefaultSources(db);
 
-      expect(createSourcesRepository(db).list()).toHaveLength(19);
+      expect(createSourcesRepository(db).list()).toHaveLength(16);
     } finally {
       db.close();
     }
@@ -384,7 +366,7 @@ describe('default sources seeding', () => {
       expect(seededSources.some((source) => source.name === 'Custom Private Feed')).toBe(true);
       expect(seededSources.some((source) => source.name === 'Bing News RSS Search')).toBe(true);
       expect(seededSources.some((source) => source.name === 'Weibo Hot Search')).toBe(true);
-      expect(seededSources).toHaveLength(20);
+      expect(seededSources).toHaveLength(17);
     } finally {
       db.close();
     }
@@ -484,6 +466,45 @@ describe('default sources seeding', () => {
         windowHours: 2,
         maxResults: 5,
       });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('removes legacy GitHub domains from existing default X source configs', () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      seedDefaultSources(db);
+      const sources = createSourcesRepository(db);
+      const earlySignals = sources.list().find(
+        (source) => source.name === 'X/Twitter Early Signals',
+      );
+      expect(earlySignals).toBeDefined();
+
+      const legacyConfig = {
+        ...earlySignals!.configJson,
+        accounts: (earlySignals!.configJson.accounts as Array<Record<string, unknown>>).map(
+          (account) =>
+            account.handle === 'karpathy'
+              ? { ...account, domains: ['karpathy.ai', 'github.io'] }
+              : account,
+        ),
+      };
+      sources.update(earlySignals!.id, { configJson: legacyConfig });
+
+      seedDefaultSources(db);
+
+      const upgraded = createSourcesRepository(db).list().find(
+        (source) => source.name === 'X/Twitter Early Signals',
+      );
+      expect(upgraded?.configJson.accounts).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          handle: 'karpathy',
+          domains: ['karpathy.ai'],
+        }),
+      ]));
     } finally {
       db.close();
     }
