@@ -316,7 +316,7 @@ export function createOpenRouterAnalyzer(
       client.chat.completions.create(
         {
           model,
-          max_tokens: maxAnalysisOutputTokens,
+          max_completion_tokens: maxAnalysisOutputTokens,
           temperature: 0,
           messages: [
             {

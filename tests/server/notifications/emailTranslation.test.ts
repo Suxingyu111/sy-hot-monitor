@@ -102,9 +102,184 @@ describe('email translation', () => {
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         model: 'test/model',
+        max_completion_tokens: expect.any(Number),
         response_format: { type: 'json_object' },
       }),
       expect.objectContaining({ maxRetries: 0 }),
     );
+    expect(create.mock.calls[0][0].max_tokens).toBeUndefined();
+    expect(create.mock.calls[0][0].max_completion_tokens).toBeLessThanOrEqual(180);
+  });
+
+  it('falls back to a free model and plain JSON prompting when paid models have no credits', async () => {
+    const create = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new Error(
+          '402 This request requires more credits, or fewer max_tokens.',
+        ),
+      )
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: null,
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content:
+                '以下是 JSON：{"title":"埃隆·马斯克曾希望 OpenAI 商业化","content":"OpenAI 总裁称，埃隆·马斯克曾希望 OpenAI 走向商业化。"}',
+            },
+          },
+        ],
+      });
+    const translator = createOpenRouterEmailTranslator(
+      {
+        chat: {
+          completions: {
+            create,
+          },
+        },
+      },
+      { models: ['deepseek/deepseek-v4-flash'] },
+    );
+
+    await expect(
+      translator.translate(
+        translationInput({
+          title:
+            'Elon Musk Wanted OpenAI to Go Commercial, Company President Says',
+          content:
+            'OpenAI president said Elon Musk once wanted OpenAI to go commercial.',
+        }),
+      ),
+    ).resolves.toEqual({
+      title: '埃隆·马斯克曾希望 OpenAI 商业化',
+      content: 'OpenAI 总裁称，埃隆·马斯克曾希望 OpenAI 走向商业化。',
+      model: 'minimax/minimax-m2.5:free',
+    });
+    expect(create).toHaveBeenCalledTimes(3);
+    expect(create.mock.calls[0][0]).toMatchObject({
+      model: 'deepseek/deepseek-v4-flash',
+      max_completion_tokens: expect.any(Number),
+    });
+    expect(create.mock.calls[0][0].max_tokens).toBeUndefined();
+    expect(create.mock.calls[1][0]).toMatchObject({
+      model: 'minimax/minimax-m2.5:free',
+      response_format: { type: 'json_object' },
+    });
+    expect(create.mock.calls[2][0]).toMatchObject({
+      model: 'minimax/minimax-m2.5:free',
+    });
+    expect(create.mock.calls[2][0].response_format).toBeUndefined();
+  });
+
+  it('tries another free translation model when the first free model is rate limited', async () => {
+    const create = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('402 insufficient credits'))
+      .mockRejectedValueOnce(new Error('429 Provider returned error'))
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: '埃隆·马斯克希望 OpenAI 商业化',
+                content: 'OpenAI 总裁称，埃隆·马斯克希望 OpenAI 商业化。',
+              }),
+            },
+          },
+        ],
+      });
+    const translator = createOpenRouterEmailTranslator(
+      {
+        chat: {
+          completions: {
+            create,
+          },
+        },
+      },
+      { models: ['deepseek/deepseek-v4-flash'] },
+    );
+
+    await expect(
+      translator.translate(
+        translationInput({
+          title: 'Elon Musk Wanted OpenAI to Go Commercial',
+          content: 'OpenAI president said Elon Musk wanted OpenAI to go commercial.',
+        }),
+      ),
+    ).resolves.toEqual({
+      title: '埃隆·马斯克希望 OpenAI 商业化',
+      content: 'OpenAI 总裁称，埃隆·马斯克希望 OpenAI 商业化。',
+      model: 'inclusionai/ling-2.6-1t:free',
+    });
+    expect(create).toHaveBeenCalledTimes(3);
+    expect(create.mock.calls.map((call) => call[0].model)).toEqual([
+      'deepseek/deepseek-v4-flash',
+      'minimax/minimax-m2.5:free',
+      'inclusionai/ling-2.6-1t:free',
+    ]);
+  });
+
+  it('rejects untranslated English titles and continues to the next model', async () => {
+    const create = vi
+      .fn()
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: 'Elon Musk Wanted OpenAI to Go Commercial',
+                content: 'OpenAI 总裁表示，埃隆·马斯克希望 OpenAI 商业化。',
+              }),
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: '埃隆·马斯克希望 OpenAI 商业化',
+                content: 'OpenAI 总裁表示，埃隆·马斯克希望 OpenAI 商业化。',
+              }),
+            },
+          },
+        ],
+      });
+    const translator = createOpenRouterEmailTranslator(
+      {
+        chat: {
+          completions: {
+            create,
+          },
+        },
+      },
+      { models: ['free/model-one', 'free/model-two'] },
+    );
+
+    await expect(
+      translator.translate(
+        translationInput({
+          title: 'Elon Musk Wanted OpenAI to Go Commercial',
+          content: 'OpenAI president said Elon Musk wanted OpenAI to go commercial.',
+        }),
+      ),
+    ).resolves.toEqual({
+      title: '埃隆·马斯克希望 OpenAI 商业化',
+      content: 'OpenAI 总裁表示，埃隆·马斯克希望 OpenAI 商业化。',
+      model: 'free/model-two',
+    });
+    expect(create.mock.calls.map((call) => call[0].model)).toEqual([
+      'free/model-one',
+      'free/model-two',
+    ]);
   });
 });

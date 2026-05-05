@@ -176,7 +176,8 @@ describe('OpenRouter analyzer', () => {
 
     expect(payload.model).toBe('openai/gpt-5-mini');
     expect(payload.models).toBeUndefined();
-    expect(payload.max_tokens).toBe(500);
+    expect(payload.max_completion_tokens).toBe(500);
+    expect(payload.max_tokens).toBeUndefined();
     expect(payload.temperature).toBe(0);
     expect(payload.provider).toBeUndefined();
     expect(create.mock.calls[0][1]).toEqual({ timeout: 60_000, maxRetries: 0 });
