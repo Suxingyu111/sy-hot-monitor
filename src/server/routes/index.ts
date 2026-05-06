@@ -4,6 +4,7 @@ import { createArticlesRoutes } from './articlesRoutes.js';
 import { createConfigRoutes } from './configRoutes.js';
 import { createEmailRoutes } from './emailRoutes.js';
 import { createEventsRoutes } from './eventsRoutes.js';
+import { createItemActionsRoutes } from './itemActionsRoutes.js';
 import { createKeywordsRoutes } from './keywordsRoutes.js';
 import {
   createScansRoutes,
@@ -32,6 +33,7 @@ export function createApiRouter(db: AppDatabase, options: ApiRouterOptions = {})
   router.use('/sources', createSourcesRoutes(db));
   router.use('/events', createEventsRoutes(db));
   router.use('/articles', createArticlesRoutes(db));
+  router.use('/item-actions', createItemActionsRoutes(db));
   router.use('/scans', createScansRoutes(db, runScan));
   router.use('/config', createConfigRoutes());
   if (options.email) {

@@ -9,6 +9,7 @@ import {
   fetchScanRuns,
   fetchSources,
   fetchTopics,
+  setItemAction,
   triggerScan,
   updateKeywordEnabled,
   updateSource,
@@ -68,25 +69,69 @@ const article = {
   platform: 'hacker_news',
 };
 
+const enrichedArticle = {
+  ...article,
+  sourceType: 'search',
+  authorityLevel: 'trusted',
+  engagementJson: { likes: 12, nested: { keptInRaw: true } },
+  engagementSummary: { metrics: { likes: 12, reposted: false, label: 'hot' } },
+  enrichment: {
+    extractedTitle: 'Extracted title',
+    fullTextPreview: 'Preview text',
+    siteName: 'Example Site',
+    status: 'success',
+    metadataJson: {},
+    fetchedAt: '2026-05-03T08:00:05.000Z',
+    missingReasons: [],
+  },
+  actionState: { read: false, saved: true, ignored: false },
+};
+
+const event = {
+  id: 'event_1',
+  title: 'OpenAI 发布新模型',
+  summary: '官方来源确认的模型更新。',
+  eventType: 'model_release',
+  confidence: 'high',
+  heatScore: 95,
+  spoofRisk: 'low',
+  notificationLevel: 'immediate',
+  status: 'active',
+  firstSeenAt: '2026-05-03T00:00:00.000Z',
+  lastSeenAt: '2026-05-03T00:00:00.000Z',
+  analysisJson: {},
+  evidence: [
+    {
+      id: 'evidence_1',
+      eventId: 'event_1',
+      rawItemId: 'raw_1',
+      sourcePlatform: 'rss',
+      sourceType: 'official',
+      authorityLevel: 'official',
+      engagementJson: { likes: 8 },
+      engagementSummary: { metrics: { likes: 8 } },
+      publishedAt: '2026-05-03T07:30:00.000Z',
+      collectedAt: '2026-05-03T08:00:00.000Z',
+      publishedAtPrecision: 'exact',
+      freshnessStatus: 'fresh',
+      enrichment: {
+        status: 'success',
+        fullTextPreview: 'Evidence preview',
+        metadataJson: {},
+        missingReasons: [],
+      },
+      actionState: { read: true, saved: false, ignored: false },
+      url: 'https://openai.com/news/model-update',
+      title: 'Release notes',
+      reason: '可信来源',
+      createdAt: '2026-05-03T08:00:00.000Z',
+    },
+  ],
+};
+
 describe('client api', () => {
   it('returns event items from a valid response', async () => {
-    const items = [
-      {
-        id: 'event_1',
-        title: 'OpenAI 发布新模型',
-        summary: '官方来源确认的模型更新。',
-        eventType: 'model_release',
-        confidence: 'high',
-        heatScore: 95,
-        spoofRisk: 'low',
-        notificationLevel: 'immediate',
-        status: 'active',
-        firstSeenAt: '2026-05-03T00:00:00.000Z',
-        lastSeenAt: '2026-05-03T00:00:00.000Z',
-        analysisJson: {},
-        evidence: [],
-      },
-    ];
+    const items = [event];
 
     vi.stubGlobal(
       'fetch',
@@ -201,6 +246,26 @@ describe('client api', () => {
     await expect(fetchEvents()).rejects.toThrow('热点列表加载失败');
   });
 
+  it('rejects event responses with malformed evidence enrichment fields', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          items: [{
+            ...event,
+            evidence: [{
+              ...event.evidence[0],
+              actionState: { read: true, saved: 'yes', ignored: false },
+            }],
+          }],
+        }),
+      }),
+    );
+
+    await expect(fetchEvents()).rejects.toThrow('热点列表加载失败');
+  });
+
   it('wraps scan HTTP failures with a Chinese error', async () => {
     vi.stubGlobal(
       'fetch',
@@ -302,11 +367,11 @@ describe('client api', () => {
       'fetch',
       vi.fn().mockResolvedValue({
         ok: true,
-        json: vi.fn().mockResolvedValue({ items: [article] }),
+        json: vi.fn().mockResolvedValue({ items: [enrichedArticle] }),
       }),
     );
 
-    await expect(fetchArticles()).resolves.toEqual([article]);
+    await expect(fetchArticles()).resolves.toEqual([enrichedArticle]);
   });
 
   it('encodes article search queries', async () => {
@@ -398,6 +463,66 @@ describe('client api', () => {
     );
 
     await expect(fetchArticles()).rejects.toThrow('文章加载失败');
+  });
+
+  it.each([
+    [{ ...enrichedArticle, engagementSummary: { metrics: { likes: [] } } }],
+    [{ ...enrichedArticle, enrichment: { status: 'success', missingReasons: [1] } }],
+    [{ ...enrichedArticle, actionState: { read: false, saved: 'yes', ignored: false } }],
+  ])('rejects article responses with malformed compact optional fields', async (badArticle) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ items: [badArticle] }),
+      }),
+    );
+
+    await expect(fetchArticles()).rejects.toThrow('文章加载失败');
+  });
+
+  it('patches item actions and returns action state', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({
+        actionState: { read: false, saved: true, ignored: false },
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      setItemAction({
+        targetType: 'raw_item',
+        targetId: 'raw 1',
+        action: 'saved',
+        enabled: true,
+      }),
+    ).resolves.toEqual({
+      actionState: { read: false, saved: true, ignored: false },
+    });
+    expect(fetchMock).toHaveBeenCalledWith('/api/item-actions/raw_item/raw%201/saved', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+  });
+
+  it('wraps item action failures with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+      }),
+    );
+
+    await expect(
+      setItemAction({
+        targetType: 'event',
+        targetId: 'event_1',
+        action: 'ignored',
+        enabled: true,
+      }),
+    ).rejects.toThrow('动作更新失败');
   });
 
   it('returns topics from a valid response', async () => {

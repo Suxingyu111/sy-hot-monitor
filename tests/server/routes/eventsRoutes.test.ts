@@ -9,7 +9,9 @@ import {
   createEventsRepository,
   type CreateEventInput,
 } from '../../../src/server/storage/eventsRepository';
+import { createRawItemEnrichmentsRepository } from '../../../src/server/storage/rawItemEnrichmentsRepository';
 import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRepository';
+import { createUserActionsRepository } from '../../../src/server/storage/userActionsRepository';
 import type { RawCandidate } from '../../../src/shared/types';
 
 function createEventInput(
@@ -312,6 +314,97 @@ describe('events routes', () => {
           sourcePlatform: 'search_rss',
         }],
       });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('returns enriched evidence metadata in event list and detail responses', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const app = createApp({ db });
+      const rawItem = createRawItemsRepository(db).saveMany([
+        rawCandidate({
+          sourceType: 'official',
+          authorityLevel: 'official',
+          engagementJson: {
+            likes: 21,
+            reposts: '8',
+            promoted: false,
+            nested: { ignored: true },
+          },
+          publishedAtPrecision: 'exact',
+          freshnessStatus: 'fresh',
+        }),
+      ])[0];
+      createRawItemEnrichmentsRepository(db).upsert({
+        rawItemId: rawItem.id as string,
+        extractedTitle: 'Extracted evidence title',
+        fullText: 'Evidence full text preview',
+        siteName: 'Example Site',
+        status: 'success',
+        metadataJson: {},
+        fetchedAt: '2026-05-03T08:00:05.000Z',
+      });
+      createUserActionsRepository(db).setAction({
+        targetType: 'raw_item',
+        targetId: rawItem.id as string,
+        action: 'read',
+        enabled: true,
+      });
+      const event = createEventsRepository(db).createEvent(
+        createEventInput({
+          evidence: [{
+            rawItemId: rawItem.id,
+            url: rawItem.url,
+            title: rawItem.title,
+            reason: '官方原文证据',
+          }],
+        }),
+      );
+
+      const listResponse = await request(app).get('/api/events');
+      const detailResponse = await request(app).get(`/api/events/${event.id}`);
+
+      expect(listResponse.status).toBe(200);
+      expect(listResponse.body.items[0].evidence[0]).toMatchObject({
+        rawItemId: rawItem.id,
+        sourceType: 'official',
+        authorityLevel: 'official',
+        engagementJson: {
+          likes: 21,
+          reposts: '8',
+          promoted: false,
+          nested: { ignored: true },
+        },
+        engagementSummary: {
+          metrics: {
+            likes: 21,
+            reposts: '8',
+            promoted: false,
+          },
+        },
+        publishedAt: '2026-05-03T07:30:00.000Z',
+        collectedAt: '2026-05-03T08:00:00.000Z',
+        publishedAtPrecision: 'exact',
+        freshnessStatus: 'fresh',
+        enrichment: {
+          extractedTitle: 'Extracted evidence title',
+          siteName: 'Example Site',
+          fullTextPreview: 'Evidence full text preview',
+          status: 'success',
+        },
+        actionState: { read: true, saved: false, ignored: false },
+      });
+      expect(detailResponse.status).toBe(200);
+      expect(detailResponse.body.evidence[0]).toMatchObject(
+        listResponse.body.items[0].evidence[0],
+      );
+      expect(
+        detailResponse.body.evidence[0].engagementSummary.metrics,
+      ).not.toHaveProperty('nested');
     } finally {
       db.close();
     }

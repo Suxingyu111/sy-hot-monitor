@@ -5,8 +5,10 @@ import {
   createDatabase,
   migrateDatabase,
 } from '../../../src/server/storage/database';
+import { createRawItemEnrichmentsRepository } from '../../../src/server/storage/rawItemEnrichmentsRepository';
 import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRepository';
 import { createSourcesRepository } from '../../../src/server/storage/sourcesRepository';
+import { createUserActionsRepository } from '../../../src/server/storage/userActionsRepository';
 import type { RawCandidate } from '../../../src/shared/types';
 
 function candidate(overrides: Partial<RawCandidate> = {}): RawCandidate {
@@ -106,6 +108,97 @@ describe('articles API', () => {
         sourceId: source.id,
         sourceName: 'HN New',
       });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('returns enrichment summaries and action state for compact article cards', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItem = createRawItemsRepository(db).saveMany([
+        candidate({
+          title: 'Collector title',
+          content: 'Collector content',
+          engagementJson: {
+            likes: 12,
+            replies: 3,
+            nested: { ignored: true },
+            empty: null,
+          },
+        }),
+      ])[0];
+      createRawItemEnrichmentsRepository(db).upsert({
+        rawItemId: rawItem.id as string,
+        fullText: 'Full article body for preview',
+        author: 'Example Author',
+        siteName: 'Example Site',
+        status: 'success',
+        metadataJson: {},
+        fetchedAt: '2026-05-03T08:00:05.000Z',
+      });
+      createUserActionsRepository(db).setAction({
+        targetType: 'raw_item',
+        targetId: rawItem.id as string,
+        action: 'saved',
+        enabled: true,
+      });
+
+      const response = await request(createApp({ db })).get('/api/articles');
+
+      expect(response.status).toBe(200);
+      expect(response.body.items[0]).toMatchObject({
+        enrichment: {
+          author: 'Example Author',
+          siteName: 'Example Site',
+          status: 'success',
+          fullTextPreview: 'Full article body for preview',
+        },
+        actionState: { read: false, saved: true, ignored: false },
+        engagementSummary: {
+          metrics: { likes: 12, replies: 3 },
+        },
+      });
+      expect(response.body.items[0].engagementSummary.metrics).not.toHaveProperty('nested');
+      expect(response.body.items[0].engagementSummary.metrics).not.toHaveProperty('empty');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('hides ignored articles from the default list', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItems = createRawItemsRepository(db);
+      const visible = rawItems.saveMany([
+        candidate({
+          title: 'Visible story',
+          url: 'https://example.com/visible',
+        }),
+      ])[0];
+      const ignored = rawItems.saveMany([
+        candidate({
+          title: 'Ignored story',
+          url: 'https://example.com/ignored',
+        }),
+      ])[0];
+      createUserActionsRepository(db).setAction({
+        targetType: 'raw_item',
+        targetId: ignored.id as string,
+        action: 'ignored',
+        enabled: true,
+      });
+
+      const response = await request(createApp({ db })).get('/api/articles');
+
+      expect(response.status).toBe(200);
+      expect(response.body.items.map((item: { id: string }) => item.id)).toEqual([
+        visible.id,
+      ]);
     } finally {
       db.close();
     }

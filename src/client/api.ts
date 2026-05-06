@@ -1,10 +1,15 @@
 import type {
+  ContentEnrichmentSummary,
+  EngagementSummary,
   HotEvent,
   Keyword,
   SearchArticle,
   SourceConfig,
   SourcePlatformGroup,
   Topic,
+  UserActionKind,
+  UserActionState,
+  UserActionTargetType,
 } from '../shared/types';
 
 export interface ScanRun {
@@ -136,6 +141,40 @@ const sourcePlatforms = [
   'bilibili',
   'weibo_hot',
 ] as const satisfies readonly SourceConfig['platform'][];
+const confidences = ['high', 'medium', 'low'] as const satisfies readonly HotEvent['confidence'][];
+const spoofRisks = ['high', 'medium', 'low'] as const satisfies readonly HotEvent['spoofRisk'][];
+const notificationLevels = [
+  'immediate',
+  'digest',
+  'none',
+] as const satisfies readonly HotEvent['notificationLevel'][];
+const eventStatuses = [
+  'active',
+  'pending_analysis',
+  'dismissed',
+] as const satisfies readonly HotEvent['status'][];
+const publishedAtPrecisions = [
+  'exact',
+  'date',
+  'relative',
+  'unknown',
+] as const satisfies readonly NonNullable<SearchArticle['publishedAtPrecision']>[];
+const freshnessStatuses = [
+  'fresh',
+  'late',
+  'stale',
+  'unknown',
+] as const satisfies readonly NonNullable<SearchArticle['freshnessStatus']>[];
+const enrichmentStatuses = [
+  'success',
+  'not_provided',
+  'fetch_timeout',
+  'fetch_failed',
+  'metadata_missing',
+  'extract_failed',
+  'blocked',
+  'skipped',
+] as const satisfies readonly ContentEnrichmentSummary['status'][];
 
 function isRecord(data: unknown): data is Record<string, unknown> {
   return typeof data === 'object' && data !== null;
@@ -143,10 +182,6 @@ function isRecord(data: unknown): data is Record<string, unknown> {
 
 function isJsonObject(data: unknown): data is Record<string, unknown> {
   return isRecord(data) && !Array.isArray(data);
-}
-
-function isEventsResponse(data: unknown): data is { items: HotEvent[] } {
-  return typeof data === 'object' && data !== null && Array.isArray((data as { items?: unknown }).items);
 }
 
 function isFiniteNumber(data: unknown): data is number {
@@ -181,6 +216,99 @@ function isSourcePlatform(value: unknown): value is SourceConfig['platform'] {
   return (
     typeof value === 'string' &&
     sourcePlatforms.includes(value as SourceConfig['platform'])
+  );
+}
+
+function isConfidence(value: unknown): value is HotEvent['confidence'] {
+  return typeof value === 'string' && confidences.includes(value as HotEvent['confidence']);
+}
+
+function isSpoofRisk(value: unknown): value is HotEvent['spoofRisk'] {
+  return typeof value === 'string' && spoofRisks.includes(value as HotEvent['spoofRisk']);
+}
+
+function isNotificationLevel(value: unknown): value is HotEvent['notificationLevel'] {
+  return (
+    typeof value === 'string' &&
+    notificationLevels.includes(value as HotEvent['notificationLevel'])
+  );
+}
+
+function isEventStatus(value: unknown): value is HotEvent['status'] {
+  return typeof value === 'string' && eventStatuses.includes(value as HotEvent['status']);
+}
+
+function isPublishedAtPrecision(
+  value: unknown,
+): value is NonNullable<SearchArticle['publishedAtPrecision']> {
+  return (
+    typeof value === 'string' &&
+    publishedAtPrecisions.includes(
+      value as NonNullable<SearchArticle['publishedAtPrecision']>,
+    )
+  );
+}
+
+function isFreshnessStatus(
+  value: unknown,
+): value is NonNullable<SearchArticle['freshnessStatus']> {
+  return (
+    typeof value === 'string' &&
+    freshnessStatuses.includes(value as NonNullable<SearchArticle['freshnessStatus']>)
+  );
+}
+
+function isEnrichmentStatus(value: unknown): value is ContentEnrichmentSummary['status'] {
+  return (
+    typeof value === 'string' &&
+    enrichmentStatuses.includes(value as ContentEnrichmentSummary['status'])
+  );
+}
+
+function isMetricValue(value: unknown): value is number | string | boolean {
+  return typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean';
+}
+
+function isEngagementSummary(data: unknown): data is EngagementSummary {
+  return (
+    isRecord(data) &&
+    isJsonObject(data.metrics) &&
+    Object.values(data.metrics).every(isMetricValue) &&
+    isOptionalString(data.label)
+  );
+}
+
+function isUserActionState(data: unknown): data is UserActionState {
+  return (
+    isRecord(data) &&
+    typeof data.read === 'boolean' &&
+    typeof data.saved === 'boolean' &&
+    typeof data.ignored === 'boolean'
+  );
+}
+
+function isContentEnrichmentSummary(data: unknown): data is ContentEnrichmentSummary {
+  if (!isRecord(data)) return false;
+
+  return (
+    isOptionalString(data.canonicalUrl) &&
+    isOptionalString(data.resolvedUrl) &&
+    isOptionalString(data.extractedTitle) &&
+    isOptionalString(data.excerpt) &&
+    isOptionalString(data.fullTextPreview) &&
+    isOptionalString(data.author) &&
+    isOptionalString(data.siteName) &&
+    isOptionalString(data.language) &&
+    isOptionalString(data.imageUrl) &&
+    isOptionalString(data.publishedAt) &&
+    isOptionalString(data.publishedAtSource) &&
+    (data.metadataJson === undefined || isJsonObject(data.metadataJson)) &&
+    isEnrichmentStatus(data.status) &&
+    isOptionalString(data.errorMessage) &&
+    isOptionalString(data.fetchedAt) &&
+    isOptionalString(data.contentFingerprint) &&
+    Array.isArray(data.missingReasons) &&
+    data.missingReasons.every((reason) => typeof reason === 'string')
   );
 }
 
@@ -305,6 +433,25 @@ function isSearchArticle(data: unknown): data is SearchArticle {
     (data.authorityLevel === undefined || isSourceAuthorityLevel(data.authorityLevel)) &&
     isOptionalString(data.externalId) &&
     (data.engagementJson === undefined || isJsonObject(data.engagementJson)) &&
+    (
+      data.engagementSummary === undefined ||
+      isEngagementSummary(data.engagementSummary)
+    ) &&
+    (
+      data.enrichment === undefined ||
+      isContentEnrichmentSummary(data.enrichment)
+    ) &&
+    (data.actionState === undefined || isUserActionState(data.actionState)) &&
+    isOptionalString(data.dedupeKey) &&
+    isOptionalString(data.contentFingerprint) &&
+    (
+      data.publishedAtPrecision === undefined ||
+      isPublishedAtPrecision(data.publishedAtPrecision)
+    ) &&
+    (
+      data.freshnessStatus === undefined ||
+      isFreshnessStatus(data.freshnessStatus)
+    ) &&
     typeof data.url === 'string' &&
     typeof data.title === 'string' &&
     typeof data.summary === 'string' &&
@@ -317,6 +464,74 @@ function isSearchArticle(data: unknown): data is SearchArticle {
 
 function isArticlesResponse(data: unknown): data is { items: SearchArticle[] } {
   return isRecord(data) && Array.isArray(data.items) && data.items.every(isSearchArticle);
+}
+
+function isEventEvidence(data: unknown): data is HotEvent['evidence'][number] {
+  if (!isRecord(data)) return false;
+
+  return (
+    typeof data.id === 'string' &&
+    typeof data.eventId === 'string' &&
+    isOptionalString(data.rawItemId) &&
+    isOptionalString(data.sourceName) &&
+    (data.sourcePlatform === undefined || isSourcePlatform(data.sourcePlatform)) &&
+    (data.sourceType === undefined || isSourceType(data.sourceType)) &&
+    (
+      data.authorityLevel === undefined ||
+      isSourceAuthorityLevel(data.authorityLevel)
+    ) &&
+    (data.engagementJson === undefined || isJsonObject(data.engagementJson)) &&
+    (
+      data.engagementSummary === undefined ||
+      isEngagementSummary(data.engagementSummary)
+    ) &&
+    isOptionalString(data.publishedAt) &&
+    isOptionalString(data.collectedAt) &&
+    (
+      data.publishedAtPrecision === undefined ||
+      isPublishedAtPrecision(data.publishedAtPrecision)
+    ) &&
+    (
+      data.freshnessStatus === undefined ||
+      isFreshnessStatus(data.freshnessStatus)
+    ) &&
+    (
+      data.enrichment === undefined ||
+      isContentEnrichmentSummary(data.enrichment)
+    ) &&
+    (data.actionState === undefined || isUserActionState(data.actionState)) &&
+    isOptionalString(data.keywordValue) &&
+    typeof data.url === 'string' &&
+    typeof data.title === 'string' &&
+    typeof data.reason === 'string' &&
+    typeof data.createdAt === 'string'
+  );
+}
+
+function isHotEvent(data: unknown): data is HotEvent {
+  if (!isRecord(data)) return false;
+
+  return (
+    typeof data.id === 'string' &&
+    isOptionalString(data.topicId) &&
+    typeof data.title === 'string' &&
+    typeof data.summary === 'string' &&
+    typeof data.eventType === 'string' &&
+    isConfidence(data.confidence) &&
+    isFiniteNumber(data.heatScore) &&
+    isSpoofRisk(data.spoofRisk) &&
+    isNotificationLevel(data.notificationLevel) &&
+    isEventStatus(data.status) &&
+    typeof data.firstSeenAt === 'string' &&
+    typeof data.lastSeenAt === 'string' &&
+    isJsonObject(data.analysisJson) &&
+    Array.isArray(data.evidence) &&
+    data.evidence.every(isEventEvidence)
+  );
+}
+
+function isEventsResponse(data: unknown): data is { items: HotEvent[] } {
+  return isRecord(data) && Array.isArray(data.items) && data.items.every(isHotEvent);
 }
 
 export async function fetchEvents(options: EventQueryOptions = {}): Promise<HotEvent[]> {
@@ -557,5 +772,31 @@ export async function fetchArticles(
     return data.items;
   } catch {
     throw new Error('文章加载失败');
+  }
+}
+
+export async function setItemAction(input: {
+  targetType: UserActionTargetType;
+  targetId: string;
+  action: UserActionKind;
+  enabled: boolean;
+}): Promise<{ actionState: UserActionState }> {
+  try {
+    const response = await fetch(
+      `/api/item-actions/${encodeURIComponent(input.targetType)}/${encodeURIComponent(input.targetId)}/${encodeURIComponent(input.action)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: input.enabled }),
+      },
+    );
+    if (!response.ok) throw new Error('动作更新失败');
+    const data = (await response.json()) as unknown;
+    if (!isRecord(data) || !isUserActionState(data.actionState)) {
+      throw new Error('动作更新失败');
+    }
+    return { actionState: data.actionState };
+  } catch {
+    throw new Error('动作更新失败');
   }
 }

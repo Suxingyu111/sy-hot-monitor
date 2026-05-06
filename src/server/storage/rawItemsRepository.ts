@@ -1,14 +1,18 @@
 import type {
+  EngagementSummary,
   FreshnessStatus,
   RawCandidate,
   SearchArticle,
   SourceAuthorityLevel,
   SourcePlatform,
   SourcePlatformGroup,
+  UserActionState,
 } from '../../shared/types.js';
 import { canonicalizeUrl } from '../analysis/dedupe.js';
 import { evaluateCandidateFreshness } from '../collector/freshness.js';
 import { createId, type AppDatabase } from './database.js';
+import { createRawItemEnrichmentsRepository } from './rawItemEnrichmentsRepository.js';
+import { createUserActionsRepository } from './userActionsRepository.js';
 import { createHash } from 'node:crypto';
 
 interface RawItemRow {
@@ -199,6 +203,26 @@ function parseJsonObject(value: string | null): Record<string, unknown> {
   }
 }
 
+function actionStateOrDefault(value: UserActionState | undefined): UserActionState {
+  return value ?? { read: false, saved: false, ignored: false };
+}
+
+function engagementSummary(value: Record<string, unknown>): EngagementSummary | undefined {
+  const metrics: Record<string, number | string | boolean> = {};
+
+  for (const [key, metric] of Object.entries(value)) {
+    if (
+      typeof metric === 'number' ||
+      typeof metric === 'string' ||
+      typeof metric === 'boolean'
+    ) {
+      metrics[key] = metric;
+    }
+  }
+
+  return Object.keys(metrics).length > 0 ? { metrics } : undefined;
+}
+
 const maxSummaryLength = 280;
 
 function cleanSummary(value: string): string {
@@ -303,6 +327,8 @@ function contentFingerprint(candidate: RawCandidate): string {
 }
 
 export function createRawItemsRepository(db: AppDatabase) {
+  const enrichments = createRawItemEnrichmentsRepository(db);
+  const userActions = createUserActionsRepository(db);
   const sourceExists = db.prepare('SELECT 1 FROM sources WHERE id = @id LIMIT 1');
   const insertRawItem = db.prepare(
     `INSERT OR IGNORE INTO raw_items (
@@ -557,7 +583,19 @@ export function createRawItemsRepository(db: AppDatabase) {
         LIMIT @limit`,
       ).all(params);
 
-      return (rows as RawItemRow[]).map(toSearchArticle);
+      const articles = (rows as RawItemRow[]).map(toSearchArticle);
+      const ids = articles.map((article) => article.id);
+      const enrichmentById = enrichments.findSummaryByRawItemIds(ids);
+      const actionById = userActions.statesForTargets('raw_item', ids);
+
+      return articles
+        .map((article) => ({
+          ...article,
+          engagementSummary: engagementSummary(article.engagementJson ?? {}),
+          enrichment: enrichmentById.get(article.id),
+          actionState: actionStateOrDefault(actionById.get(article.id)),
+        }))
+        .filter((article) => article.actionState.ignored !== true);
     },
 
     findCandidatesByIds(ids: string[]): RawCandidate[] {

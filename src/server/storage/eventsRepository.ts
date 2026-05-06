@@ -1,5 +1,6 @@
 import type {
   Confidence,
+  EngagementSummary,
   EventEvidence,
   EventStatus,
   HotEvent,
@@ -9,8 +10,11 @@ import type {
   SourcePlatformGroup,
   SpoofRisk,
   FreshnessStatus,
+  PublishedAtPrecision,
 } from '../../shared/types.js';
 import { createId, nowIso, type AppDatabase } from './database.js';
+import { createRawItemEnrichmentsRepository } from './rawItemEnrichmentsRepository.js';
+import { createUserActionsRepository } from './userActionsRepository.js';
 
 export interface CreateEventEvidenceInput {
   rawItemId?: string;
@@ -55,6 +59,13 @@ interface EventEvidenceRow {
   raw_item_id: string | null;
   source_name: string | null;
   source_platform: SourcePlatform | null;
+  source_type: 'official' | 'community' | 'search' | null;
+  authority_level: SourceAuthorityLevel | null;
+  engagement_json: string | null;
+  published_at: string | null;
+  collected_at: string | null;
+  published_at_precision: PublishedAtPrecision | null;
+  freshness_status: FreshnessStatus | null;
   keyword_value: string | null;
   url: string;
   title: string;
@@ -93,13 +104,53 @@ export interface EventListOptions {
   direction?: 'asc' | 'desc';
 }
 
+function parseJsonObject(value: string | null): Record<string, unknown> {
+  if (!value) return {};
+
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function engagementSummary(value: Record<string, unknown>): EngagementSummary | undefined {
+  const metrics: Record<string, number | string | boolean> = {};
+
+  for (const [key, metric] of Object.entries(value)) {
+    if (
+      typeof metric === 'number' ||
+      typeof metric === 'string' ||
+      typeof metric === 'boolean'
+    ) {
+      metrics[key] = metric;
+    }
+  }
+
+  return Object.keys(metrics).length > 0 ? { metrics } : undefined;
+}
+
 function mapEvidence(row: EventEvidenceRow): EventEvidence {
+  const engagementJson =
+    row.engagement_json === null ? undefined : parseJsonObject(row.engagement_json);
+
   return {
     id: row.id,
     eventId: row.event_id,
     rawItemId: row.raw_item_id ?? undefined,
     sourceName: row.source_name ?? undefined,
     sourcePlatform: row.source_platform ?? undefined,
+    sourceType: row.source_type ?? undefined,
+    authorityLevel: row.authority_level ?? undefined,
+    engagementJson,
+    engagementSummary: engagementJson ? engagementSummary(engagementJson) : undefined,
+    publishedAt: row.published_at ?? undefined,
+    collectedAt: row.collected_at ?? undefined,
+    publishedAtPrecision: row.published_at_precision ?? undefined,
+    freshnessStatus: row.freshness_status ?? undefined,
     keywordValue: row.keyword_value ?? undefined,
     url: row.url,
     title: row.title,
@@ -237,6 +288,24 @@ function eventSortExpression(sort: EventListSort | undefined): string {
 }
 
 export function createEventsRepository(db: AppDatabase) {
+  const enrichments = createRawItemEnrichmentsRepository(db);
+  const userActions = createUserActionsRepository(db);
+
+  function attachEvidenceDetails(evidenceRows: EventEvidenceRow[]): EventEvidence[] {
+    const evidence = evidenceRows.map(mapEvidence);
+    const rawItemIds = evidence
+      .map((item) => item.rawItemId)
+      .filter((id): id is string => Boolean(id));
+    const enrichmentById = enrichments.findSummaryByRawItemIds(rawItemIds);
+    const actionById = userActions.statesForTargets('raw_item', rawItemIds);
+
+    return evidence.map((item) => ({
+      ...item,
+      enrichment: item.rawItemId ? enrichmentById.get(item.rawItemId) : undefined,
+      actionState: item.rawItemId ? actionById.get(item.rawItemId) : undefined,
+    }));
+  }
+
   function getById(id: string): HotEvent | undefined {
     const row = db
       .prepare('SELECT * FROM events WHERE id = @id')
@@ -252,6 +321,13 @@ export function createEventsRepository(db: AppDatabase) {
           event_evidence.*,
           sources.name AS source_name,
           raw_items.platform AS source_platform,
+          raw_items.source_type,
+          raw_items.authority_level,
+          raw_items.engagement_json,
+          raw_items.published_at,
+          raw_items.collected_at,
+          raw_items.published_at_precision,
+          raw_items.freshness_status,
           json_extract(raw_items.raw_json, '$.keywordValue') AS keyword_value
         FROM event_evidence
         LEFT JOIN raw_items ON raw_items.id = event_evidence.raw_item_id
@@ -261,7 +337,7 @@ export function createEventsRepository(db: AppDatabase) {
       )
       .all({ eventId: id }) as EventEvidenceRow[];
 
-    return mapEvent(row, evidenceRows.map(mapEvidence));
+    return mapEvent(row, attachEvidenceDetails(evidenceRows));
   }
 
   const insertEvent = db.prepare(
