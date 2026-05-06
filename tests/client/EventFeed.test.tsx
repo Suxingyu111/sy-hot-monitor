@@ -294,6 +294,142 @@ describe('EventFeed', () => {
     expect(screen.getByText('Suspicious Source')).toBeInTheDocument();
     expect(screen.getByText('Suspicious Source').closest('a')).not.toBeInTheDocument();
   });
+
+  it('renders evidence chain strength and toggles all evidence reasons', () => {
+    const enrichedEvent: HotEvent = {
+      ...event,
+      evidence: [
+        {
+          ...event.evidence[0],
+          rawItemId: 'raw_1',
+          sourcePlatform: 'rss',
+          sourceType: 'official',
+          authorityLevel: 'official',
+          publishedAt: '2026-05-03T07:30:00.000Z',
+          collectedAt: '2026-05-03T08:00:00.000Z',
+          engagementSummary: { metrics: { likes: 10 } },
+          enrichment: {
+            fullTextPreview: 'Official source full text preview.',
+            status: 'success',
+            missingReasons: [],
+          },
+        },
+        {
+          id: 'evidence_2',
+          eventId: event.id,
+          url: 'https://news.ycombinator.com/item?id=1',
+          title: 'HN discussion',
+          reason: '社区热议',
+          createdAt: event.firstSeenAt,
+          sourcePlatform: 'hacker_news',
+          sourceType: 'community',
+          authorityLevel: 'community',
+        },
+      ],
+    };
+
+    render(<EventFeed events={[enrichedEvent]} loading={false} />);
+
+    expect(screen.getByText('证据：2')).toBeInTheDocument();
+    expect(screen.getByText('平台：2')).toBeInTheDocument();
+    expect(screen.getByText('官方/可信：1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '展开全部理由' }));
+
+    expect(screen.getByText('Official source full text preview.')).toBeInTheDocument();
+    expect(screen.getByText('赞 10')).toBeInTheDocument();
+    expect(screen.getByText('社区热议')).toBeInTheDocument();
+  });
+
+  it('filters event evidence to official or trusted sources', () => {
+    const mixedEvent: HotEvent = {
+      ...event,
+      evidence: [
+        {
+          ...event.evidence[0],
+          title: 'Official RSS source',
+          sourcePlatform: 'rss',
+          sourceType: 'official',
+          authorityLevel: 'official',
+        },
+        {
+          id: 'evidence_2',
+          eventId: event.id,
+          url: 'https://news.ycombinator.com/item?id=2',
+          title: 'Community HN source',
+          reason: '社区补充讨论',
+          createdAt: event.firstSeenAt,
+          sourcePlatform: 'hacker_news',
+          sourceType: 'community',
+          authorityLevel: 'community',
+        },
+      ],
+    };
+    const communityOnlyEvent: HotEvent = {
+      ...event,
+      id: 'event_community_only',
+      evidence: [
+        {
+          id: 'evidence_community_only',
+          eventId: 'event_community_only',
+          url: 'https://news.ycombinator.com/item?id=3',
+          title: 'Only community source',
+          reason: '只有社区讨论',
+          createdAt: event.firstSeenAt,
+          sourcePlatform: 'hacker_news',
+          sourceType: 'community',
+          authorityLevel: 'community',
+        },
+      ],
+    };
+
+    const { rerender } = render(<EventFeed events={[mixedEvent]} loading={false} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '只看官方/可信证据' }));
+
+    expect(screen.getByRole('button', { name: '显示全部证据' })).toBeInTheDocument();
+    expect(screen.getByText('Official RSS source')).toBeInTheDocument();
+    expect(screen.queryByText('Community HN source')).not.toBeInTheDocument();
+
+    rerender(<EventFeed events={[communityOnlyEvent]} loading={false} />);
+
+    expect(screen.getByText('暂无官方/可信证据')).toBeInTheDocument();
+  });
+
+  it('calls event action callback for read, saved and ignored actions', () => {
+    const onSetAction = vi.fn();
+
+    render(
+      <EventFeed
+        events={[event]}
+        loading={false}
+        onSetAction={onSetAction}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /标记已读热点/ }));
+    fireEvent.click(screen.getByRole('button', { name: /收藏热点/ }));
+    fireEvent.click(screen.getByRole('button', { name: /忽略热点/ }));
+
+    expect(onSetAction).toHaveBeenCalledWith({
+      targetType: 'event',
+      targetId: 'event_1',
+      action: 'read',
+      enabled: true,
+    });
+    expect(onSetAction).toHaveBeenCalledWith({
+      targetType: 'event',
+      targetId: 'event_1',
+      action: 'saved',
+      enabled: true,
+    });
+    expect(onSetAction).toHaveBeenCalledWith({
+      targetType: 'event',
+      targetId: 'event_1',
+      action: 'ignored',
+      enabled: true,
+    });
+  });
 });
 
 describe('ArticlesPanel', () => {

@@ -347,6 +347,31 @@ export function App() {
     }
   }
 
+  async function handleSetEventAction(input: {
+    targetType: 'event';
+    targetId: string;
+    action: 'read' | 'saved' | 'ignored';
+    enabled: boolean;
+  }) {
+    setError(null);
+    try {
+      const { actionState } = await setItemAction(input);
+      setEvents((currentEvents) => {
+        if (input.action === 'ignored' && actionState.ignored) {
+          return currentEvents.filter((event) => event.id !== input.targetId);
+        }
+
+        return currentEvents.map((event) => (
+          event.id === input.targetId
+            ? { ...event, actionState }
+            : event
+        ));
+      });
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : '动作更新失败');
+    }
+  }
+
   async function handleApplyScanFilters(filters: ScanRunQueryOptions) {
     setError(null);
     setScanRunFilters(filters);
@@ -402,6 +427,7 @@ export function App() {
         keywords={keywords}
         loading={loading}
         onApplyFilters={handleApplyEventFilters}
+        onSetAction={handleSetEventAction}
       />
     );
   }

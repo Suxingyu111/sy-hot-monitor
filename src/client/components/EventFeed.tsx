@@ -1,4 +1,7 @@
 import {
+  ArchiveX,
+  Bookmark,
+  CheckCheck,
   Flame,
   Link2,
   RadioTower,
@@ -10,7 +13,13 @@ import {
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { EventQueryOptions } from '../api';
-import type { HotEvent, Keyword, SourcePlatformGroup } from '../../shared/types';
+import type {
+  HotEvent,
+  Keyword,
+  SourcePlatformGroup,
+  UserActionKind,
+  UserActionState,
+} from '../../shared/types';
 import {
   filterableSourcePlatformGroupDefinitions,
   sourceDisplayGroupFor,
@@ -20,6 +29,7 @@ import {
 import { SourcePlatformLogo } from './SourcePlatformLogo';
 import { CardSpotlight } from './ui/aceternity';
 import { SignalSelect, type SignalSelectOption } from './ui/SignalSelect';
+import { engagementLabel, enrichmentMissingLabel } from '../signalFormat';
 
 interface EventFeedProps {
   events: HotEvent[];
@@ -27,9 +37,16 @@ interface EventFeedProps {
   filters?: EventQueryOptions;
   keywords?: Keyword[];
   onApplyFilters?: (filters: EventQueryOptions) => void | Promise<void>;
+  onSetAction?: (input: {
+    targetType: 'event';
+    targetId: string;
+    action: 'read' | 'saved' | 'ignored';
+    enabled: boolean;
+  }) => void | Promise<void>;
 }
 
 type EventSort = NonNullable<EventQueryOptions['sort']>;
+type EventWithActionState = HotEvent & { actionState?: UserActionState };
 
 const eventSortOptions: SignalSelectOption[] = [
   { value: 'newest', label: '最新发现', tone: 'cyan', hint: '按首次捕获时间' },
@@ -94,6 +111,26 @@ function eventPlatformGroups(event: HotEvent): SourcePlatformGroup[] {
   ));
 }
 
+function isTrustedEvidence(evidence: HotEvent['evidence'][number]): boolean {
+  return (
+    evidence.authorityLevel === 'official' ||
+    evidence.authorityLevel === 'trusted' ||
+    evidence.sourceType === 'official'
+  );
+}
+
+function trustedEvidenceCount(event: HotEvent): number {
+  return event.evidence.filter(isTrustedEvidence).length;
+}
+
+function evidencePlatformCount(event: HotEvent): number {
+  return eventPlatformGroups(event).length;
+}
+
+function eventActionState(event: HotEvent): UserActionState | undefined {
+  return (event as EventWithActionState).actionState;
+}
+
 function getRiskLabel(risk: HotEvent['spoofRisk']) {
   if (risk === 'high') return '高风险';
   if (risk === 'medium') return '需核验';
@@ -122,12 +159,15 @@ export function EventFeed({
   keywords = [],
   loading,
   onApplyFilters = () => undefined,
+  onSetAction,
 }: EventFeedProps) {
   const [query, setQuery] = useState(filters.q ?? '');
   const [confidence, setConfidence] = useState(filters.confidence?.toString() ?? '');
   const [sourceGroup, setSourceGroup] = useState(filters.sourceGroup?.toString() ?? '');
   const [keywordValue, setKeywordValue] = useState(filters.keywordValue ?? '');
   const [sort, setSort] = useState<EventSort>(filters.sort ?? 'newest');
+  const [allReasonsExpanded, setAllReasonsExpanded] = useState(false);
+  const [trustedOnly, setTrustedOnly] = useState(false);
 
   useEffect(() => {
     setQuery(filters.q ?? '');
@@ -161,6 +201,18 @@ export function EventFeed({
     setKeywordValue(mergedFilters.keywordValue ?? '');
     setSort(mergedFilters.sort ?? 'newest');
     void onApplyFilters(mergedFilters);
+  }
+
+  async function handleSetAction(event: HotEvent, action: UserActionKind) {
+    if (!onSetAction) return;
+
+    const enabled = !(eventActionState(event)?.[action] ?? false);
+    await onSetAction({
+      targetType: 'event',
+      targetId: event.id,
+      action,
+      enabled,
+    });
   }
 
   const filterControls = (
@@ -257,120 +309,203 @@ export function EventFeed({
   return (
     <section className="feed-panel event-feed" aria-label="热点信息流">
       {filterControls}
-      {events.map((event) => (
-        <CardSpotlight
-          className={`event-card event-card--${getHeatBand(event.heatScore)}`}
-          color="rgba(93, 228, 255, 0.14)"
-          key={event.id}
-        >
-          <div className="event-card__signal" aria-hidden="true" />
-          <div className="event-card__body">
-            <div className="event-card__topline">
-              {eventPlatformGroups(event).map((platformGroup) => {
-                const platformDefinition = sourcePlatformGroupDefinition(platformGroup);
+      <div className="reason-toolbar" aria-label="证据展示选项">
+        <button type="button" onClick={() => setAllReasonsExpanded((value) => !value)}>
+          {allReasonsExpanded ? '折叠全部理由' : '展开全部理由'}
+        </button>
+        <button type="button" onClick={() => setTrustedOnly((value) => !value)}>
+          {trustedOnly ? '显示全部证据' : '只看官方/可信证据'}
+        </button>
+      </div>
+      {events.map((event) => {
+        const visibleEvidence = trustedOnly
+          ? event.evidence.filter(isTrustedEvidence)
+          : event.evidence;
+        const displayedEvidence = visibleEvidence.slice(
+          0,
+          allReasonsExpanded ? visibleEvidence.length : 3,
+        );
+        const actionState = eventActionState(event);
 
-                return (
-                  <span
-                    aria-label={`平台：${platformDefinition.label}`}
-                    className={`source-platform-badge source-platform-badge--${platformDefinition.tone}`}
-                    key={platformGroup}
-                    title={platformDefinition.label}
-                  >
-                    <SourcePlatformLogo group={platformGroup} />
-                  </span>
-                );
-              })}
-              {eventKeywordValues(event).map((value) => (
-                <span className="article-card__keyword" key={value}>
-                  <Tag aria-hidden="true" size={14} />
-                  {value}
-                </span>
-              ))}
-            </div>
+        return (
+          <CardSpotlight
+            className={`event-card event-card--${getHeatBand(event.heatScore)}`}
+            color="rgba(93, 228, 255, 0.14)"
+            key={event.id}
+          >
+            <div className="event-card__signal" aria-hidden="true" />
+            <div className="event-card__body">
+              <div className="event-card__topline">
+                <div className="event-card__badges">
+                  {eventPlatformGroups(event).map((platformGroup) => {
+                    const platformDefinition = sourcePlatformGroupDefinition(platformGroup);
 
-            <div className="event-card__headline">
-              <h2>{event.title}</h2>
-              <span className="heat-meter" aria-label={`热度 ${event.heatScore}`}>
-                <Flame aria-hidden="true" size={18} />
-                {event.heatScore}
-              </span>
-            </div>
-
-            <p className="event-summary">{event.summary}</p>
-
-            <div className="signal-grid" aria-label="信任信号">
-              <span className="signal-pill signal-pill--verified">
-                <ShieldCheck aria-hidden="true" size={16} />
-                可信度：{event.confidence}
-              </span>
-              <span className="signal-pill signal-pill--heat">
-                <Flame aria-hidden="true" size={16} />
-                热度：{event.heatScore}
-              </span>
-              <span className="signal-pill signal-pill--risk">
-                <TriangleAlert aria-hidden="true" size={16} />
-                假冒风险：{getRiskLabel(event.spoofRisk)}
-              </span>
-              <span className="signal-pill signal-pill--evidence">
-                <Link2 aria-hidden="true" size={16} />
-                证据：{event.evidence.length}
-              </span>
-            </div>
-
-            {event.evidence.length > 0 ? (
-              <div className="evidence-rail" aria-label="来源证据">
-                {event.evidence.slice(0, 3).map((evidence) => {
-                  const isSafeUrl = isSafeSourceUrl(evidence.url);
-                  const platformGroup = sourceDisplayGroupFor({
-                    name: evidence.sourceName ?? evidence.title,
-                    platform: evidence.sourcePlatform,
-                    url: evidence.url,
-                  });
-                  const platformDefinition = sourcePlatformGroupDefinition(platformGroup);
-                  const sourceContent = (
-                    <>
-                      <Link2 aria-hidden="true" size={15} />
-                      <span className="source-link__text">
-                        <span>{evidence.title}</span>
-                        <span
-                          aria-label={`平台：${platformDefinition.label}`}
-                          className={`source-platform-badge source-platform-badge--${platformDefinition.tone}`}
-                          title={platformDefinition.label}
-                        >
-                          <SourcePlatformLogo group={platformGroup} size="sm" />
-                        </span>
-                        {evidence.reason ? (
-                          <span className="source-link__reason">{evidence.reason}</span>
-                        ) : null}
+                    return (
+                      <span
+                        aria-label={`平台：${platformDefinition.label}`}
+                        className={`source-platform-badge source-platform-badge--${platformDefinition.tone}`}
+                        key={platformGroup}
+                        title={platformDefinition.label}
+                      >
+                        <SourcePlatformLogo group={platformGroup} />
                       </span>
-                    </>
-                  );
-
-                  return isSafeUrl ? (
-                    <a
-                      className="source-link"
-                      href={evidence.url}
-                      key={evidence.id}
-                      rel="noopener noreferrer"
-                      target="_blank"
-                    >
-                      {sourceContent}
-                    </a>
-                  ) : (
-                    <span
-                      aria-disabled="true"
-                      className="source-link source-link--disabled"
-                      key={evidence.id}
-                    >
-                      {sourceContent}
+                    );
+                  })}
+                  {eventKeywordValues(event).map((value) => (
+                    <span className="article-card__keyword" key={value}>
+                      <Tag aria-hidden="true" size={14} />
+                      {value}
                     </span>
-                  );
-                })}
+                  ))}
+                </div>
+
+                {onSetAction ? (
+                  <div className="event-card__actions" aria-label="热点动作">
+                    <button
+                      aria-label={`标记已读热点：${event.title}`}
+                      aria-pressed={actionState?.read ?? false}
+                      className={`icon-action-button${actionState?.read ? ' icon-action-button--active' : ''}`}
+                      onClick={() => void handleSetAction(event, 'read')}
+                      title="已读"
+                      type="button"
+                    >
+                      <CheckCheck aria-hidden="true" size={16} />
+                    </button>
+                    <button
+                      aria-label={`收藏热点：${event.title}`}
+                      aria-pressed={actionState?.saved ?? false}
+                      className={`icon-action-button${actionState?.saved ? ' icon-action-button--active' : ''}`}
+                      onClick={() => void handleSetAction(event, 'saved')}
+                      title="收藏"
+                      type="button"
+                    >
+                      <Bookmark aria-hidden="true" size={16} />
+                    </button>
+                    <button
+                      aria-label={`忽略热点：${event.title}`}
+                      aria-pressed={actionState?.ignored ?? false}
+                      className={`icon-action-button icon-action-button--danger${actionState?.ignored ? ' icon-action-button--active' : ''}`}
+                      onClick={() => void handleSetAction(event, 'ignored')}
+                      title="忽略"
+                      type="button"
+                    >
+                      <ArchiveX aria-hidden="true" size={16} />
+                    </button>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-          </div>
-        </CardSpotlight>
-      ))}
+
+              <div className="event-card__headline">
+                <h2>{event.title}</h2>
+                <span className="heat-meter" aria-label={`热度 ${event.heatScore}`}>
+                  <Flame aria-hidden="true" size={18} />
+                  {event.heatScore}
+                </span>
+              </div>
+
+              <p className="event-summary">{event.summary}</p>
+
+              <div className="signal-grid" aria-label="信任信号">
+                <span className="signal-pill signal-pill--verified">
+                  <ShieldCheck aria-hidden="true" size={16} />
+                  可信度：{event.confidence}
+                </span>
+                <span className="signal-pill signal-pill--heat">
+                  <Flame aria-hidden="true" size={16} />
+                  热度：{event.heatScore}
+                </span>
+                <span className="signal-pill signal-pill--risk">
+                  <TriangleAlert aria-hidden="true" size={16} />
+                  假冒风险：{getRiskLabel(event.spoofRisk)}
+                </span>
+                <span className="signal-pill signal-pill--evidence">
+                  <Link2 aria-hidden="true" size={16} />
+                  证据：{event.evidence.length}
+                </span>
+                <span className="signal-pill signal-pill--evidence">
+                  <Link2 aria-hidden="true" size={16} />
+                  平台：{evidencePlatformCount(event)}
+                </span>
+                <span className="signal-pill signal-pill--verified">
+                  <ShieldCheck aria-hidden="true" size={16} />
+                  官方/可信：{trustedEvidenceCount(event)}
+                </span>
+              </div>
+
+              {event.evidence.length > 0 ? (
+                <div className="evidence-rail" aria-label="来源证据">
+                  {displayedEvidence.length > 0 ? displayedEvidence.map((evidence) => {
+                    const isSafeUrl = isSafeSourceUrl(evidence.url);
+                    const platformGroup = sourceDisplayGroupFor({
+                      name: evidence.sourceName ?? evidence.title,
+                      platform: evidence.sourcePlatform,
+                      url: evidence.url,
+                    });
+                    const platformDefinition = sourcePlatformGroupDefinition(platformGroup);
+                    const engagement = engagementLabel(evidence.engagementSummary);
+                    const missingReason = enrichmentMissingLabel(evidence.enrichment);
+                    const sourceContent = (
+                      <>
+                        <Link2 aria-hidden="true" size={15} />
+                        <span className="source-link__text">
+                          <span>{evidence.title}</span>
+                          <span
+                            aria-label={`平台：${platformDefinition.label}`}
+                            className={`source-platform-badge source-platform-badge--${platformDefinition.tone}`}
+                            title={platformDefinition.label}
+                          >
+                            <SourcePlatformLogo group={platformGroup} size="sm" />
+                          </span>
+                          {evidence.reason ? (
+                            <span className="source-link__reason">{evidence.reason}</span>
+                          ) : null}
+                          {allReasonsExpanded && evidence.enrichment?.fullTextPreview ? (
+                            <span className="source-link__reason source-link__reason--preview">
+                              {evidence.enrichment.fullTextPreview}
+                            </span>
+                          ) : null}
+                          {allReasonsExpanded && engagement ? (
+                            <span className="source-link__reason source-link__reason--meta">
+                              {engagement}
+                            </span>
+                          ) : null}
+                          {allReasonsExpanded && missingReason ? (
+                            <span className="source-link__reason source-link__reason--meta">
+                              {missingReason}
+                            </span>
+                          ) : null}
+                        </span>
+                      </>
+                    );
+
+                    return isSafeUrl ? (
+                      <a
+                        className="source-link"
+                        href={evidence.url}
+                        key={evidence.id}
+                        rel="noopener noreferrer"
+                        target="_blank"
+                      >
+                        {sourceContent}
+                      </a>
+                    ) : (
+                      <span
+                        aria-disabled="true"
+                        className="source-link source-link--disabled"
+                        key={evidence.id}
+                      >
+                        {sourceContent}
+                      </span>
+                    );
+                  }) : (
+                    <span className="evidence-rail__empty">暂无官方/可信证据</span>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </CardSpotlight>
+        );
+      })}
     </section>
   );
 }
