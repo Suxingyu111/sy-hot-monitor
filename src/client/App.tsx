@@ -17,6 +17,7 @@ import {
   fetchKeywords,
   fetchScanRuns,
   fetchSources,
+  setItemAction,
   triggerScan,
   updateKeywordEnabled,
   updateSource as updateSourceRequest,
@@ -321,6 +322,31 @@ export function App() {
     await loadArticles(filters);
   }
 
+  async function handleSetArticleAction(input: {
+    targetType: 'raw_item';
+    targetId: string;
+    action: 'read' | 'saved' | 'ignored';
+    enabled: boolean;
+  }) {
+    setError(null);
+    try {
+      const { actionState } = await setItemAction(input);
+      setArticles((currentArticles) => {
+        if (input.action === 'ignored' && actionState.ignored) {
+          return currentArticles.filter((article) => article.id !== input.targetId);
+        }
+
+        return currentArticles.map((article) => (
+          article.id === input.targetId
+            ? { ...article, actionState }
+            : article
+        ));
+      });
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : '动作更新失败');
+    }
+  }
+
   async function handleApplyScanFilters(filters: ScanRunQueryOptions) {
     setError(null);
     setScanRunFilters(filters);
@@ -364,6 +390,7 @@ export function App() {
           filters={articleFilters}
           keywords={keywords}
           onSearch={handleSearchArticles}
+          onSetAction={handleSetArticleAction}
           query={articleQuery}
         />
       );

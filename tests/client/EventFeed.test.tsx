@@ -297,6 +297,71 @@ describe('EventFeed', () => {
 });
 
 describe('ArticlesPanel', () => {
+  it('renders compact article decision signals and expandable enrichment details', () => {
+    render(
+      <ArticlesPanel
+        articles={[
+          {
+            ...article,
+            engagementSummary: { metrics: { views: 1200, likes: 42, replies: 7 } },
+            enrichment: {
+              author: 'Example Author',
+              siteName: 'Example Site',
+              fullTextPreview: 'Full text preview for this article.',
+              status: 'success',
+              missingReasons: [],
+            },
+            actionState: { read: false, saved: false, ignored: false },
+          },
+        ]}
+        onSearch={vi.fn()}
+        query=""
+      />,
+    );
+
+    expect(screen.getByText(/浏览 1.2K/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '展开详情' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '展开详情' }));
+
+    expect(screen.getByText('Example Author')).toBeInTheDocument();
+    expect(screen.getByText('Full text preview for this article.')).toBeInTheDocument();
+  });
+
+  it('calls article action callback for saved and ignored actions', () => {
+    const onSetAction = vi.fn();
+
+    render(
+      <ArticlesPanel
+        articles={[
+          {
+            ...article,
+            actionState: { read: false, saved: false, ignored: false },
+          },
+        ]}
+        onSearch={vi.fn()}
+        onSetAction={onSetAction}
+        query=""
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /收藏文章/ }));
+    fireEvent.click(screen.getByRole('button', { name: /忽略文章/ }));
+
+    expect(onSetAction).toHaveBeenCalledWith({
+      targetType: 'raw_item',
+      targetId: 'raw_1',
+      action: 'saved',
+      enabled: true,
+    });
+    expect(onSetAction).toHaveBeenCalledWith({
+      targetType: 'raw_item',
+      targetId: 'raw_1',
+      action: 'ignored',
+      enabled: true,
+    });
+  });
+
   it('shows article platform badges and applies platform group filters', async () => {
     const onSearch = vi.fn();
 

@@ -156,7 +156,8 @@ p {
 .ops-log__metrics span,
 .article-card__source-stack,
 .article-card__keyword,
-.article-card__meta {
+.article-card__meta,
+.article-card__details {
   font-family: "Fira Code", ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -1114,7 +1115,9 @@ p {
 .article-card__host,
 .article-card__keyword,
 .article-card__meta span,
-.article-card__open {
+.article-card__open,
+.article-card__actions,
+.icon-action-button {
   display: flex;
   align-items: center;
 }
@@ -2489,6 +2492,13 @@ p {
   min-width: 0;
 }
 
+.article-card__actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
 .article-card__source-stack {
   display: flex;
   flex-wrap: wrap;
@@ -2505,6 +2515,8 @@ p {
 }
 
 .article-card__source {
+  min-height: 28px;
+  align-items: center;
   max-width: 100%;
   color: var(--color-ring);
   font-size: 12px;
@@ -2574,13 +2586,17 @@ p {
 }
 
 .article-card__open {
+  cursor: pointer;
+  flex: 0 0 auto;
   min-height: 34px;
+  max-width: 100%;
   gap: 6px;
   border: 1px solid rgba(93, 228, 255, 0.24);
   border-radius: var(--radius-panel);
   background: rgba(93, 228, 255, 0.07);
   color: var(--color-ring);
   padding: 7px 9px;
+  font: inherit;
   text-decoration: none;
   transition: background 180ms ease, border-color 180ms ease, color 180ms ease;
 }
@@ -2589,6 +2605,87 @@ p {
   border-color: rgba(93, 228, 255, 0.66);
   background: rgba(93, 228, 255, 0.12);
   color: var(--color-on-primary);
+}
+
+.icon-action-button {
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.08);
+  color: var(--color-muted);
+  cursor: pointer;
+  transition: background 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.icon-action-button:hover {
+  border-color: rgba(93, 228, 255, 0.48);
+  background: rgba(93, 228, 255, 0.1);
+  color: var(--color-on-primary);
+}
+
+.icon-action-button--active {
+  border-color: rgba(62, 229, 143, 0.58);
+  background: rgba(62, 229, 143, 0.14);
+  color: var(--color-verified);
+}
+
+.icon-action-button--danger:hover,
+.icon-action-button--danger.icon-action-button--active {
+  border-color: rgba(255, 92, 122, 0.52);
+  background: rgba(255, 92, 122, 0.12);
+  color: #ffb8c5;
+}
+
+.article-card__details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin-top: var(--space-md);
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  padding-top: var(--space-md);
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.article-card__details > span {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.article-card__details strong {
+  color: var(--color-muted-strong);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.article-card__details span,
+.article-card__details p {
+  overflow-wrap: anywhere;
+}
+
+.article-card p.article-card__fulltext,
+.article-card p.article-card__missing {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.article-card p.article-card__fulltext {
+  border-left: 2px solid rgba(93, 228, 255, 0.36);
+  color: var(--color-muted-strong);
+  padding-left: 10px;
+}
+
+.article-card p.article-card__missing {
+  border-left: 2px solid rgba(255, 190, 92, 0.54);
+  color: #ffd8a3;
+  padding-left: 10px;
 }
 
 .icon-spin {
@@ -2743,7 +2840,8 @@ p {
   .control-row,
   .filter-toolbar,
   .filter-toolbar--inline,
-  .article-card__header {
+  .article-card__header,
+  .article-card__details {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -2755,6 +2853,10 @@ p {
   .article-card__keyword {
     max-width: 100%;
     justify-self: start;
+  }
+
+  .article-card__actions {
+    justify-content: flex-start;
   }
 }
 

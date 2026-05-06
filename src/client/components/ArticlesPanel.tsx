@@ -1,5 +1,11 @@
 import {
+  ArchiveX,
+  Bookmark,
+  CheckCheck,
+  ChevronDown,
+  ChevronUp,
   Clock3,
+  Copy,
   ExternalLink,
   Gauge,
   Newspaper,
@@ -9,6 +15,11 @@ import {
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ArticleQueryOptions } from '../api';
 import type { Keyword, SearchArticle } from '../../shared/types';
+import {
+  copyArticleSummary,
+  engagementLabel,
+  enrichmentMissingLabel,
+} from '../signalFormat';
 import {
   filterableSourcePlatformGroupDefinitions,
   sourceDisplayGroupFor,
@@ -25,6 +36,12 @@ interface ArticlesPanelProps {
   filters?: ArticleQueryOptions;
   keywords?: Keyword[];
   onSearch: (filters: ArticleQueryOptions) => void | Promise<void>;
+  onSetAction?: (input: {
+    targetType: 'raw_item';
+    targetId: string;
+    action: 'read' | 'saved' | 'ignored';
+    enabled: boolean;
+  }) => void | Promise<void>;
 }
 
 const articlePlatformOptions: SignalSelectOption[] = [
@@ -77,12 +94,14 @@ export function ArticlesPanel({
   keywords = [],
   query,
   onSearch,
+  onSetAction,
 }: ArticlesPanelProps) {
   const [searchValue, setSearchValue] = useState(filters.q ?? query);
   const [sourceGroup, setSourceGroup] = useState(filters.sourceGroup?.toString() ?? '');
   const [keywordValue, setKeywordValue] = useState(filters.keywordValue ?? '');
   const [sort, setSort] = useState(filters.sort ?? '');
   const [searching, setSearching] = useState(false);
+  const [expandedArticleIds, setExpandedArticleIds] = useState<Set<string>>(() => new Set());
   const searchInFlightRef = useRef(false);
 
   useEffect(() => {
@@ -110,6 +129,35 @@ export function ArticlesPanel({
       searchInFlightRef.current = false;
       setSearching(false);
     }
+  }
+
+  function toggleExpandedArticle(id: string) {
+    setExpandedArticleIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }
+
+  async function handleSetAction(
+    article: SearchArticle,
+    action: 'read' | 'saved' | 'ignored',
+  ) {
+    const enabled = !(article.actionState?.[action] ?? false);
+    await onSetAction?.({
+      targetType: 'raw_item',
+      targetId: article.id,
+      action,
+      enabled,
+    });
+  }
+
+  async function handleCopyArticle(article: SearchArticle) {
+    await navigator.clipboard?.writeText(copyArticleSummary(article));
   }
 
   return (
@@ -177,6 +225,11 @@ export function ArticlesPanel({
         <div className="article-list">
           {articles.map((article) => {
             const isSafeUrl = isSafeArticleUrl(article.url);
+            const expanded = expandedArticleIds.has(article.id);
+            const engagementText = engagementLabel(article.engagementSummary);
+            const missingText = enrichmentMissingLabel(article.enrichment);
+            const publishedAtSource = article.enrichment?.publishedAtSource
+              ?? article.enrichment?.publishedAt;
             const platformGroup = sourceDisplayGroupFor({
               name: article.sourceName,
               platform: article.platform,
@@ -201,6 +254,9 @@ export function ArticlesPanel({
                       >
                         <SourcePlatformLogo group={platformGroup} />
                       </span>
+                      <span className="article-card__source">
+                        {article.sourceName ?? platformDefinition.label}
+                      </span>
                       {article.keywordValue ? (
                         <span className="article-card__keyword">
                           <Tag aria-hidden="true" size={14} />
@@ -218,19 +274,85 @@ export function ArticlesPanel({
                       )}
                     </h3>
                   </div>
+                  <div className="article-card__actions" aria-label="文章动作">
+                    <button
+                      aria-label={`标记已读文章：${article.title}`}
+                      aria-pressed={article.actionState?.read ?? false}
+                      className={`icon-action-button${article.actionState?.read ? ' icon-action-button--active' : ''}`}
+                      onClick={() => void handleSetAction(article, 'read')}
+                      title="已读"
+                      type="button"
+                    >
+                      <CheckCheck aria-hidden="true" size={16} />
+                    </button>
+                    <button
+                      aria-label={`收藏文章：${article.title}`}
+                      aria-pressed={article.actionState?.saved ?? false}
+                      className={`icon-action-button${article.actionState?.saved ? ' icon-action-button--active' : ''}`}
+                      onClick={() => void handleSetAction(article, 'saved')}
+                      title="收藏"
+                      type="button"
+                    >
+                      <Bookmark aria-hidden="true" size={16} />
+                    </button>
+                    <button
+                      aria-label={`忽略文章：${article.title}`}
+                      aria-pressed={article.actionState?.ignored ?? false}
+                      className={`icon-action-button icon-action-button--danger${article.actionState?.ignored ? ' icon-action-button--active' : ''}`}
+                      onClick={() => void handleSetAction(article, 'ignored')}
+                      title="忽略"
+                      type="button"
+                    >
+                      <ArchiveX aria-hidden="true" size={16} />
+                    </button>
+                    <button
+                      aria-label={`复制摘要：${article.title}`}
+                      className="icon-action-button"
+                      onClick={() => void handleCopyArticle(article)}
+                      title="复制摘要"
+                      type="button"
+                    >
+                      <Copy aria-hidden="true" size={16} />
+                    </button>
+                  </div>
                 </div>
 
                 <p>{article.summary}</p>
 
                 <div className="article-card__meta">
+                  {article.publishedAt ? (
+                    <span>
+                      <Clock3 aria-hidden="true" size={14} />
+                      发布 {article.publishedAt}
+                    </span>
+                  ) : null}
                   <span>
                     <Clock3 aria-hidden="true" size={14} />
-                    {article.publishedAt ?? article.collectedAt}
+                    抓取 {article.collectedAt}
                   </span>
                   <span>
                     <Gauge aria-hidden="true" size={14} />
                     传播分 {article.score.toFixed(2)}
                   </span>
+                  {engagementText ? (
+                    <span>
+                      <Gauge aria-hidden="true" size={14} />
+                      {engagementText}
+                    </span>
+                  ) : null}
+                  <button
+                    aria-expanded={expanded}
+                    className="article-card__open"
+                    onClick={() => toggleExpandedArticle(article.id)}
+                    type="button"
+                  >
+                    {expanded ? (
+                      <ChevronUp aria-hidden="true" size={14} />
+                    ) : (
+                      <ChevronDown aria-hidden="true" size={14} />
+                    )}
+                    {expanded ? '折叠详情' : '展开详情'}
+                  </button>
                   {isSafeUrl ? (
                     <a
                       className="article-card__open"
@@ -243,6 +365,43 @@ export function ArticlesPanel({
                     </a>
                   ) : null}
                 </div>
+
+                {expanded ? (
+                  <div className="article-card__details">
+                    {article.enrichment?.author ? (
+                      <span>
+                        <strong>作者</strong>
+                        <span>{article.enrichment.author}</span>
+                      </span>
+                    ) : null}
+                    {article.enrichment?.siteName ? (
+                      <span>
+                        <strong>站点</strong>
+                        <span>{article.enrichment.siteName}</span>
+                      </span>
+                    ) : null}
+                    {publishedAtSource ? (
+                      <span>
+                        <strong>来源发布时间</strong>
+                        <span>{publishedAtSource}</span>
+                      </span>
+                    ) : null}
+                    {article.enrichment?.fetchedAt ? (
+                      <span>
+                        <strong>补采时间</strong>
+                        <span>{article.enrichment.fetchedAt}</span>
+                      </span>
+                    ) : null}
+                    {article.enrichment?.fullTextPreview ? (
+                      <p className="article-card__fulltext">
+                        {article.enrichment.fullTextPreview}
+                      </p>
+                    ) : null}
+                    {missingText ? (
+                      <p className="article-card__missing">{missingText}</p>
+                    ) : null}
+                  </div>
+                ) : null}
               </CardSpotlight>
             );
           })}
