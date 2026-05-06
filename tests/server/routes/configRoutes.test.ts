@@ -255,6 +255,7 @@ describe('configuration routes', () => {
       expect(response.status).toBe(200);
       expect(response.body).toEqual({
         xConfigured: expect.any(Boolean),
+        deepSeekConfigured: expect.any(Boolean),
         openRouterConfigured: expect.any(Boolean),
         smtpConfigured: expect.any(Boolean),
       });

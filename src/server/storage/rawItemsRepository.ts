@@ -4,6 +4,7 @@ import type {
   SearchArticle,
   SourceAuthorityLevel,
   SourcePlatform,
+  SourcePlatformGroup,
 } from '../../shared/types.js';
 import { canonicalizeUrl } from '../analysis/dedupe.js';
 import { evaluateCandidateFreshness } from '../collector/freshness.js';
@@ -67,6 +68,8 @@ export type ArticleListSort =
 export interface ArticleListOptions {
   query?: string;
   platform?: SourcePlatform[];
+  sourceGroup?: SourcePlatformGroup[];
+  keywordValue?: string;
   sourceType?: Array<'official' | 'community' | 'search'>;
   authorityLevel?: SourceAuthorityLevel[];
   freshnessStatus?: FreshnessStatus[];
@@ -104,6 +107,60 @@ function addInFilter(
     return `@${key}`;
   });
   where.push(`${expression} IN (${placeholders.join(', ')})`);
+}
+
+function sourceGroupFilterExpression(group: SourcePlatformGroup): string {
+  if (group === 'x-twitter') return "raw_items.platform = 'x'";
+  if (group === 'google') {
+    return `(
+      json_extract(raw_items.raw_json, '$.provider') = 'google_news'
+      OR lower(raw_items.url) LIKE '%google%'
+      OR lower(COALESCE(sources.name, '')) LIKE '%google%'
+      OR lower(COALESCE(sources.url, '')) LIKE '%google%'
+    )`;
+  }
+  if (group === 'bing') {
+    return `(
+      json_extract(raw_items.raw_json, '$.provider') = 'bing_news'
+      OR lower(raw_items.url) LIKE '%bing.com%'
+      OR lower(COALESCE(sources.name, '')) LIKE '%bing%'
+      OR lower(COALESCE(sources.url, '')) LIKE '%bing.com%'
+    )`;
+  }
+  if (group === 'openai') {
+    return `(
+      lower(raw_items.url) LIKE '%openai.com%'
+      OR lower(COALESCE(sources.name, '')) LIKE '%openai%'
+      OR lower(COALESCE(sources.url, '')) LIKE '%openai.com%'
+    )`;
+  }
+  if (group === 'hugging-face') {
+    return `(
+      lower(raw_items.url) LIKE '%huggingface.co%'
+      OR lower(COALESCE(sources.name, '')) LIKE '%hugging face%'
+      OR lower(COALESCE(sources.url, '')) LIKE '%huggingface.co%'
+    )`;
+  }
+  if (group === 'hacker-news') return "raw_items.platform = 'hacker_news'";
+  if (group === 'arxiv') {
+    return `(
+      json_extract(raw_items.raw_json, '$.provider') = 'arxiv'
+      OR lower(raw_items.url) LIKE '%arxiv.org%'
+      OR lower(COALESCE(sources.name, '')) LIKE '%arxiv%'
+    )`;
+  }
+  if (group === 'duckduckgo') return "raw_items.platform = 'duckduckgo_lite'";
+  if (group === 'sogou-weixin') return "raw_items.platform = 'sogou_weixin'";
+  if (group === 'bilibili') return "raw_items.platform = 'bilibili'";
+  if (group === 'weibo') return "raw_items.platform = 'weibo_hot'";
+  if (group === 'searxng') return "raw_items.platform = 'searxng'";
+  if (group === 'rss') return "raw_items.platform = 'rss'";
+  return "raw_items.platform = 'search_rss'";
+}
+
+function addSourceGroupFilter(where: string[], groups: SourcePlatformGroup[] | undefined): void {
+  if (!groups?.length) return;
+  where.push(`(${groups.map(sourceGroupFilterExpression).join(' OR ')})`);
 }
 
 function articleSortExpression(sort: ArticleListSort | undefined): string {
@@ -425,6 +482,13 @@ export function createRawItemsRepository(db: AppDatabase) {
       }
 
       addInFilter(where, params, 'raw_items.platform', options.platform, 'platform');
+      addSourceGroupFilter(where, options.sourceGroup);
+
+      if (options.keywordValue?.trim()) {
+        params.keywordValue = options.keywordValue.trim();
+        where.push("json_extract(raw_items.raw_json, '$.keywordValue') = @keywordValue");
+      }
+
       addInFilter(where, params, 'raw_items.source_type', options.sourceType, 'sourceType');
       addInFilter(
         where,

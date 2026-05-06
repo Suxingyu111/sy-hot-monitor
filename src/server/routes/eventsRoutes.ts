@@ -6,8 +6,10 @@ import type {
   NotificationLevel,
   SourceAuthorityLevel,
   SourcePlatform,
+  SourcePlatformGroup,
   SpoofRisk,
 } from '../../shared/types.js';
+import { sourcePlatformGroupIds } from '../../shared/sourceDisplay.js';
 import type { AppDatabase } from '../storage/database.js';
 import { createEventsRepository, type EventListSort } from '../storage/eventsRepository.js';
 import {
@@ -35,6 +37,7 @@ const sourcePlatforms = [
   'bilibili',
   'weibo_hot',
 ] as const satisfies readonly SourcePlatform[];
+const sourceGroups = sourcePlatformGroupIds satisfies readonly SourcePlatformGroup[];
 const sourceTypes = ['official', 'community', 'search'] as const;
 const authorityLevels = ['official', 'trusted', 'community'] as const satisfies readonly SourceAuthorityLevel[];
 const freshnessStatuses = ['fresh', 'late', 'stale', 'unknown'] as const satisfies readonly FreshnessStatus[];
@@ -65,6 +68,8 @@ export function createEventsRoutes(db: AppDatabase) {
         minHeat: parseFiniteNumber(req.query.minHeat),
         maxHeat: parseFiniteNumber(req.query.maxHeat),
         platform: parseCsvEnum(req.query.platform, sourcePlatforms),
+        sourceGroup: parseCsvEnum(req.query.sourceGroup, sourceGroups),
+        keywordValue: parseQueryText(req.query.keywordValue),
         sourceType: parseCsvEnum(req.query.sourceType, sourceTypes),
         authorityLevel: parseCsvEnum(req.query.authorityLevel, authorityLevels),
         freshnessStatus: parseCsvEnum(req.query.freshnessStatus, freshnessStatuses),

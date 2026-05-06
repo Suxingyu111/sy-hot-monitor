@@ -3,13 +3,19 @@ import {
   ExternalLink,
   Gauge,
   Newspaper,
-  RadioTower,
   Search,
   Tag,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ArticleQueryOptions } from '../api';
-import type { SearchArticle } from '../../shared/types';
+import type { Keyword, SearchArticle } from '../../shared/types';
+import {
+  filterableSourcePlatformGroupDefinitions,
+  sourceDisplayGroupFor,
+  sourcePlatformGroupDefinition,
+  type SourcePlatformGroupDefinition,
+} from '../../shared/sourceDisplay';
+import { SourcePlatformLogo } from './SourcePlatformLogo';
 import { CardSpotlight } from './ui/aceternity';
 import { SignalSelect, type SignalSelectOption } from './ui/SignalSelect';
 
@@ -17,17 +23,18 @@ interface ArticlesPanelProps {
   articles: SearchArticle[];
   query: string;
   filters?: ArticleQueryOptions;
+  keywords?: Keyword[];
   onSearch: (filters: ArticleQueryOptions) => void | Promise<void>;
 }
 
 const articlePlatformOptions: SignalSelectOption[] = [
   { value: '', label: '全部平台', tone: 'muted' },
-  { value: 'rss', label: 'RSS', tone: 'cyan' },
-  { value: 'hacker_news', label: 'Hacker News', tone: 'amber' },
-  { value: 'search_rss', label: '搜索 RSS', tone: 'cyan' },
-  { value: 'x', label: 'X/Twitter', tone: 'hot' },
-  { value: 'bilibili', label: 'Bilibili', tone: 'hot' },
-  { value: 'weibo_hot', label: '微博热搜', tone: 'red' },
+  ...filterableSourcePlatformGroupDefinitions.map((definition: SourcePlatformGroupDefinition) => ({
+    iconUrl: definition.logoUrl,
+    value: definition.id,
+    label: definition.label,
+    tone: definition.tone,
+  })),
 ];
 
 const articleSortOptions: SignalSelectOption[] = [
@@ -40,6 +47,21 @@ const articleSortOptions: SignalSelectOption[] = [
   { value: 'platform', label: '平台名称', tone: 'cyan' },
 ];
 
+const defaultArticleFilters: ArticleQueryOptions = {};
+
+function keywordOptions(keywords: Keyword[]): SignalSelectOption[] {
+  const values = Array.from(new Set(keywords.map((item) => item.value.trim()).filter(Boolean)));
+
+  return [
+    { value: '', label: '全部关键字', tone: 'muted' },
+    ...values.map((value): SignalSelectOption => ({
+      value,
+      label: value,
+      tone: 'green',
+    })),
+  ];
+}
+
 function isSafeArticleUrl(url: string) {
   try {
     const articleUrl = new URL(url);
@@ -49,29 +71,24 @@ function isSafeArticleUrl(url: string) {
   }
 }
 
-function getArticleHost(url: string) {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return url;
-  }
-}
-
 export function ArticlesPanel({
   articles,
-  filters = {},
+  filters = defaultArticleFilters,
+  keywords = [],
   query,
   onSearch,
 }: ArticlesPanelProps) {
   const [searchValue, setSearchValue] = useState(filters.q ?? query);
-  const [platform, setPlatform] = useState(filters.platform?.toString() ?? '');
+  const [sourceGroup, setSourceGroup] = useState(filters.sourceGroup?.toString() ?? '');
+  const [keywordValue, setKeywordValue] = useState(filters.keywordValue ?? '');
   const [sort, setSort] = useState(filters.sort ?? '');
   const [searching, setSearching] = useState(false);
   const searchInFlightRef = useRef(false);
 
   useEffect(() => {
     setSearchValue(filters.q ?? query);
-    setPlatform(filters.platform?.toString() ?? '');
+    setSourceGroup(filters.sourceGroup?.toString() ?? '');
+    setKeywordValue(filters.keywordValue ?? '');
     setSort(filters.sort ?? '');
   }, [filters, query]);
 
@@ -84,7 +101,8 @@ export function ArticlesPanel({
     try {
       await onSearch({
         q: searchValue.trim() || undefined,
-        platform: platform ? platform as ArticleQueryOptions['platform'] : undefined,
+        sourceGroup: sourceGroup ? sourceGroup as ArticleQueryOptions['sourceGroup'] : undefined,
+        keywordValue: keywordValue || undefined,
         sort: sort ? sort as ArticleQueryOptions['sort'] : undefined,
         direction: sort ? 'desc' : undefined,
       });
@@ -126,9 +144,16 @@ export function ArticlesPanel({
           <SignalSelect
             id="article-filter-platform"
             label="文章平台"
-            onChange={setPlatform}
+            onChange={setSourceGroup}
             options={articlePlatformOptions}
-            value={platform}
+            value={sourceGroup}
+          />
+          <SignalSelect
+            id="article-filter-keyword"
+            label="文章关键字"
+            onChange={setKeywordValue}
+            options={keywordOptions(keywords)}
+            value={keywordValue}
           />
           <SignalSelect
             id="article-filter-sort"
@@ -152,9 +177,12 @@ export function ArticlesPanel({
         <div className="article-list">
           {articles.map((article) => {
             const isSafeUrl = isSafeArticleUrl(article.url);
-            const host = getArticleHost(article.url);
-            const sourceLabel =
-              article.sourceName ?? article.sourceId ?? article.platform ?? '未关联来源';
+            const platformGroup = sourceDisplayGroupFor({
+              name: article.sourceName,
+              platform: article.platform,
+              url: article.url,
+            });
+            const platformDefinition = sourcePlatformGroupDefinition(platformGroup);
 
             return (
               <CardSpotlight
@@ -166,14 +194,19 @@ export function ArticlesPanel({
                 <div className="article-card__header">
                   <div>
                     <div className="article-card__source-stack">
-                      <span className="article-card__source">
-                        <RadioTower aria-hidden="true" size={15} />
-                        扫描来源：{sourceLabel}
+                      <span
+                        aria-label={`平台：${platformDefinition.label}`}
+                        className={`source-platform-badge source-platform-badge--${platformDefinition.tone}`}
+                        title={platformDefinition.label}
+                      >
+                        <SourcePlatformLogo group={platformGroup} />
                       </span>
-                      <span className="article-card__host">
-                        <ExternalLink aria-hidden="true" size={15} />
-                        网页来源：{host}
-                      </span>
+                      {article.keywordValue ? (
+                        <span className="article-card__keyword">
+                          <Tag aria-hidden="true" size={14} />
+                          {article.keywordValue}
+                        </span>
+                      ) : null}
                     </div>
                     <h3>
                       {isSafeUrl ? (
@@ -185,12 +218,6 @@ export function ArticlesPanel({
                       )}
                     </h3>
                   </div>
-                  {article.keywordValue ? (
-                    <span className="article-card__keyword">
-                      <Tag aria-hidden="true" size={14} />
-                      {article.keywordValue}
-                    </span>
-                  ) : null}
                 </div>
 
                 <p>{article.summary}</p>
@@ -200,9 +227,6 @@ export function ArticlesPanel({
                     <Clock3 aria-hidden="true" size={14} />
                     {article.publishedAt ?? article.collectedAt}
                   </span>
-                  {article.platform ? (
-                    <span className="source-platform">{article.platform}</span>
-                  ) : null}
                   <span>
                     <Gauge aria-hidden="true" size={14} />
                     传播分 {article.score.toFixed(2)}

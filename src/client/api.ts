@@ -3,6 +3,7 @@ import type {
   Keyword,
   SearchArticle,
   SourceConfig,
+  SourcePlatformGroup,
   Topic,
 } from '../shared/types';
 
@@ -60,6 +61,8 @@ export interface EventQueryOptions {
   minHeat?: number;
   maxHeat?: number;
   platform?: SourceConfig['platform'] | SourceConfig['platform'][];
+  sourceGroup?: SourcePlatformGroup | SourcePlatformGroup[];
+  keywordValue?: string;
   sourceType?: SourceConfig['type'] | SourceConfig['type'][];
   authorityLevel?: SourceConfig['authorityLevel'] | SourceConfig['authorityLevel'][];
   freshnessStatus?: SearchArticle['freshnessStatus'] | NonNullable<SearchArticle['freshnessStatus']>[];
@@ -72,6 +75,8 @@ export interface EventQueryOptions {
 export interface ArticleQueryOptions {
   q?: string;
   platform?: SourceConfig['platform'] | SourceConfig['platform'][];
+  sourceGroup?: SourcePlatformGroup | SourcePlatformGroup[];
+  keywordValue?: string;
   sourceType?: SourceConfig['type'] | SourceConfig['type'][];
   authorityLevel?: SourceConfig['authorityLevel'] | SourceConfig['authorityLevel'][];
   freshnessStatus?: SearchArticle['freshnessStatus'] | NonNullable<SearchArticle['freshnessStatus']>[];
@@ -325,6 +330,8 @@ export async function fetchEvents(options: EventQueryOptions = {}): Promise<HotE
         ['status', options.status],
         ['eventType', options.eventType],
         ['platform', options.platform],
+        ['sourceGroup', options.sourceGroup],
+        ['keywordValue', options.keywordValue],
         ['sourceType', options.sourceType],
         ['authorityLevel', options.authorityLevel],
         ['freshnessStatus', options.freshnessStatus],
@@ -527,6 +534,8 @@ export async function fetchArticles(
     const path = withQuery('/api/articles', [
       ['q', options.q],
       ['platform', options.platform],
+      ['sourceGroup', options.sourceGroup],
+      ['keywordValue', options.keywordValue],
       ['sourceType', options.sourceType],
       ['authorityLevel', options.authorityLevel],
       ['freshnessStatus', options.freshnessStatus],

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  createOpenAICompatibleClient,
   createOpenRouterAnalyzer,
   createOpenRouterClient,
+  createProviderChainAnalyzer,
 } from '../../../src/server/analysis/openRouterAnalyzer';
 
 const { openAIConstructor } = vi.hoisted(() => ({
@@ -55,6 +57,21 @@ describe('OpenRouter analyzer', () => {
     expect(openAIConstructor).toHaveBeenCalledWith({
       baseURL: 'https://openrouter.ai/api/v1',
       apiKey: 'openrouter-key',
+      timeout: 60_000,
+      maxRetries: 0,
+      defaultHeaders: {},
+    });
+  });
+
+  it('creates a generic OpenAI-compatible client for direct providers', () => {
+    createOpenAICompatibleClient({
+      apiKey: 'deepseek-key',
+      baseURL: 'https://api.deepseek.com',
+    });
+
+    expect(openAIConstructor).toHaveBeenCalledWith({
+      baseURL: 'https://api.deepseek.com',
+      apiKey: 'deepseek-key',
       timeout: 60_000,
       maxRetries: 0,
       defaultHeaders: {},
@@ -486,8 +503,130 @@ describe('OpenRouter analyzer', () => {
           },
         ],
       }),
-    ).resolves.toMatchObject({ eventType: 'model_release' });
+    ).resolves.toMatchObject({
+      eventType: 'model_release',
+      analysisProvider: 'openrouter',
+      analysisModel: 'deepseek/deepseek-v4-pro',
+    });
     expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back from direct DeepSeek to OpenRouter when the first provider has no balance', async () => {
+    const deepSeekCreate = vi.fn().mockResolvedValue({
+      error: {
+        message: '402 Insufficient Balance',
+      },
+    });
+    const openRouterCreate = vi.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              isRelevant: true,
+              eventType: 'model_release',
+              confidence: 'high',
+              heatScore: 90,
+              spoofRisk: 'low',
+              shouldNotify: true,
+              summary: '官方来源确认的模型更新。',
+              evidence: ['官方博客确认'],
+            }),
+          },
+        },
+      ],
+    });
+
+    const analyzer = createProviderChainAnalyzer([
+      {
+        id: 'deepseek',
+        label: 'DeepSeek',
+        client: { chat: { completions: { create: deepSeekCreate } } },
+        models: ['deepseek-v4-flash'],
+      },
+      {
+        id: 'openrouter',
+        label: 'OpenRouter',
+        client: { chat: { completions: { create: openRouterCreate } } },
+        models: ['deepseek/deepseek-v4-flash'],
+      },
+    ]);
+
+    await expect(
+      analyzer.analyze({
+        topicName: 'AI 大模型',
+        keywords: ['OpenAI'],
+        groupTitle: 'OpenAI model update',
+        items: [
+          {
+            sourceType: 'search',
+            url: 'https://openai.com/news/model',
+            title: 'OpenAI model update',
+            content: 'Official update',
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.95,
+            rawJson: {},
+          },
+        ],
+      }),
+    ).resolves.toMatchObject({ eventType: 'model_release' });
+    expect(deepSeekCreate).toHaveBeenCalledTimes(1);
+    expect(openRouterCreate).toHaveBeenCalledTimes(1);
+    expect(deepSeekCreate.mock.calls[0][0].model).toBe('deepseek-v4-flash');
+    expect(openRouterCreate.mock.calls[0][0].model).toBe('deepseek/deepseek-v4-flash');
+  });
+
+  it('uses max_tokens for direct DeepSeek providers', async () => {
+    const create = vi.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              isRelevant: true,
+              eventType: 'model_release',
+              confidence: 'high',
+              heatScore: 90,
+              spoofRisk: 'low',
+              shouldNotify: true,
+              summary: '官方来源确认的模型更新。',
+              evidence: ['官方博客确认'],
+            }),
+          },
+        },
+      ],
+    });
+    const analyzer = createProviderChainAnalyzer([
+      {
+        id: 'deepseek',
+        label: 'DeepSeek',
+        client: { chat: { completions: { create } } },
+        models: ['deepseek-v4-flash'],
+        maxTokensParam: 'max_tokens',
+      },
+    ]);
+
+    const result = await analyzer.analyze({
+      topicName: 'AI 大模型',
+      keywords: ['DeepSeek'],
+      groupTitle: 'DeepSeek model update',
+      items: [
+        {
+          sourceType: 'search',
+          url: 'https://example.com/deepseek',
+          title: 'DeepSeek model update',
+          content: 'Official update',
+          collectedAt: '2026-05-03T00:00:00.000Z',
+          score: 0.95,
+          rawJson: {},
+        },
+      ],
+    });
+
+    expect(result).toMatchObject({
+      analysisProvider: 'deepseek',
+      analysisModel: 'deepseek-v4-flash',
+    });
+    expect(create.mock.calls[0][0].max_tokens).toBe(500);
+    expect(create.mock.calls[0][0].max_completion_tokens).toBeUndefined();
   });
 
   it('limits OpenRouter model attempts to the supported maximum of three models', async () => {

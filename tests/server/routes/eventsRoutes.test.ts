@@ -252,6 +252,132 @@ describe('events routes', () => {
     }
   });
 
+  it('filters events by platform group and returns evidence platform metadata', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const app = createApp({ db });
+      const events = createEventsRepository(db);
+      const rawItems = createRawItemsRepository(db);
+
+      const googleItem = rawItems.saveMany([
+        rawCandidate({
+          platform: 'search_rss',
+          url: 'https://news.google.com/rss/articles/google-ai',
+          rawJson: { provider: 'google_news', keywordValue: 'Gemini' },
+        }),
+      ])[0];
+      const bingItem = rawItems.saveMany([
+        rawCandidate({
+          platform: 'search_rss',
+          url: 'https://www.bing.com/news/search?q=ai',
+          rawJson: { provider: 'bing_news', keywordValue: 'Gemini' },
+        }),
+      ])[0];
+
+      events.createEvent(
+        createEventInput({
+          title: 'Google 渠道事件',
+          evidence: [{
+            rawItemId: googleItem.id,
+            url: googleItem.url,
+            title: googleItem.title,
+            reason: 'Google News',
+          }],
+        }),
+      );
+      events.createEvent(
+        createEventInput({
+          title: 'Bing 渠道事件',
+          evidence: [{
+            rawItemId: bingItem.id,
+            url: bingItem.url,
+            title: bingItem.title,
+            reason: 'Bing News',
+          }],
+        }),
+      );
+
+      const response = await request(app)
+        .get('/api/events')
+        .query({ sourceGroup: 'google' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.items).toHaveLength(1);
+      expect(response.body.items[0]).toMatchObject({
+        title: 'Google 渠道事件',
+        evidence: [{
+          keywordValue: 'Gemini',
+          sourcePlatform: 'search_rss',
+        }],
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('filters events by evidence keyword value', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const app = createApp({ db });
+      const events = createEventsRepository(db);
+      const rawItems = createRawItemsRepository(db);
+
+      const openAiItem = rawItems.saveMany([
+        rawCandidate({
+          title: 'OpenAI keyword source',
+          rawJson: { keywordValue: 'OpenAI' },
+        }),
+      ])[0];
+      const claudeItem = rawItems.saveMany([
+        rawCandidate({
+          title: 'Claude keyword source',
+          url: 'https://example.com/claude-code',
+          rawJson: { keywordValue: 'Claude Code' },
+        }),
+      ])[0];
+
+      events.createEvent(
+        createEventInput({
+          title: 'OpenAI 事件',
+          evidence: [{
+            rawItemId: openAiItem.id,
+            url: openAiItem.url,
+            title: openAiItem.title,
+            reason: 'OpenAI keyword',
+          }],
+        }),
+      );
+      events.createEvent(
+        createEventInput({
+          title: 'Claude 事件',
+          evidence: [{
+            rawItemId: claudeItem.id,
+            url: claudeItem.url,
+            title: claudeItem.title,
+            reason: 'Claude keyword',
+          }],
+        }),
+      );
+
+      const response = await request(app)
+        .get('/api/events')
+        .query({ keywordValue: 'Claude Code' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.items).toHaveLength(1);
+      expect(response.body.items[0]).toMatchObject({
+        title: 'Claude 事件',
+        evidence: [{ keywordValue: 'Claude Code' }],
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it('searches events by title summary and evidence text', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

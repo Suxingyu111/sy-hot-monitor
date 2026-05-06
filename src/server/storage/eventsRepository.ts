@@ -6,6 +6,7 @@ import type {
   NotificationLevel,
   SourceAuthorityLevel,
   SourcePlatform,
+  SourcePlatformGroup,
   SpoofRisk,
   FreshnessStatus,
 } from '../../shared/types.js';
@@ -52,6 +53,9 @@ interface EventEvidenceRow {
   id: string;
   event_id: string;
   raw_item_id: string | null;
+  source_name: string | null;
+  source_platform: SourcePlatform | null;
+  keyword_value: string | null;
   url: string;
   title: string;
   reason: string;
@@ -78,6 +82,8 @@ export interface EventListOptions {
   minHeat?: number;
   maxHeat?: number;
   platform?: SourcePlatform[];
+  sourceGroup?: SourcePlatformGroup[];
+  keywordValue?: string;
   sourceType?: Array<'official' | 'community' | 'search'>;
   authorityLevel?: SourceAuthorityLevel[];
   freshnessStatus?: FreshnessStatus[];
@@ -92,6 +98,9 @@ function mapEvidence(row: EventEvidenceRow): EventEvidence {
     id: row.id,
     eventId: row.event_id,
     rawItemId: row.raw_item_id ?? undefined,
+    sourceName: row.source_name ?? undefined,
+    sourcePlatform: row.source_platform ?? undefined,
+    keywordValue: row.keyword_value ?? undefined,
     url: row.url,
     title: row.title,
     reason: row.reason,
@@ -141,6 +150,60 @@ function addInFilter(
   where.push(`${expression} IN (${placeholders.join(', ')})`);
 }
 
+function sourceGroupFilterExpression(group: SourcePlatformGroup): string {
+  if (group === 'x-twitter') return "raw_items.platform = 'x'";
+  if (group === 'google') {
+    return `(
+      json_extract(raw_items.raw_json, '$.provider') = 'google_news'
+      OR lower(raw_items.url) LIKE '%google%'
+      OR lower(COALESCE(sources.name, '')) LIKE '%google%'
+      OR lower(COALESCE(sources.url, '')) LIKE '%google%'
+    )`;
+  }
+  if (group === 'bing') {
+    return `(
+      json_extract(raw_items.raw_json, '$.provider') = 'bing_news'
+      OR lower(raw_items.url) LIKE '%bing.com%'
+      OR lower(COALESCE(sources.name, '')) LIKE '%bing%'
+      OR lower(COALESCE(sources.url, '')) LIKE '%bing.com%'
+    )`;
+  }
+  if (group === 'openai') {
+    return `(
+      lower(raw_items.url) LIKE '%openai.com%'
+      OR lower(COALESCE(sources.name, '')) LIKE '%openai%'
+      OR lower(COALESCE(sources.url, '')) LIKE '%openai.com%'
+    )`;
+  }
+  if (group === 'hugging-face') {
+    return `(
+      lower(raw_items.url) LIKE '%huggingface.co%'
+      OR lower(COALESCE(sources.name, '')) LIKE '%hugging face%'
+      OR lower(COALESCE(sources.url, '')) LIKE '%huggingface.co%'
+    )`;
+  }
+  if (group === 'hacker-news') return "raw_items.platform = 'hacker_news'";
+  if (group === 'arxiv') {
+    return `(
+      json_extract(raw_items.raw_json, '$.provider') = 'arxiv'
+      OR lower(raw_items.url) LIKE '%arxiv.org%'
+      OR lower(COALESCE(sources.name, '')) LIKE '%arxiv%'
+    )`;
+  }
+  if (group === 'duckduckgo') return "raw_items.platform = 'duckduckgo_lite'";
+  if (group === 'sogou-weixin') return "raw_items.platform = 'sogou_weixin'";
+  if (group === 'bilibili') return "raw_items.platform = 'bilibili'";
+  if (group === 'weibo') return "raw_items.platform = 'weibo_hot'";
+  if (group === 'searxng') return "raw_items.platform = 'searxng'";
+  if (group === 'rss') return "raw_items.platform = 'rss'";
+  return "raw_items.platform = 'search_rss'";
+}
+
+function addSourceGroupFilter(filters: string[], groups: SourcePlatformGroup[] | undefined): void {
+  if (!groups?.length) return;
+  filters.push(`(${groups.map(sourceGroupFilterExpression).join(' OR ')})`);
+}
+
 function eventSortExpression(sort: EventListSort | undefined): string {
   if (sort === 'updated') return 'events.last_seen_at';
   if (sort === 'heat') return 'events.heat_score';
@@ -185,9 +248,16 @@ export function createEventsRepository(db: AppDatabase) {
 
     const evidenceRows = db
       .prepare(
-        `SELECT * FROM event_evidence
-        WHERE event_id = @eventId
-        ORDER BY created_at ASC, id ASC`,
+        `SELECT
+          event_evidence.*,
+          sources.name AS source_name,
+          raw_items.platform AS source_platform,
+          json_extract(raw_items.raw_json, '$.keywordValue') AS keyword_value
+        FROM event_evidence
+        LEFT JOIN raw_items ON raw_items.id = event_evidence.raw_item_id
+        LEFT JOIN sources ON sources.id = raw_items.source_id
+        WHERE event_evidence.event_id = @eventId
+        ORDER BY event_evidence.created_at ASC, event_evidence.id ASC`,
       )
       .all({ eventId: id }) as EventEvidenceRow[];
 
@@ -361,6 +431,13 @@ export function createEventsRepository(db: AppDatabase) {
 
       const evidenceFilters: string[] = [];
       addInFilter(evidenceFilters, params, 'raw_items.platform', options.platform, 'platform');
+      addSourceGroupFilter(evidenceFilters, options.sourceGroup);
+
+      if (options.keywordValue?.trim()) {
+        params.keywordValue = options.keywordValue.trim();
+        evidenceFilters.push("json_extract(raw_items.raw_json, '$.keywordValue') = @keywordValue");
+      }
+
       addInFilter(
         evidenceFilters,
         params,
@@ -388,6 +465,7 @@ export function createEventsRepository(db: AppDatabase) {
           `EXISTS (
             SELECT 1 FROM event_evidence
             JOIN raw_items ON raw_items.id = event_evidence.raw_item_id
+            LEFT JOIN sources ON sources.id = raw_items.source_id
             WHERE event_evidence.event_id = events.id
               AND ${evidenceFilters.join(' AND ')}
           )`,

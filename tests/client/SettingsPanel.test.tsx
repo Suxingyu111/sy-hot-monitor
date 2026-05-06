@@ -193,12 +193,81 @@ describe('SettingsPanel', () => {
       />,
     );
 
+    expect(screen.getByRole('button', { name: '展开 Hacker News 来源策略' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '展开 RSS 来源策略' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '展开 Hacker News 来源策略' }));
+    fireEvent.click(screen.getByRole('button', { name: '展开 RSS 来源策略' }));
+
     expect(screen.getByText('HN')).toBeInTheDocument();
     expect(screen.getByText('hacker_news')).toBeInTheDocument();
     expect(screen.getByText('10 分钟')).toBeInTheDocument();
-    expect(screen.getByText('最近成功 2026-05-04T00:00:00.000Z')).toBeInTheDocument();
-    expect(screen.getByText('尚未成功扫描')).toBeInTheDocument();
+    expect(screen.getAllByText('最近成功 2026-05-04T00:00:00.000Z').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('尚未成功扫描').length).toBeGreaterThan(0);
     expect(screen.getByText(/Fetch failed/)).toBeInTheDocument();
+  });
+
+  it('groups source strategies by platform and channel before showing details', () => {
+    render(
+      <SettingsPanel
+        keywords={[keyword]}
+        onCreateKeyword={() => undefined}
+        onToggleKeyword={() => undefined}
+        sources={[
+          {
+            ...source,
+            id: 'source_x_official',
+            name: 'X/Twitter Official Accounts',
+            platform: 'x',
+          },
+          {
+            ...source,
+            id: 'source_x_domain',
+            name: 'X/Twitter Domain Evidence',
+            platform: 'x',
+          },
+          {
+            ...source,
+            id: 'source_google_blog',
+            name: 'Google DeepMind Blog RSS',
+            platform: 'rss',
+            type: 'official',
+            authorityLevel: 'official',
+            configJson: { feedUrl: 'https://deepmind.google/blog/rss.xml' },
+          },
+          {
+            ...source,
+            id: 'source_google_news',
+            name: 'Google News RSS Search',
+            platform: 'search_rss',
+            type: 'search',
+            authorityLevel: 'trusted',
+            configJson: { provider: 'google_news' },
+          },
+          {
+            ...source,
+            id: 'source_bing_news',
+            name: 'Bing News RSS Search',
+            platform: 'search_rss',
+            type: 'search',
+            authorityLevel: 'trusted',
+            configJson: { provider: 'bing_news' },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '展开 X/Twitter 来源策略' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '展开 Google 来源策略' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '展开 Bing 来源策略' })).toBeInTheDocument();
+    expect(screen.getAllByText('2 个策略')).toHaveLength(2);
+    expect(screen.queryByText('X/Twitter Official Accounts')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '展开 X/Twitter 来源策略' }));
+
+    expect(screen.getByText('X/Twitter Official Accounts')).toBeInTheDocument();
+    expect(screen.getByText('官方账号监听')).toBeInTheDocument();
+    expect(screen.getByText('官方域名证据')).toBeInTheDocument();
   });
 
   it('marks disabled sources separately from sources that have not succeeded', () => {
@@ -246,6 +315,8 @@ describe('SettingsPanel', () => {
         ]}
       />,
     );
+
+    fireEvent.click(screen.getByRole('button', { name: '展开 SearXNG 来源策略' }));
 
     const sourceSwitch = screen.getByRole('switch', {
       name: '开启 Custom SearXNG Search 来源',

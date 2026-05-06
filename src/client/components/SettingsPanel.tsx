@@ -1,14 +1,22 @@
 import {
   Activity,
+  ChevronDown,
   KeyRound,
   Plus,
   RadioTower,
   SlidersHorizontal,
   TriangleAlert,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { SourceQueryOptions } from '../api';
 import type { Keyword, SourceConfig } from '../../shared/types';
+import {
+  sourceDisplayGroupFor,
+  sourceMethodLabel,
+  sourcePlatformGroupLabel,
+  sourceStrategyLabel,
+  sourceTypeLabel,
+} from '../../shared/sourceDisplay';
 import { SignalSelect, type SignalSelectOption } from './ui/SignalSelect';
 
 interface SettingsPanelProps {
@@ -23,24 +31,22 @@ interface SettingsPanelProps {
 
 type SourceSort = NonNullable<SourceQueryOptions['sort']>;
 
+interface SourceDisplayGroup {
+  id: string;
+  name: string;
+  sources: SourceConfig[];
+  tags: string[];
+  enabledCount: number;
+  errorCount: number;
+  lastSuccessAt?: string;
+  healthSignal: ReturnType<typeof sourceHealthSignal>;
+}
+
 const sourceHealthOptions: SignalSelectOption[] = [
   { value: '', label: '全部健康状态', tone: 'muted' },
   { value: 'error', label: '异常来源', tone: 'red', hint: '优先修复' },
   { value: 'healthy', label: '健康来源', tone: 'green', hint: '稳定产出' },
   { value: 'never_success', label: '尚未成功', tone: 'amber', hint: '需要首次验证' },
-];
-
-const sourcePlatformOptions: SignalSelectOption[] = [
-  { value: '', label: '全部平台', tone: 'muted' },
-  { value: 'rss', label: 'RSS', tone: 'cyan' },
-  { value: 'hacker_news', label: 'Hacker News', tone: 'amber' },
-  { value: 'search_rss', label: '搜索 RSS', tone: 'cyan' },
-  { value: 'searxng', label: 'SearXNG', tone: 'green' },
-  { value: 'duckduckgo_lite', label: 'DuckDuckGo Lite', tone: 'amber' },
-  { value: 'sogou_weixin', label: '搜狗微信', tone: 'green' },
-  { value: 'x', label: 'X/Twitter', tone: 'hot' },
-  { value: 'bilibili', label: 'Bilibili', tone: 'hot' },
-  { value: 'weibo_hot', label: '微博热搜', tone: 'red' },
 ];
 
 const sourceSortOptions: SignalSelectOption[] = [
@@ -72,6 +78,54 @@ function sourceHealthSignal(source: SourceConfig) {
   return { label: '健康', tone: 'healthy' };
 }
 
+function latestIso(values: Array<string | undefined>): string | undefined {
+  return values
+    .filter((value): value is string => Boolean(value))
+    .sort((left, right) => Date.parse(right) - Date.parse(left))[0];
+}
+
+function sourceGroupHealth(sources: SourceConfig[]): ReturnType<typeof sourceHealthSignal> {
+  const enabledSources = sources.filter((source) => source.enabled);
+  if (enabledSources.length === 0) return { label: '停用', tone: 'paused' };
+  if (enabledSources.some((source) => source.errorCount > 0)) return { label: '异常', tone: 'error' };
+  if (enabledSources.some((source) => !source.lastSuccessAt)) return { label: '待验证', tone: 'pending' };
+  return { label: '健康', tone: 'healthy' };
+}
+
+function groupSourcesByDisplay(sources: SourceConfig[]): SourceDisplayGroup[] {
+  const groups = new Map<string, { name: string; sources: SourceConfig[] }>();
+
+  for (const source of sources) {
+    const groupId = sourceDisplayGroupFor(source);
+    const groupName = sourcePlatformGroupLabel(groupId);
+    const existing = groups.get(groupId);
+    if (existing) {
+      existing.sources.push(source);
+    } else {
+      groups.set(groupId, { name: groupName, sources: [source] });
+    }
+  }
+
+  return Array.from(groups.entries())
+    .map(([id, group]) => {
+      const tags = Array.from(
+        new Set(group.sources.flatMap((source) => [sourceTypeLabel(source), sourceMethodLabel(source)])),
+      ).slice(0, 4);
+
+      return {
+        id,
+        name: group.name,
+        sources: group.sources,
+        tags,
+        enabledCount: group.sources.filter((source) => source.enabled).length,
+        errorCount: group.sources.reduce((total, source) => total + source.errorCount, 0),
+        lastSuccessAt: latestIso(group.sources.map((source) => source.lastSuccessAt)),
+        healthSignal: sourceGroupHealth(group.sources),
+      };
+    })
+    .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'));
+}
+
 export function SettingsPanel({
   keywords,
   sources,
@@ -88,15 +142,15 @@ export function SettingsPanel({
   );
   const [sourceHealth, setSourceHealth] = useState(sourceFilters.health ?? '');
   const [sourceSort, setSourceSort] = useState<SourceSort>(sourceFilters.sort ?? 'created');
-  const [sourcePlatform, setSourcePlatform] = useState(
-    sourceFilters.platform?.toString() ?? '',
+  const [sourceGroupFilter, setSourceGroupFilter] = useState('');
+  const [expandedSourceGroupIds, setExpandedSourceGroupIds] = useState<Set<string>>(
+    () => new Set(),
   );
   const keywordSubmitInFlightRef = useRef(false);
 
   useEffect(() => {
     setSourceHealth(sourceFilters.health ?? '');
     setSourceSort(sourceFilters.sort ?? 'created');
-    setSourcePlatform(sourceFilters.platform?.toString() ?? '');
   }, [sourceFilters]);
 
   async function handleCreateKeyword(event: FormEvent<HTMLFormElement>) {
@@ -132,11 +186,45 @@ export function SettingsPanel({
     }
   }
 
+  async function handleToggleSourceGroup(group: SourceDisplayGroup) {
+    const shouldEnable = group.enabledCount < group.sources.length;
+    const sourcesToUpdate = group.sources.filter((source) => source.enabled !== shouldEnable);
+    if (sourcesToUpdate.length === 0) return;
+
+    setUpdatingSourceIds((current) => {
+      const next = new Set(current);
+      sourcesToUpdate.forEach((source) => next.add(source.id));
+      return next;
+    });
+    try {
+      await Promise.all(
+        sourcesToUpdate.map((source) => onToggleSource(source.id, shouldEnable)),
+      );
+    } finally {
+      setUpdatingSourceIds((current) => {
+        const next = new Set(current);
+        sourcesToUpdate.forEach((source) => next.delete(source.id));
+        return next;
+      });
+    }
+  }
+
+  function toggleSourceGroupExpanded(id: string) {
+    setExpandedSourceGroupIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }
+
   function handleSourceFilterSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void onApplySourceFilters({
       health: sourceHealth ? sourceHealth as SourceQueryOptions['health'] : undefined,
-      platform: sourcePlatform ? sourcePlatform as SourceQueryOptions['platform'] : undefined,
       sort: sourceSort,
       direction: 'desc',
     });
@@ -152,9 +240,40 @@ export function SettingsPanel({
       : '尚未成功扫描';
   }
 
+  function sourceGroupStatusText(group: SourceDisplayGroup): string {
+    if (group.enabledCount === 0) {
+      return '已停用';
+    }
+
+    return group.lastSuccessAt
+      ? `最近成功 ${group.lastSuccessAt}`
+      : '尚未成功扫描';
+  }
+
   const activeKeywordCount = keywords.filter((item) => item.enabled).length;
   const enabledSourceCount = sources.filter((source) => source.enabled).length;
   const errorSourceCount = sources.filter((source) => source.errorCount > 0).length;
+  const sourceGroups = useMemo(() => groupSourcesByDisplay(sources), [sources]);
+  const sourceGroupOptions = useMemo<SignalSelectOption[]>(
+    () => [
+      { value: '', label: '全部平台 / 渠道', tone: 'muted' },
+      ...sourceGroups.map((group): SignalSelectOption => ({
+        value: group.id,
+        label: group.name,
+        tone: group.healthSignal.tone === 'error'
+          ? 'red'
+          : group.healthSignal.tone === 'healthy'
+            ? 'green'
+            : group.healthSignal.tone === 'pending'
+              ? 'amber'
+              : 'muted',
+      })),
+    ],
+    [sourceGroups],
+  );
+  const visibleSourceGroups = sourceGroupFilter
+    ? sourceGroups.filter((group) => group.id === sourceGroupFilter)
+    : sourceGroups;
 
   return (
     <section className="panel settings-console" aria-label="关键字搜索设置">
@@ -259,10 +378,10 @@ export function SettingsPanel({
             />
             <SignalSelect
               id="source-filter-platform"
-              label="来源平台"
-              onChange={setSourcePlatform}
-              options={sourcePlatformOptions}
-              value={sourcePlatform}
+              label="平台 / 渠道"
+              onChange={setSourceGroupFilter}
+              options={sourceGroupOptions}
+              value={sourceGroupFilter}
             />
             <SignalSelect
               id="source-filter-sort"
@@ -276,32 +395,40 @@ export function SettingsPanel({
               应用来源筛选
             </button>
           </form>
-          {sources.length > 0 ? (
-            <ul className="source-list">
-              {sources.map((source) => {
-                const healthSignal = sourceHealthSignal(source);
+          {sources.length > 0 && visibleSourceGroups.length > 0 ? (
+            <ul className="source-group-list">
+              {visibleSourceGroups.map((group) => {
+                const expanded = expandedSourceGroupIds.has(group.id);
+                const groupUpdating = group.sources.some((source) => updatingSourceIds.has(source.id));
+                const allEnabled = group.enabledCount === group.sources.length;
 
                 return (
                   <li
-                    className={`source-list__item source-list__item--${healthSignal.tone}`}
-                    key={source.id}
+                    className={`source-group source-group--${group.healthSignal.tone}`}
+                    key={group.id}
                   >
-                    <div className="source-list__topline">
-                      <div className="source-list__identity">
-                        <strong>{source.name}</strong>
-                        <span className={`source-health-badge source-health-badge--${healthSignal.tone}`}>
-                          <Activity aria-hidden="true" size={13} />
-                          {healthSignal.label}
-                        </span>
-                      </div>
+                    <div className="source-group__topline">
+                      <button
+                        aria-expanded={expanded}
+                        aria-label={`${expanded ? '收起' : '展开'} ${group.name} 来源策略`}
+                        className="source-group__expand"
+                        onClick={() => toggleSourceGroupExpanded(group.id)}
+                        type="button"
+                      >
+                        <ChevronDown aria-hidden="true" className="source-group__chevron" size={17} />
+                        <span className="source-group__name">{group.name}</span>
+                      </button>
                       <div className="source-list__actions">
-                        <span className="source-platform">{source.platform}</span>
+                        <span className={`source-health-badge source-health-badge--${group.healthSignal.tone}`}>
+                          <Activity aria-hidden="true" size={13} />
+                          {group.healthSignal.label}
+                        </span>
                         <button
-                          aria-checked={source.enabled}
-                          aria-label={`${source.enabled ? '关闭' : '开启'} ${source.name} 来源`}
-                          className={`keyword-switch source-switch${source.enabled ? ' keyword-switch--on' : ''}`}
-                          disabled={updatingSourceIds.has(source.id)}
-                          onClick={() => void handleToggleSource(source.id, !source.enabled)}
+                          aria-checked={allEnabled}
+                          aria-label={`${allEnabled ? '关闭' : '开启'} ${group.name} 来源组`}
+                          className={`keyword-switch source-switch${allEnabled ? ' keyword-switch--on' : ''}`}
+                          disabled={groupUpdating}
+                          onClick={() => void handleToggleSourceGroup(group)}
                           role="switch"
                           type="button"
                         >
@@ -309,17 +436,70 @@ export function SettingsPanel({
                         </button>
                       </div>
                     </div>
-                    <div className="source-list__meta">
-                      <span>{source.scanIntervalMinutes} 分钟</span>
-                      <span>{source.authorityLevel}</span>
-                      <span>{source.type}</span>
-                      <span>{sourceStatusText(source)}</span>
+                    <div className="source-group__meta">
+                      <span>{group.sources.length} 个策略</span>
+                      <span>{group.enabledCount} / {group.sources.length} 开启</span>
+                      <span>{sourceGroupStatusText(group)}</span>
+                      {group.errorCount > 0 ? <span>{group.errorCount} 次错误</span> : null}
                     </div>
-                    {source.errorCount > 0 ? (
-                      <p className="source-error">
-                        <TriangleAlert aria-hidden="true" size={15} />
-                        {source.lastErrorMessage || `${source.errorCount} 次来源错误`}
-                      </p>
+                    <div className="source-group__tags" aria-label={`${group.name} 信息类型`}>
+                      {group.tags.map((tag) => (
+                        <span key={tag}>{tag}</span>
+                      ))}
+                    </div>
+                    {expanded ? (
+                      <ul className="source-strategy-list">
+                        {group.sources.map((source) => {
+                          const healthSignal = sourceHealthSignal(source);
+
+                          return (
+                            <li
+                              className={`source-strategy source-strategy--${healthSignal.tone}`}
+                              key={source.id}
+                            >
+                              <div className="source-list__topline">
+                                <div className="source-list__identity">
+                                  <strong>{source.name}</strong>
+                                  <span className="source-strategy__alias">
+                                    {sourceStrategyLabel(source)}
+                                  </span>
+                                  <span className={`source-health-badge source-health-badge--${healthSignal.tone}`}>
+                                    <Activity aria-hidden="true" size={13} />
+                                    {healthSignal.label}
+                                  </span>
+                                </div>
+                                <div className="source-list__actions">
+                                  <span className="source-platform">{source.platform}</span>
+                                  <button
+                                    aria-checked={source.enabled}
+                                    aria-label={`${source.enabled ? '关闭' : '开启'} ${source.name} 来源`}
+                                    className={`keyword-switch source-switch${source.enabled ? ' keyword-switch--on' : ''}`}
+                                    disabled={updatingSourceIds.has(source.id)}
+                                    onClick={() => void handleToggleSource(source.id, !source.enabled)}
+                                    role="switch"
+                                    type="button"
+                                  >
+                                    <span aria-hidden="true" className="keyword-switch__thumb" />
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="source-list__meta">
+                                <span>{source.scanIntervalMinutes} 分钟</span>
+                                <span>{sourceTypeLabel(source)}</span>
+                                <span>{sourceMethodLabel(source)}</span>
+                                <span>{source.authorityLevel}</span>
+                                <span>{sourceStatusText(source)}</span>
+                              </div>
+                              {source.errorCount > 0 ? (
+                                <p className="source-error">
+                                  <TriangleAlert aria-hidden="true" size={15} />
+                                  {source.lastErrorMessage || `${source.errorCount} 次来源错误`}
+                                </p>
+                              ) : null}
+                            </li>
+                          );
+                        })}
+                      </ul>
                     ) : null}
                   </li>
                 );

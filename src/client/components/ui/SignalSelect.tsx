@@ -13,6 +13,7 @@ export type SignalSelectTone =
 export interface SignalSelectOption {
   label: string;
   value: string;
+  iconUrl?: string;
   tone?: SignalSelectTone;
   hint?: string;
 }
@@ -103,10 +104,21 @@ export function SignalSelect({
         onKeyDown={handleButtonKeyDown}
         type="button"
       >
-        <span
-          aria-hidden="true"
-          className={`signal-select-dot signal-select-dot--${selectedOption?.tone ?? 'muted'}`}
-        />
+        {selectedOption?.iconUrl ? (
+          <img
+            alt=""
+            aria-hidden="true"
+            className="signal-select-logo"
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            src={selectedOption.iconUrl}
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            className={`signal-select-dot signal-select-dot--${selectedOption?.tone ?? 'muted'}`}
+          />
+        )}
         <span className="signal-select-trigger__text" id={`${id}-visible-label`}>
           {selectedOption?.label ?? '未选择'}
         </span>
@@ -131,10 +143,21 @@ export function SignalSelect({
                 role="option"
                 type="button"
               >
-                <span
-                  aria-hidden="true"
-                  className={`signal-select-dot signal-select-dot--${option.tone ?? 'muted'}`}
-                />
+                {option.iconUrl ? (
+                  <img
+                    alt=""
+                    aria-hidden="true"
+                    className="signal-select-logo"
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    src={option.iconUrl}
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className={`signal-select-dot signal-select-dot--${option.tone ?? 'muted'}`}
+                  />
+                )}
                 <span className="signal-select-option__copy">
                   <span>{option.label}</span>
                   {option.hint ? <small>{option.hint}</small> : null}

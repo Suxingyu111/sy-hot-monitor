@@ -3,6 +3,21 @@ export type SpoofRisk = 'high' | 'medium' | 'low';
 export type NotificationLevel = 'immediate' | 'digest' | 'none';
 export type EventStatus = 'active' | 'pending_analysis' | 'dismissed';
 export type SourceAuthorityLevel = 'official' | 'trusted' | 'community';
+export type SourcePlatformGroup =
+  | 'x-twitter'
+  | 'google'
+  | 'bing'
+  | 'openai'
+  | 'hugging-face'
+  | 'hacker-news'
+  | 'arxiv'
+  | 'duckduckgo'
+  | 'sogou-weixin'
+  | 'bilibili'
+  | 'weibo'
+  | 'searxng'
+  | 'rss'
+  | 'search-rss';
 export type PublishedAtPrecision = 'exact' | 'date' | 'relative' | 'unknown';
 export type FreshnessStatus = 'fresh' | 'late' | 'stale' | 'unknown';
 export type SourcePlatform =
@@ -59,6 +74,9 @@ export interface EventEvidence {
   id: string;
   eventId: string;
   rawItemId?: string;
+  sourceName?: string;
+  sourcePlatform?: SourcePlatform;
+  keywordValue?: string;
   url: string;
   title: string;
   reason: string;

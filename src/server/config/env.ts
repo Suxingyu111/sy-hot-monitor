@@ -5,6 +5,14 @@ export interface ServerConfig {
   databasePath: string;
   scanIntervalMinutes: number;
   x: { apiKey?: string };
+  analyzer: {
+    providerChain: Array<'deepseek' | 'openrouter' | 'local'>;
+  };
+  deepSeek: {
+    apiKey?: string;
+    baseUrl: string;
+    models: string[];
+  };
   openRouter: {
     apiKey?: string;
     models: string[];
@@ -22,6 +30,7 @@ export interface ServerConfig {
   };
   status: {
     xConfigured: boolean;
+    deepSeekConfigured: boolean;
     openRouterConfigured: boolean;
     smtpConfigured: boolean;
   };
@@ -72,8 +81,39 @@ function parseModels(raw: string | undefined): string[] {
   return models?.length ? models : ['openai/gpt-5-mini'];
 }
 
+function parseDeepSeekModels(raw: string | undefined): string[] {
+  const models = raw
+    ?.split(',')
+    .map((model) => model.trim())
+    .filter(Boolean);
+
+  return models?.length ? models : ['deepseek-v4-flash'];
+}
+
+function parseAnalyzerProviderChain(
+  raw: string | undefined,
+): Array<'deepseek' | 'openrouter' | 'local'> {
+  const supported = new Set(['deepseek', 'openrouter', 'local']);
+  const providers = raw
+    ?.split(',')
+    .map((provider) => provider.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (!providers || providers.length === 0) {
+    return ['deepseek', 'openrouter', 'local'];
+  }
+
+  const invalidProvider = providers.find((provider) => !supported.has(provider));
+  if (invalidProvider) {
+    throw new Error(`ANALYZER_PROVIDER_CHAIN 包含不支持的供应商：${invalidProvider}`);
+  }
+
+  return Array.from(new Set(providers)) as Array<'deepseek' | 'openrouter' | 'local'>;
+}
+
 export function getServerConfig(): ServerConfig {
   const xApiKey = optionalEnv('TWITTERAPI_IO_API_KEY') ?? optionalEnv('X_BEARER_TOKEN');
+  const deepSeekApiKey = optionalEnv('DEEPSEEK_API_KEY');
   const openRouterApiKey = optionalEnv('OPENROUTER_API_KEY');
   const smtpHost = optionalEnv('SMTP_HOST');
   const smtpUser = optionalEnv('SMTP_USER');
@@ -90,6 +130,14 @@ export function getServerConfig(): ServerConfig {
       min: 1,
     }),
     x: { apiKey: xApiKey },
+    analyzer: {
+      providerChain: parseAnalyzerProviderChain(process.env.ANALYZER_PROVIDER_CHAIN),
+    },
+    deepSeek: {
+      apiKey: deepSeekApiKey,
+      baseUrl: optionalEnv('DEEPSEEK_BASE_URL') ?? 'https://api.deepseek.com',
+      models: parseDeepSeekModels(process.env.DEEPSEEK_MODELS),
+    },
     openRouter: {
       apiKey: openRouterApiKey,
       models: parseModels(process.env.OPENROUTER_MODELS),
@@ -107,6 +155,7 @@ export function getServerConfig(): ServerConfig {
     },
     status: {
       xConfigured: Boolean(xApiKey),
+      deepSeekConfigured: Boolean(deepSeekApiKey),
       openRouterConfigured: Boolean(openRouterApiKey),
       smtpConfigured,
     },

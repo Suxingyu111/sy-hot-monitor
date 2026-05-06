@@ -19,6 +19,8 @@ export interface AnalysisResult {
   summary: string;
   evidence: string[];
   notificationLevel: NotificationLevel;
+  analysisProvider?: string;
+  analysisModel?: string;
 }
 
 export interface OpenRouterClientConfig {
@@ -27,8 +29,22 @@ export interface OpenRouterClientConfig {
   siteName?: string;
 }
 
+export interface OpenAICompatibleClientConfig {
+  apiKey: string;
+  baseURL: string;
+  defaultHeaders?: Record<string, string>;
+}
+
 export interface OpenRouterAnalyzerOptions {
   models?: string[];
+}
+
+export interface AnalysisProvider {
+  id: string;
+  label: string;
+  client: OpenRouterChatClient;
+  models: string[];
+  maxTokensParam?: 'max_completion_tokens' | 'max_tokens';
 }
 
 export interface OpenRouterChatClient {
@@ -53,11 +69,14 @@ export interface OpenRouterChatClient {
 
 type StructuredAnalysis = Omit<AnalysisResult, 'notificationLevel'>;
 
-const invalidAnalysisErrorMessage = 'OpenRouter 返回结构不合法';
-const maxOpenRouterRoutingModels = 3;
+const maxProviderModels = 3;
 const maxAnalysisOutputTokens = 500;
 const maxAnalysisContentCharacters = 1200;
-const openRouterRequestTimeoutMs = 60_000;
+const analysisRequestTimeoutMs = 60_000;
+
+function invalidAnalysisErrorMessage(providerLabel: string): string {
+  return `${providerLabel} 返回结构不合法`;
+}
 
 const analysisResponseSchema = {
   type: 'object',
@@ -147,20 +166,6 @@ function isOpenRouterTimeoutMessage(message: string): boolean {
   return normalizedMessage.includes('aborted') || normalizedMessage.includes('timeout');
 }
 
-function toStableOpenRouterError(error: unknown): Error {
-  const message = error instanceof Error ? error.message : String(error);
-
-  if (isOpenRouterTimeoutMessage(message)) {
-    return new Error('OpenRouter 请求超时');
-  }
-
-  if (message.startsWith('OpenRouter 返回错误：')) {
-    return new Error(message);
-  }
-
-  return new Error(`OpenRouter 返回错误：${message}`);
-}
-
 function isJsonSchemaUnsupportedError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   const normalizedMessage = message.toLowerCase();
@@ -202,19 +207,19 @@ function normalizeStructuredAnalysis(value: unknown): StructuredAnalysis | undef
   return isStructuredAnalysis(normalized) ? normalized : undefined;
 }
 
-function parseStructuredAnalysis(content: string): StructuredAnalysis {
+function parseStructuredAnalysis(content: string, providerLabel: string): StructuredAnalysis {
   let parsed: unknown;
 
   try {
     parsed = JSON.parse(extractJsonContent(content));
   } catch {
-    throw new Error(invalidAnalysisErrorMessage);
+    throw new Error(invalidAnalysisErrorMessage(providerLabel));
   }
 
   const normalized = normalizeStructuredAnalysis(parsed);
 
   if (!normalized) {
-    throw new Error(invalidAnalysisErrorMessage);
+    throw new Error(invalidAnalysisErrorMessage(providerLabel));
   }
 
   return normalized;
@@ -264,12 +269,15 @@ function simplifyItem(item: RawCandidate): Record<string, unknown> {
   };
 }
 
-async function withOpenRouterTimeout<T>(operation: Promise<T>): Promise<T> {
+async function withProviderTimeout<T>(
+  operation: Promise<T>,
+  providerLabel: string,
+): Promise<T> {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     timeout = setTimeout(
-      () => reject(new Error('OpenRouter 请求超时')),
-      openRouterRequestTimeoutMs,
+      () => reject(new Error(`${providerLabel} 请求超时`)),
+      analysisRequestTimeoutMs,
     );
   });
 
@@ -282,116 +290,177 @@ async function withOpenRouterTimeout<T>(operation: Promise<T>): Promise<T> {
   }
 }
 
+export function createOpenAICompatibleClient(
+  config: OpenAICompatibleClientConfig,
+): OpenRouterChatClient {
+  return new OpenAI({
+    baseURL: config.baseURL,
+    apiKey: config.apiKey,
+    timeout: analysisRequestTimeoutMs,
+    maxRetries: 0,
+    defaultHeaders: config.defaultHeaders ?? {},
+  }) as unknown as OpenRouterChatClient;
+}
+
 export function createOpenRouterClient(config: OpenRouterClientConfig): OpenRouterChatClient {
   const defaultHeaders: Record<string, string> = {
     ...(config.siteUrl ? { 'HTTP-Referer': config.siteUrl } : {}),
     ...(config.siteName ? { 'X-OpenRouter-Title': config.siteName } : {}),
   };
 
-  return new OpenAI({
+  return createOpenAICompatibleClient({
     baseURL: 'https://openrouter.ai/api/v1',
     apiKey: config.apiKey,
-    timeout: openRouterRequestTimeoutMs,
-    maxRetries: 0,
     defaultHeaders,
-  }) as unknown as OpenRouterChatClient;
+  });
 }
 
-export function createOpenRouterAnalyzer(
-  client: OpenRouterChatClient,
-  options: OpenRouterAnalyzerOptions = {},
+function toStableProviderError(error: unknown, providerLabel: string): Error {
+  const message = error instanceof Error ? error.message : String(error);
+
+  if (isOpenRouterTimeoutMessage(message)) {
+    return new Error(`${providerLabel} 请求超时`);
+  }
+
+  if (
+    message.startsWith(`${providerLabel} 返回错误：`) ||
+    message.startsWith(`${providerLabel} 请求超时`) ||
+    message.startsWith(invalidAnalysisErrorMessage(providerLabel))
+  ) {
+    return new Error(message);
+  }
+
+  return new Error(`${providerLabel} 返回错误：${message}`);
+}
+
+function normalizedProvider(provider: AnalysisProvider): AnalysisProvider {
+  return {
+    ...provider,
+    maxTokensParam: provider.maxTokensParam ?? 'max_completion_tokens',
+    models: provider.models.filter(Boolean).slice(0, maxProviderModels),
+  };
+}
+
+function tokenLimitPayload(provider: AnalysisProvider): Record<string, number> {
+  return provider.maxTokensParam === 'max_tokens'
+    ? { max_tokens: maxAnalysisOutputTokens }
+    : { max_completion_tokens: maxAnalysisOutputTokens };
+}
+
+async function requestAnalysis(
+  input: AnalysisInput,
+  provider: AnalysisProvider,
+  model: string,
+  responseFormat: typeof strictAnalysisResponseFormat | typeof jsonObjectResponseFormat,
+): Promise<StructuredAnalysis> {
+  const completion = await withProviderTimeout(
+    provider.client.chat.completions.create(
+      {
+        model,
+        ...tokenLimitPayload(provider),
+        temperature: 0,
+        messages: [
+          {
+            role: 'system',
+            content:
+              '你是 AI 热点监控系统的分析器。只返回一个 JSON 对象，字段必须是：isRelevant(boolean), eventType(string), confidence("high"|"medium"|"low"), heatScore(number), spoofRisk("high"|"medium"|"low"), shouldNotify(boolean), summary(string), evidence(string[])。evidence 必须是字符串数组。请保守识别假冒或转述内容，只有高可信来源才建议通知。engagement 和 momentum 只代表传播热度与争议度，不代表事实可信度；高传播低可信的 X 内容应谨慎归为观察或传闻风险。',
+          },
+          {
+            role: 'user',
+            content: JSON.stringify(
+              {
+                topicName: input.topicName,
+                keywords: input.keywords,
+                groupTitle: input.groupTitle,
+                items: input.items.map(simplifyItem),
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+        response_format: responseFormat,
+      },
+      { timeout: analysisRequestTimeoutMs, maxRetries: 0 },
+    ),
+    provider.label,
+  ).catch((error: unknown) => {
+    throw toStableProviderError(error, provider.label);
+  });
+
+  const errorMessage = getOpenRouterErrorMessage(completion);
+  if (errorMessage) {
+    if (isOpenRouterTimeoutMessage(errorMessage)) {
+      throw new Error(`${provider.label} 请求超时`);
+    }
+
+    throw new Error(`${provider.label} 返回错误：${errorMessage}`);
+  }
+
+  const content = completion.choices?.[0]?.message.content;
+
+  if (!content) {
+    throw new Error(`${provider.label} 返回空内容`);
+  }
+
+  return parseStructuredAnalysis(content, provider.label);
+}
+
+async function requestAnalysisWithModel(
+  input: AnalysisInput,
+  provider: AnalysisProvider,
+  model: string,
+): Promise<StructuredAnalysis> {
+  try {
+    return await requestAnalysis(input, provider, model, strictAnalysisResponseFormat);
+  } catch (error) {
+    if (!isJsonSchemaUnsupportedError(error)) {
+      throw error;
+    }
+
+    return requestAnalysis(input, provider, model, jsonObjectResponseFormat);
+  }
+}
+
+export function createProviderChainAnalyzer(
+  providers: AnalysisProvider[],
 ): {
   analyze(input: AnalysisInput): Promise<AnalysisResult>;
 } {
-  const models = (
-    options.models && options.models.length > 0 ? options.models : ['openai/gpt-5-mini']
-  ).slice(0, maxOpenRouterRoutingModels);
-
-  async function requestAnalysis(
-    input: AnalysisInput,
-    model: string,
-    responseFormat: typeof strictAnalysisResponseFormat | typeof jsonObjectResponseFormat,
-  ): Promise<StructuredAnalysis> {
-    const completion = await withOpenRouterTimeout(
-      client.chat.completions.create(
-        {
-          model,
-          max_completion_tokens: maxAnalysisOutputTokens,
-          temperature: 0,
-          messages: [
-            {
-              role: 'system',
-              content:
-                '你是 AI 热点监控系统的分析器。只返回一个 JSON 对象，字段必须是：isRelevant(boolean), eventType(string), confidence("high"|"medium"|"low"), heatScore(number), spoofRisk("high"|"medium"|"low"), shouldNotify(boolean), summary(string), evidence(string[])。evidence 必须是字符串数组。请保守识别假冒或转述内容，只有高可信来源才建议通知。engagement 和 momentum 只代表传播热度与争议度，不代表事实可信度；高传播低可信的 X 内容应谨慎归为观察或传闻风险。',
-            },
-            {
-              role: 'user',
-              content: JSON.stringify(
-                {
-                  topicName: input.topicName,
-                  keywords: input.keywords,
-                  groupTitle: input.groupTitle,
-                  items: input.items.map(simplifyItem),
-                },
-                null,
-                2,
-              ),
-            },
-          ],
-          response_format: responseFormat,
-        },
-        { timeout: openRouterRequestTimeoutMs, maxRetries: 0 },
-      ),
-    ).catch((error: unknown) => {
-      throw toStableOpenRouterError(error);
-    });
-
-    const errorMessage = getOpenRouterErrorMessage(completion);
-    if (errorMessage) {
-      if (isOpenRouterTimeoutMessage(errorMessage)) {
-        throw new Error('OpenRouter 请求超时');
-      }
-
-      throw new Error(`OpenRouter 返回错误：${errorMessage}`);
-    }
-
-    const content = completion.choices?.[0]?.message.content;
-
-    if (!content) {
-      throw new Error('OpenRouter 返回空内容');
-    }
-
-    return parseStructuredAnalysis(content);
-  }
-
-  async function requestAnalysisWithModel(input: AnalysisInput, model: string): Promise<StructuredAnalysis> {
-    try {
-      return await requestAnalysis(input, model, strictAnalysisResponseFormat);
-    } catch (error) {
-      if (!isJsonSchemaUnsupportedError(error)) {
-        throw error;
-      }
-
-      return requestAnalysis(input, model, jsonObjectResponseFormat);
-    }
-  }
+  const normalizedProviders = providers
+    .map(normalizedProvider)
+    .filter((provider) => provider.models.length > 0);
 
   return {
     async analyze(input) {
       let lastError: unknown;
       let parsed: StructuredAnalysis | undefined;
+      let usedProvider: AnalysisProvider | undefined;
+      let usedModel = '';
 
-      for (const model of models) {
-        try {
-          parsed = await requestAnalysisWithModel(input, model);
+      for (const provider of normalizedProviders) {
+        for (const model of provider.models) {
+          try {
+            parsed = await requestAnalysisWithModel(input, provider, model);
+            usedProvider = provider;
+            usedModel = model;
+            break;
+          } catch (error) {
+            lastError = error;
+          }
+        }
+
+        if (parsed) {
           break;
-        } catch (error) {
-          lastError = error;
         }
       }
 
       if (!parsed) {
-        throw lastError instanceof Error ? lastError : new Error(String(lastError));
+        if (lastError) {
+          throw lastError instanceof Error ? lastError : new Error(String(lastError));
+        }
+
+        throw new Error('模型分析供应商未配置');
       }
 
       const heatScore = normalizeHeatScore(parsed.heatScore);
@@ -399,6 +468,8 @@ export function createOpenRouterAnalyzer(
       return {
         ...parsed,
         heatScore,
+        analysisProvider: usedProvider?.id,
+        analysisModel: usedModel || undefined,
         notificationLevel: decideNotificationLevel({
           isRelevant: parsed.isRelevant,
           confidence: parsed.confidence,
@@ -409,4 +480,24 @@ export function createOpenRouterAnalyzer(
       };
     },
   };
+}
+
+export function createOpenRouterAnalyzer(
+  client: OpenRouterChatClient,
+  options: OpenRouterAnalyzerOptions = {},
+): {
+  analyze(input: AnalysisInput): Promise<AnalysisResult>;
+} {
+  const models = options.models && options.models.length > 0
+    ? options.models
+    : ['openai/gpt-5-mini'];
+
+  return createProviderChainAnalyzer([
+    {
+      id: 'openrouter',
+      label: 'OpenRouter',
+      client,
+      models,
+    },
+  ]);
 }

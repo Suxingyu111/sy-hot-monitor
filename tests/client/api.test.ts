@@ -120,6 +120,34 @@ describe('client api', () => {
     );
   });
 
+  it('encodes source platform group filters for events and articles', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({ items: [] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchEvents({
+      sourceGroup: 'google',
+      keywordValue: 'OpenAI',
+      sort: 'newest',
+      direction: 'desc',
+    } as Parameters<typeof fetchEvents>[0] & { sourceGroup: 'google'; keywordValue: 'OpenAI' });
+    await fetchArticles({
+      sourceGroup: 'bing',
+      keywordValue: 'Claude Code',
+      sort: 'score',
+      direction: 'desc',
+    } as Parameters<typeof fetchArticles>[0] & { sourceGroup: 'bing'; keywordValue: 'Claude Code' });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/events?sourceGroup=google&keywordValue=OpenAI&sort=newest&direction=desc',
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/articles?sourceGroup=bing&keywordValue=Claude%20Code&sort=score&direction=desc',
+    );
+  });
+
   it('wraps event HTTP failures with a Chinese error', async () => {
     vi.stubGlobal(
       'fetch',

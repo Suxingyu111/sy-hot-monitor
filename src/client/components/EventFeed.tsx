@@ -1,16 +1,23 @@
 import {
-  Activity,
   Flame,
   Link2,
   RadioTower,
   ScanLine,
   ShieldCheck,
   SlidersHorizontal,
+  Tag,
   TriangleAlert,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { EventQueryOptions } from '../api';
-import type { HotEvent, NotificationLevel } from '../../shared/types';
+import type { HotEvent, Keyword, SourcePlatformGroup } from '../../shared/types';
+import {
+  filterableSourcePlatformGroupDefinitions,
+  sourceDisplayGroupFor,
+  sourcePlatformGroupDefinition,
+  type SourcePlatformGroupDefinition,
+} from '../../shared/sourceDisplay';
+import { SourcePlatformLogo } from './SourcePlatformLogo';
 import { CardSpotlight } from './ui/aceternity';
 import { SignalSelect, type SignalSelectOption } from './ui/SignalSelect';
 
@@ -18,6 +25,7 @@ interface EventFeedProps {
   events: HotEvent[];
   loading: boolean;
   filters?: EventQueryOptions;
+  keywords?: Keyword[];
   onApplyFilters?: (filters: EventQueryOptions) => void | Promise<void>;
 }
 
@@ -42,16 +50,48 @@ const confidenceOptions: SignalSelectOption[] = [
 
 const platformOptions: SignalSelectOption[] = [
   { value: '', label: '全部平台', tone: 'muted' },
-  { value: 'rss', label: 'RSS', tone: 'cyan' },
-  { value: 'hacker_news', label: 'Hacker News', tone: 'amber' },
-  { value: 'search_rss', label: '搜索 RSS', tone: 'cyan' },
-  { value: 'x', label: 'X/Twitter', tone: 'hot' },
-  { value: 'bilibili', label: 'Bilibili', tone: 'hot' },
-  { value: 'weibo_hot', label: '微博热搜', tone: 'red' },
+  ...filterableSourcePlatformGroupDefinitions.map((definition: SourcePlatformGroupDefinition) => ({
+    iconUrl: definition.logoUrl,
+    value: definition.id,
+    label: definition.label,
+    tone: definition.tone,
+  })),
 ];
 
-function getNotificationLabel(level: NotificationLevel) {
-  return level === 'immediate' ? '邮件通知' : '信息流';
+const defaultEventFilters: EventQueryOptions = {};
+
+function keywordOptions(keywords: Keyword[]): SignalSelectOption[] {
+  const values = Array.from(new Set(keywords.map((item) => item.value.trim()).filter(Boolean)));
+
+  return [
+    { value: '', label: '全部关键字', tone: 'muted' },
+    ...values.map((value): SignalSelectOption => ({
+      value,
+      label: value,
+      tone: 'green',
+    })),
+  ];
+}
+
+function eventKeywordValues(event: HotEvent): string[] {
+  const analysisKeywords = Array.isArray(event.analysisJson.keywords)
+    ? event.analysisJson.keywords.filter((value): value is string => typeof value === 'string')
+    : [];
+
+  return Array.from(new Set([
+    ...event.evidence.map((evidence) => evidence.keywordValue).filter((value): value is string => Boolean(value)),
+    ...analysisKeywords,
+  ]));
+}
+
+function eventPlatformGroups(event: HotEvent): SourcePlatformGroup[] {
+  return Array.from(new Set(
+    event.evidence.map((evidence) => sourceDisplayGroupFor({
+      name: evidence.sourceName ?? evidence.title,
+      platform: evidence.sourcePlatform,
+      url: evidence.url,
+    })),
+  ));
 }
 
 function getRiskLabel(risk: HotEvent['spoofRisk']) {
@@ -78,19 +118,22 @@ function isSafeSourceUrl(url: string) {
 
 export function EventFeed({
   events,
-  filters = {},
+  filters = defaultEventFilters,
+  keywords = [],
   loading,
   onApplyFilters = () => undefined,
 }: EventFeedProps) {
   const [query, setQuery] = useState(filters.q ?? '');
   const [confidence, setConfidence] = useState(filters.confidence?.toString() ?? '');
-  const [platform, setPlatform] = useState(filters.platform?.toString() ?? '');
+  const [sourceGroup, setSourceGroup] = useState(filters.sourceGroup?.toString() ?? '');
+  const [keywordValue, setKeywordValue] = useState(filters.keywordValue ?? '');
   const [sort, setSort] = useState<EventSort>(filters.sort ?? 'newest');
 
   useEffect(() => {
     setQuery(filters.q ?? '');
     setConfidence(filters.confidence?.toString() ?? '');
-    setPlatform(filters.platform?.toString() ?? '');
+    setSourceGroup(filters.sourceGroup?.toString() ?? '');
+    setKeywordValue(filters.keywordValue ?? '');
     setSort(filters.sort ?? 'newest');
   }, [filters]);
 
@@ -99,7 +142,8 @@ export function EventFeed({
     void onApplyFilters({
       q: query.trim() || undefined,
       confidence: confidence ? confidence as EventQueryOptions['confidence'] : undefined,
-      platform: platform ? platform as EventQueryOptions['platform'] : undefined,
+      sourceGroup: sourceGroup ? sourceGroup as EventQueryOptions['sourceGroup'] : undefined,
+      keywordValue: keywordValue || undefined,
       sort,
       direction: 'desc',
     });
@@ -113,7 +157,8 @@ export function EventFeed({
     };
     setQuery(mergedFilters.q ?? '');
     setConfidence(mergedFilters.confidence?.toString() ?? '');
-    setPlatform(mergedFilters.platform?.toString() ?? '');
+    setSourceGroup(mergedFilters.sourceGroup?.toString() ?? '');
+    setKeywordValue(mergedFilters.keywordValue ?? '');
     setSort(mergedFilters.sort ?? 'newest');
     void onApplyFilters(mergedFilters);
   }
@@ -162,9 +207,16 @@ export function EventFeed({
       <SignalSelect
         id="event-filter-platform"
         label="热点平台"
-        onChange={setPlatform}
+        onChange={setSourceGroup}
         options={platformOptions}
-        value={platform}
+        value={sourceGroup}
+      />
+      <SignalSelect
+        id="event-filter-keyword"
+        label="热点关键字"
+        onChange={setKeywordValue}
+        options={keywordOptions(keywords)}
+        value={keywordValue}
       />
       <button className="console-button filter-toolbar__button" type="submit">
         <SlidersHorizontal aria-hidden="true" size={16} />
@@ -214,14 +266,26 @@ export function EventFeed({
           <div className="event-card__signal" aria-hidden="true" />
           <div className="event-card__body">
             <div className="event-card__topline">
-              <span className="signal-code">
-                <RadioTower aria-hidden="true" size={15} />
-                {event.eventType}
-              </span>
-              <span className="badge badge--notify">
-                <Activity aria-hidden="true" size={15} />
-                {getNotificationLabel(event.notificationLevel)}
-              </span>
+              {eventPlatformGroups(event).map((platformGroup) => {
+                const platformDefinition = sourcePlatformGroupDefinition(platformGroup);
+
+                return (
+                  <span
+                    aria-label={`平台：${platformDefinition.label}`}
+                    className={`source-platform-badge source-platform-badge--${platformDefinition.tone}`}
+                    key={platformGroup}
+                    title={platformDefinition.label}
+                  >
+                    <SourcePlatformLogo group={platformGroup} />
+                  </span>
+                );
+              })}
+              {eventKeywordValues(event).map((value) => (
+                <span className="article-card__keyword" key={value}>
+                  <Tag aria-hidden="true" size={14} />
+                  {value}
+                </span>
+              ))}
             </div>
 
             <div className="event-card__headline">
@@ -257,11 +321,24 @@ export function EventFeed({
               <div className="evidence-rail" aria-label="来源证据">
                 {event.evidence.slice(0, 3).map((evidence) => {
                   const isSafeUrl = isSafeSourceUrl(evidence.url);
+                  const platformGroup = sourceDisplayGroupFor({
+                    name: evidence.sourceName ?? evidence.title,
+                    platform: evidence.sourcePlatform,
+                    url: evidence.url,
+                  });
+                  const platformDefinition = sourcePlatformGroupDefinition(platformGroup);
                   const sourceContent = (
                     <>
                       <Link2 aria-hidden="true" size={15} />
                       <span className="source-link__text">
                         <span>{evidence.title}</span>
+                        <span
+                          aria-label={`平台：${platformDefinition.label}`}
+                          className={`source-platform-badge source-platform-badge--${platformDefinition.tone}`}
+                          title={platformDefinition.label}
+                        >
+                          <SourcePlatformLogo group={platformGroup} size="sm" />
+                        </span>
                         {evidence.reason ? (
                           <span className="source-link__reason">{evidence.reason}</span>
                         ) : null}

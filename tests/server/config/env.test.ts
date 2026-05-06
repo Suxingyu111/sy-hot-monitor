@@ -18,6 +18,10 @@ function clearConfigEnv(): void {
     'SCAN_INTERVAL_MINUTES',
     'TWITTERAPI_IO_API_KEY',
     'X_BEARER_TOKEN',
+    'ANALYZER_PROVIDER_CHAIN',
+    'DEEPSEEK_API_KEY',
+    'DEEPSEEK_BASE_URL',
+    'DEEPSEEK_MODELS',
     'OPENROUTER_API_KEY',
     'OPENROUTER_MODELS',
     'OPENROUTER_SITE_URL',
@@ -55,6 +59,10 @@ describe('getServerConfig', () => {
     vi.stubEnv('DATABASE_PATH', './data/test.db');
     vi.stubEnv('SCAN_INTERVAL_MINUTES', '90');
     vi.stubEnv('TWITTERAPI_IO_API_KEY', 'twitterapi-test');
+    vi.stubEnv('ANALYZER_PROVIDER_CHAIN', 'deepseek,openrouter,local');
+    vi.stubEnv('DEEPSEEK_API_KEY', 'deepseek-test');
+    vi.stubEnv('DEEPSEEK_BASE_URL', 'https://api.deepseek.com');
+    vi.stubEnv('DEEPSEEK_MODELS', 'deepseek-v4-flash,deepseek-v4-pro');
     vi.stubEnv('OPENROUTER_API_KEY', 'or-test');
     vi.stubEnv('OPENROUTER_MODELS', 'anthropic/claude-sonnet-4.5,openai/gpt-5-mini');
     vi.stubEnv('SMTP_HOST', 'smtp.example.com');
@@ -71,21 +79,30 @@ describe('getServerConfig', () => {
     expect(config.port).toBe(4000);
     expect(config.databasePath).toBe('./data/test.db');
     expect(config.scanIntervalMinutes).toBe(90);
+    expect(config.analyzer.providerChain).toEqual(['deepseek', 'openrouter', 'local']);
+    expect(config.deepSeek).toEqual({
+      apiKey: 'deepseek-test',
+      baseUrl: 'https://api.deepseek.com',
+      models: ['deepseek-v4-flash', 'deepseek-v4-pro'],
+    });
     expect(config.openRouter.models).toEqual([
       'anthropic/claude-sonnet-4.5',
       'openai/gpt-5-mini',
     ]);
     expect(config.status).toEqual({
       xConfigured: true,
+      deepSeekConfigured: true,
       openRouterConfigured: true,
       smtpConfigured: true,
     });
     expect(Object.keys(config.status)).toEqual([
       'xConfigured',
+      'deepSeekConfigured',
       'openRouterConfigured',
       'smtpConfigured',
     ]);
     expect(JSON.stringify(config.status)).not.toContain('twitterapi-test');
+    expect(JSON.stringify(config.status)).not.toContain('deepseek-test');
     expect(JSON.stringify(config.status)).not.toContain('or-test');
     expect(JSON.stringify(config.status)).not.toContain('smtp-pass');
   });
@@ -101,8 +118,23 @@ describe('getServerConfig', () => {
     expect(config.scanIntervalMinutes).toBe(120);
     expect(config.status).toEqual({
       xConfigured: false,
+      deepSeekConfigured: false,
       openRouterConfigured: false,
       smtpConfigured: false,
+    });
+  });
+
+  it('uses DeepSeek direct access as the first analyzer provider by default', async () => {
+    clearConfigEnv();
+
+    const { getServerConfig } = await loadConfigModule();
+    const config = getServerConfig();
+
+    expect(config.analyzer.providerChain).toEqual(['deepseek', 'openrouter', 'local']);
+    expect(config.deepSeek).toEqual({
+      apiKey: undefined,
+      baseUrl: 'https://api.deepseek.com',
+      models: ['deepseek-v4-flash'],
     });
   });
 

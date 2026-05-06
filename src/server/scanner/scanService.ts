@@ -109,7 +109,140 @@ function toErrorMessage(error: unknown): string {
 function isRecoverableAnalysisError(error: unknown): boolean {
   const message = toErrorMessage(error);
 
-  return message.startsWith('OpenRouter ');
+  return (
+    message.startsWith('OpenRouter ') ||
+    message.startsWith('DeepSeek ') ||
+    message === '模型分析供应商未配置'
+  );
+}
+
+function isAnalysisFallbackError(error: unknown): boolean {
+  const rawMessage = toErrorMessage(error);
+  if (rawMessage === '模型分析供应商未配置') {
+    return true;
+  }
+
+  const isSupportedProviderError =
+    rawMessage.startsWith('OpenRouter ') ||
+    rawMessage.startsWith('DeepSeek ');
+  if (!isSupportedProviderError) {
+    return false;
+  }
+
+  const message = toErrorMessage(error).toLowerCase();
+
+  return (
+    message.includes('402') ||
+    message.includes('payment required') ||
+    message.includes('insufficient credits') ||
+    message.includes('insufficient balance') ||
+    message.includes('requires more credits') ||
+    message.includes('purchase more')
+  );
+}
+
+function shouldReuseAnalysisFallbackForScan(error: unknown): boolean {
+  const message = toErrorMessage(error).toLowerCase();
+
+  return (
+    message === '模型分析供应商未配置' ||
+    (
+      message.startsWith('deepseek ') &&
+      (
+        message.includes('402') ||
+        message.includes('payment required') ||
+        message.includes('insufficient credits') ||
+        message.includes('insufficient balance') ||
+        message.includes('requires more credits') ||
+        message.includes('purchase more')
+      )
+    )
+  );
+}
+
+function normalizedHeatScore(score: number): number {
+  return Math.round(Math.min(100, Math.max(0, score)));
+}
+
+function fallbackConfidenceForGroup(group: CandidateGroupRecord): AnalysisResult['confidence'] {
+  if (
+    group.preAnalysisHeatScore >= 75 ||
+    group.authorityLevels.includes('official') ||
+    group.authorityLevels.includes('trusted') ||
+    group.sourcePlatforms.length > 1
+  ) {
+    return 'medium';
+  }
+
+  return 'low';
+}
+
+function fallbackSpoofRiskForGroup(
+  group: CandidateGroupRecord,
+  items: RawCandidate[],
+): AnalysisResult['spoofRisk'] {
+  const titleAndContent = items
+    .map((item) => `${item.title} ${item.content}`)
+    .join(' ')
+    .toLowerCase();
+  const suspiciousTerms = [
+    'gpt-5.5',
+    'gpt5.5',
+    'gpt-6',
+    'gpt6',
+    '免费',
+    '破解',
+    '镜像',
+    '内测资格',
+  ];
+
+  if (suspiciousTerms.some((term) => titleAndContent.includes(term))) {
+    return 'high';
+  }
+
+  if (
+    group.authorityLevels.every((authority) => authority === 'community') &&
+    !group.sourcePlatforms.some((platform) => platform === 'search_rss')
+  ) {
+    return 'medium';
+  }
+
+  return 'low';
+}
+
+function createLocalFallbackAnalysis(
+  group: CandidateGroupRecord,
+  items: RawCandidate[],
+  now: Date,
+): AnalysisResult {
+  const keywords = group.keywordValues.length > 0
+    ? group.keywordValues
+    : keywordValuesForGroup(items);
+  const platformText = group.sourcePlatforms.length > 0
+    ? group.sourcePlatforms.join('、')
+    : '未知平台';
+  const keywordText = keywords.length > 0 ? `，命中关键字：${keywords.join('、')}` : '';
+  const fallbackHeatScore = normalizedHeatScore(
+    Math.max(group.preAnalysisHeatScore, scoreGroupHeat(items, now)),
+  );
+
+  return {
+    isRelevant: true,
+    eventType: 'local_fallback',
+    confidence: fallbackConfidenceForGroup(group),
+    heatScore: Math.min(88, Math.max(45, fallbackHeatScore)),
+    spoofRisk: fallbackSpoofRiskForGroup(group, items),
+    shouldNotify: false,
+    notificationLevel: 'none',
+    summary: `模型分析供应商不可用，系统使用本地降级规则生成待复核热点：${group.title}。来源平台：${platformText}${keywordText}。`,
+    evidence: items.map((item) => {
+      const itemPlatform = item.platform ?? 'unknown';
+      const itemKeyword = typeof item.rawJson.keywordValue === 'string'
+        ? `，关键字：${item.rawJson.keywordValue}`
+        : '';
+      return `本地降级：${itemPlatform} 来源命中候选热点${itemKeyword}，预分析热度 ${fallbackHeatScore}。`;
+    }),
+  };
 }
 
 function keywordValuesForGroup(items: RawCandidate[]): string[] {
@@ -623,6 +756,7 @@ export function createScanService({
           currentSourceName: '',
           currentKeyword: '',
         });
+        let analysisFallbackReason = '';
 
         for (const group of groupsToAnalyze) {
           if (events.hasGroupKey(group.groupKey)) {
@@ -644,20 +778,37 @@ export function createScanService({
             ? group.keywordValues
             : keywordValuesForGroup(groupItems);
           let analysis: AnalysisResult;
-          try {
-            analysis = await analyzer.analyze({
-              topicName: keywordValues[0] ?? '',
-              keywords: keywordValues,
-              groupTitle: group.title,
-              items: groupItems,
-            });
-          } catch (error) {
-            if (isRecoverableAnalysisError(error)) {
-              candidateGroups.markAnalysisError(group.groupKey, toErrorMessage(error), now);
-              continue;
-            }
+          let analysisMode = 'model';
+          let fallbackReason = '';
 
-            throw error;
+          if (analysisFallbackReason) {
+            analysis = createLocalFallbackAnalysis(group, groupItems, now);
+            analysisMode = 'local_fallback';
+            fallbackReason = analysisFallbackReason;
+          } else {
+            try {
+              analysis = await analyzer.analyze({
+                topicName: keywordValues[0] ?? '',
+                keywords: keywordValues,
+                groupTitle: group.title,
+                items: groupItems,
+              });
+              analysisMode = analysis.analysisProvider ?? 'model';
+            } catch (error) {
+              if (isAnalysisFallbackError(error)) {
+                if (shouldReuseAnalysisFallbackForScan(error)) {
+                  analysisFallbackReason = toErrorMessage(error);
+                }
+                analysis = createLocalFallbackAnalysis(group, groupItems, now);
+                analysisMode = 'local_fallback';
+                fallbackReason = toErrorMessage(error);
+              } else if (isRecoverableAnalysisError(error)) {
+                candidateGroups.markAnalysisError(group.groupKey, toErrorMessage(error), now);
+                continue;
+              } else {
+                throw error;
+              }
+            }
           }
 
           if (!analysis.isRelevant) {
@@ -692,6 +843,8 @@ export function createScanService({
               analysisJson: {
                 ...analysis,
                 groupKey: group.groupKey,
+                analysisMode,
+                ...(fallbackReason ? { fallbackReason } : {}),
                 preAnalysisHeatScore: group.preAnalysisHeatScore || scoreGroupHeat(groupItems, now),
                 freshnessStatusCounts:
                   Object.keys(group.freshnessStatusCounts).length > 0

@@ -3,7 +3,9 @@ import type {
   FreshnessStatus,
   SourceAuthorityLevel,
   SourcePlatform,
+  SourcePlatformGroup,
 } from '../../shared/types.js';
+import { sourcePlatformGroupIds } from '../../shared/sourceDisplay.js';
 import type { AppDatabase } from '../storage/database.js';
 import {
   createRawItemsRepository,
@@ -31,6 +33,7 @@ const sourcePlatforms = [
   'bilibili',
   'weibo_hot',
 ] as const satisfies readonly SourcePlatform[];
+const sourceGroups = sourcePlatformGroupIds satisfies readonly SourcePlatformGroup[];
 const sourceTypes = ['official', 'community', 'search'] as const;
 const authorityLevels = ['official', 'trusted', 'community'] as const satisfies readonly SourceAuthorityLevel[];
 const freshnessStatuses = ['fresh', 'late', 'stale', 'unknown'] as const satisfies readonly FreshnessStatus[];
@@ -52,6 +55,8 @@ export function createArticlesRoutes(db: AppDatabase) {
       items: rawItems.list({
         query: parseQueryText(req.query.q),
         platform: parseCsvEnum(req.query.platform, sourcePlatforms),
+        sourceGroup: parseCsvEnum(req.query.sourceGroup, sourceGroups),
+        keywordValue: parseQueryText(req.query.keywordValue),
         sourceType: parseCsvEnum(req.query.sourceType, sourceTypes),
         authorityLevel: parseCsvEnum(req.query.authorityLevel, authorityLevels),
         freshnessStatus: parseCsvEnum(req.query.freshnessStatus, freshnessStatuses),

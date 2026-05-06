@@ -362,6 +362,7 @@ export function App() {
         <ArticlesPanel
           articles={articles}
           filters={articleFilters}
+          keywords={keywords}
           onSearch={handleSearchArticles}
           query={articleQuery}
         />
@@ -371,6 +372,7 @@ export function App() {
       <EventFeed
         events={events}
         filters={eventFilters}
+        keywords={keywords}
         loading={loading}
         onApplyFilters={handleApplyEventFilters}
       />

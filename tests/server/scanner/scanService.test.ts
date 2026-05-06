@@ -1690,6 +1690,241 @@ describe('scan service', () => {
     }
   });
 
+  it('creates a local fallback event when OpenRouter has insufficient credits', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createDueSearchSource(db);
+      const topic = createTopicsRepository(db).create({
+        name: 'OpenAI',
+        description: 'OpenAI updates',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue([
+          {
+            topicId: topic.id,
+            sourceType: 'search',
+            platform: 'search_rss',
+            authorityLevel: 'trusted',
+            url: 'https://example.com/openai-model-safety',
+            title: 'OpenAI launches new model safety update',
+            content: 'OpenAI shared details about a new safety update.',
+            publishedAt: freshPublishedAt(),
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.92,
+            rawJson: {},
+          },
+        ]),
+      };
+      const analyzer = {
+        analyze: vi
+          .fn()
+          .mockRejectedValue(
+            new Error(
+              'OpenRouter 返回错误：402 Insufficient credits. This account never purchased credits.',
+            ),
+          ),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(0),
+      };
+
+      const collectorRegistry = createLegacyCollectorRegistry(collector);
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+      const events = createEventsRepository(db).list({ limit: 10 });
+      const pendingGroups = createCandidateGroupsRepository(db).listPending({
+        now: new Date(),
+        limit: 10,
+      });
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(1);
+      expect(result.eventCount).toBe(1);
+      expect(result.notificationCount).toBe(0);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        title: 'OpenAI launches new model safety update',
+        confidence: 'medium',
+        notificationLevel: 'none',
+        status: 'active',
+      });
+      expect(events[0]?.summary).toContain('模型分析供应商不可用');
+      expect(events[0]?.analysisJson).toMatchObject({
+        analysisMode: 'local_fallback',
+        fallbackReason: expect.stringContaining('Insufficient credits'),
+        shouldNotify: false,
+      });
+      expect(events[0]?.analysisJson.sourcePlatforms).toEqual(['search_rss']);
+      expect(events[0]?.evidence[0]?.reason).toContain('本地降级');
+      expect(pendingGroups).toHaveLength(0);
+      expect(analyzer.analyze).toHaveBeenCalledOnce();
+      expect(notifier.notifyImmediateEvents).toHaveBeenCalledOnce();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('creates a local fallback event when direct DeepSeek has insufficient balance', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createDueSearchSource(db);
+      const topic = createTopicsRepository(db).create({
+        name: 'DeepSeek',
+        description: 'DeepSeek updates',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'DeepSeek',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue([
+          {
+            topicId: topic.id,
+            sourceType: 'search',
+            platform: 'search_rss',
+            authorityLevel: 'trusted',
+            url: 'https://example.com/deepseek-model-update',
+            title: 'DeepSeek releases a new model update',
+            content: 'DeepSeek shared details about a new model update.',
+            publishedAt: freshPublishedAt(),
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.92,
+            rawJson: {},
+          },
+        ]),
+      };
+      const analyzer = {
+        analyze: vi
+          .fn()
+          .mockRejectedValue(new Error('DeepSeek 返回错误：402 Insufficient Balance')),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(0),
+      };
+
+      const collectorRegistry = createLegacyCollectorRegistry(collector);
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+      const events = createEventsRepository(db).list({ limit: 10 });
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(1);
+      expect(result.eventCount).toBe(1);
+      expect(events).toHaveLength(1);
+      expect(events[0]?.analysisJson).toMatchObject({
+        analysisMode: 'local_fallback',
+        fallbackReason: expect.stringContaining('Insufficient Balance'),
+      });
+      expect(events[0]?.notificationLevel).toBe('none');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps trying the analyzer after an OpenRouter billing fallback for one group', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createDueSearchSource(db);
+      const topic = createTopicsRepository(db).create({
+        name: 'AI',
+        description: 'AI updates',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'AI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue([
+          {
+            topicId: topic.id,
+            sourceType: 'search',
+            platform: 'search_rss',
+            authorityLevel: 'trusted',
+            url: 'https://example.com/first',
+            title: 'First AI update',
+            content: 'First update.',
+            publishedAt: freshPublishedAt(),
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.92,
+            rawJson: {},
+          },
+          {
+            topicId: topic.id,
+            sourceType: 'search',
+            platform: 'search_rss',
+            authorityLevel: 'trusted',
+            url: 'https://example.com/second',
+            title: 'Second AI update',
+            content: 'Second update.',
+            publishedAt: freshPublishedAt(),
+            collectedAt: '2026-05-03T00:01:00.000Z',
+            score: 0.91,
+            rawJson: {},
+          },
+        ]),
+      };
+      const analyzer = {
+        analyze: vi
+          .fn()
+          .mockRejectedValueOnce(
+            new Error('OpenRouter 返回错误：402 Insufficient credits.'),
+          )
+          .mockResolvedValueOnce({
+            isRelevant: true,
+            eventType: 'product_update',
+            confidence: 'high',
+            heatScore: 88,
+            spoofRisk: 'low',
+            shouldNotify: true,
+            notificationLevel: 'digest',
+            summary: 'Second AI update is relevant.',
+            evidence: ['DeepSeek analysis recovered on next group'],
+          }),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(0),
+      };
+
+      const collectorRegistry = createLegacyCollectorRegistry(collector);
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+      const events = createEventsRepository(db).list({ limit: 10 });
+
+      expect(result.status).toBe('success');
+      expect(result.eventCount).toBe(2);
+      expect(analyzer.analyze).toHaveBeenCalledTimes(2);
+      expect(events.map((event) => event.analysisJson.analysisMode)).toContain('local_fallback');
+      expect(events.map((event) => event.summary)).toContain('Second AI update is relevant.');
+    } finally {
+      db.close();
+    }
+  });
+
   it('analyzes a larger batch and keeps remaining candidate groups queued for the next scan', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

@@ -1,7 +1,10 @@
 import { createApp } from './app.js';
 import {
-  createOpenRouterAnalyzer,
+  createOpenAICompatibleClient,
   createOpenRouterClient,
+  createProviderChainAnalyzer,
+  type AnalysisProvider,
+  type OpenRouterChatClient,
 } from './analysis/openRouterAnalyzer.js';
 import { createBilibiliCollector } from './collector/bilibiliCollector.js';
 import { createConfiguredXCollector } from './collector/xCollector.js';
@@ -39,8 +42,16 @@ import { createScanRunsRepository } from './storage/scanRunsRepository.js';
 loadDotenv();
 const config = getServerConfig();
 
-if (!config.status.openRouterConfigured) {
-  console.warn('OPENROUTER_API_KEY 未配置，扫描会失败直到配置完成');
+if (config.analyzer.providerChain.includes('deepseek') && !config.status.deepSeekConfigured) {
+  console.warn('DEEPSEEK_API_KEY 未配置，DeepSeek 直连分析会跳过');
+}
+
+if (config.analyzer.providerChain.includes('openrouter') && !config.status.openRouterConfigured) {
+  console.warn('OPENROUTER_API_KEY 未配置，OpenRouter 分析会跳过');
+}
+
+if (!config.status.deepSeekConfigured && !config.status.openRouterConfigured) {
+  console.warn('模型分析供应商未配置，扫描会使用本地降级规则生成待复核热点');
 }
 
 if (!config.status.xConfigured) {
@@ -76,19 +87,73 @@ const collectorRegistry = createCollectorRegistry([
   bilibiliCollector,
   weiboHotCollector,
 ]);
-const openRouterClient = createOpenRouterClient({
-  apiKey: config.openRouter.apiKey ?? '',
-  siteUrl: config.openRouter.siteUrl,
-  siteName: config.openRouter.siteName,
-});
-const analyzer = createOpenRouterAnalyzer(openRouterClient, {
-  models: config.openRouter.models,
-});
-const emailTranslator = config.status.openRouterConfigured
+const analysisProviders: AnalysisProvider[] = [];
+const providerClients = new Map<string, {
+  client: OpenRouterChatClient;
+  models: string[];
+}>();
+
+function deepSeekProvider(): AnalysisProvider | undefined {
+  if (!config.status.deepSeekConfigured || !config.deepSeek.apiKey) {
+    return undefined;
+  }
+
+  const existing = providerClients.get('deepseek');
+  const client = existing?.client ?? createOpenAICompatibleClient({
+    baseURL: config.deepSeek.baseUrl,
+    apiKey: config.deepSeek.apiKey,
+  });
+  providerClients.set('deepseek', { client, models: config.deepSeek.models });
+
+  return {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    client,
+    models: config.deepSeek.models,
+    maxTokensParam: 'max_tokens',
+  };
+}
+
+function openRouterProvider(): AnalysisProvider | undefined {
+  if (!config.status.openRouterConfigured || !config.openRouter.apiKey) {
+    return undefined;
+  }
+
+  const existing = providerClients.get('openrouter');
+  const client = existing?.client ?? createOpenRouterClient({
+    apiKey: config.openRouter.apiKey,
+    siteUrl: config.openRouter.siteUrl,
+    siteName: config.openRouter.siteName,
+  });
+  providerClients.set('openrouter', { client, models: config.openRouter.models });
+
+  return {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    client,
+    models: config.openRouter.models,
+  };
+}
+
+for (const providerId of config.analyzer.providerChain) {
+  const provider = providerId === 'deepseek'
+    ? deepSeekProvider()
+    : providerId === 'openrouter'
+      ? openRouterProvider()
+      : undefined;
+
+  if (provider) {
+    analysisProviders.push(provider);
+  }
+}
+
+const analyzer = createProviderChainAnalyzer(analysisProviders);
+const translatorProvider = analysisProviders[0];
+const emailTranslator = translatorProvider
   ? createCachedEmailTranslator(
       db,
-      createOpenRouterEmailTranslator(openRouterClient, {
-        models: config.openRouter.models,
+      createOpenRouterEmailTranslator(translatorProvider.client, {
+        models: translatorProvider.models,
       }),
     )
   : createPassthroughEmailTranslator();

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/client/App';
 import type { ScanRun } from '../../src/client/api';
+import { ArticlesPanel } from '../../src/client/components/ArticlesPanel';
 import { EventFeed } from '../../src/client/components/EventFeed';
 import { StatusPanel } from '../../src/client/components/StatusPanel';
 import type { HotEvent, Keyword, SearchArticle, SourceConfig } from '../../src/shared/types';
@@ -194,8 +195,85 @@ describe('EventFeed', () => {
 
     expect(screen.getByText('OpenAI 发布新模型')).toBeInTheDocument();
     expect(screen.getByText('可信度：high')).toBeInTheDocument();
-    expect(screen.getByText('邮件通知')).toBeInTheDocument();
     expect(screen.getByText('官方来源')).toBeInTheDocument();
+  });
+
+  it('shows evidence platform badges and applies platform group filters', () => {
+    const onApplyFilters = vi.fn();
+    const platformEvent: HotEvent = {
+      ...event,
+      evidence: [
+        {
+          ...event.evidence[0],
+          sourceName: 'X/Twitter Official Accounts',
+          sourcePlatform: 'x',
+        } as HotEvent['evidence'][number] & {
+          sourceName: string;
+          sourcePlatform: 'x';
+        },
+      ],
+    };
+
+    render(
+      <EventFeed
+        events={[platformEvent]}
+        loading={false}
+        onApplyFilters={onApplyFilters}
+      />,
+    );
+
+    const xLogos = screen.getAllByLabelText('平台：X/Twitter');
+    expect(xLogos.length).toBeGreaterThan(0);
+    expect(xLogos[0].querySelector('img')).toHaveAttribute('src', 'https://x.com/favicon.ico');
+
+    fireEvent.change(screen.getByLabelText('热点平台'), {
+      target: { value: 'google' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '应用热点筛选' }));
+
+    expect(onApplyFilters).toHaveBeenCalledWith(expect.objectContaining({
+      sourceGroup: 'google',
+    }));
+  });
+
+  it('only offers real platform choices in the event platform filter', () => {
+    render(<EventFeed events={[event]} loading={false} />);
+
+    const platformOptions = Array.from(
+      screen.getByLabelText('热点平台').querySelectorAll('option'),
+    ).map((option) => option.textContent);
+
+    expect(platformOptions).toContain('X/Twitter');
+    expect(platformOptions).toContain('Google');
+    expect(platformOptions).toContain('Bing');
+    expect(platformOptions).toContain('搜狗');
+    expect(platformOptions).not.toContain('搜狗微信');
+    expect(platformOptions).not.toContain('DuckDuckGo');
+    expect(platformOptions).not.toContain('SearXNG');
+    expect(platformOptions).not.toContain('RSS');
+    expect(platformOptions).not.toContain('搜索 RSS');
+  });
+
+  it('applies event keyword filters from configured keywords', () => {
+    const onApplyFilters = vi.fn();
+
+    render(
+      <EventFeed
+        events={[event]}
+        keywords={[keyword]}
+        loading={false}
+        onApplyFilters={onApplyFilters}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('热点关键字'), {
+      target: { value: 'Claude Code' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '应用热点筛选' }));
+
+    expect(onApplyFilters).toHaveBeenCalledWith(expect.objectContaining({
+      keywordValue: 'Claude Code',
+    }));
   });
 
   it('renders unsafe evidence URLs without clickable hrefs', () => {
@@ -215,6 +293,97 @@ describe('EventFeed', () => {
 
     expect(screen.getByText('Suspicious Source')).toBeInTheDocument();
     expect(screen.getByText('Suspicious Source').closest('a')).not.toBeInTheDocument();
+  });
+});
+
+describe('ArticlesPanel', () => {
+  it('shows article platform badges and applies platform group filters', async () => {
+    const onSearch = vi.fn();
+
+    render(
+      <ArticlesPanel
+        articles={[article]}
+        keywords={[keyword]}
+        onSearch={onSearch}
+        query=""
+      />,
+    );
+
+    expect(screen.getByLabelText('平台：Hacker News').querySelector('img')).toHaveAttribute(
+      'src',
+      'https://news.ycombinator.com/y18.svg',
+    );
+    expect(screen.queryByText('平台：Hacker News')).not.toBeInTheDocument();
+    expect(screen.queryByText(/扫描来源/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/网页来源/)).not.toBeInTheDocument();
+    expect(screen.queryByText('hacker_news')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('文章平台'), {
+      target: { value: 'google' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '应用文章筛选' }));
+
+    await waitFor(() =>
+      expect(onSearch).toHaveBeenCalledWith(expect.objectContaining({
+        sourceGroup: 'google',
+      })),
+    );
+  });
+
+  it('only offers real platform choices in the article platform filter', () => {
+    render(
+      <ArticlesPanel
+        articles={[article]}
+        keywords={[keyword]}
+        onSearch={() => undefined}
+        query=""
+      />,
+    );
+
+    const platformOptions = Array.from(
+      screen.getByLabelText('文章平台').querySelectorAll('option'),
+    ).map((option) => option.textContent);
+
+    expect(platformOptions).toContain('X/Twitter');
+    expect(platformOptions).toContain('Google');
+    expect(platformOptions).toContain('Bing');
+    expect(platformOptions).toContain('搜狗');
+    expect(platformOptions).not.toContain('搜狗微信');
+    expect(platformOptions).not.toContain('DuckDuckGo');
+    expect(platformOptions).not.toContain('SearXNG');
+    expect(platformOptions).not.toContain('RSS');
+    expect(platformOptions).not.toContain('搜索 RSS');
+
+    fireEvent.click(screen.getByRole('button', { name: '全部平台' }));
+    const googleOption = within(screen.getByRole('listbox')).getByRole('option', { name: 'Google' });
+    expect(googleOption.querySelector('img')).toHaveAttribute(
+      'src',
+      'https://www.google.com/favicon.ico',
+    );
+  });
+
+  it('applies article keyword filters from configured keywords', async () => {
+    const onSearch = vi.fn();
+
+    render(
+      <ArticlesPanel
+        articles={[article]}
+        keywords={[keyword]}
+        onSearch={onSearch}
+        query=""
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('文章关键字'), {
+      target: { value: 'Claude Code' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '应用文章筛选' }));
+
+    await waitFor(() =>
+      expect(onSearch).toHaveBeenCalledWith(expect.objectContaining({
+        keywordValue: 'Claude Code',
+      })),
+    );
   });
 });
 
@@ -368,7 +537,7 @@ describe('App', () => {
     expect(screen.getByLabelText('搜索关键字')).toBeInTheDocument();
     expect(screen.queryByLabelText('主题名称')).not.toBeInTheDocument();
     expect(screen.getByRole('switch', { name: '关闭 Claude Code 搜索' })).toBeChecked();
-    expect(screen.getByText('HN')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '展开 Hacker News 来源策略' })).toBeInTheDocument();
     expect(screen.getByText('最近成功 2026-05-04T00:00:00.000Z')).toBeInTheDocument();
 
     fireEvent.click(scansTab);
@@ -383,7 +552,7 @@ describe('App', () => {
     expect(articlesTab).toHaveAttribute('aria-pressed', 'true');
     expect(scansTab).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('heading', { name: '搜索文章' })).toBeInTheDocument();
-    expect(screen.getByText('扫描来源：HN')).toBeInTheDocument();
+    expect(screen.getByLabelText('平台：Hacker News')).toBeInTheDocument();
     expect(screen.getByText('OpenAI announces a model update')).toBeInTheDocument();
     expect(screen.getByText(/Official model update details/)).toBeInTheDocument();
     expect(screen.queryByText('暂无搜索文章')).not.toBeInTheDocument();
@@ -438,7 +607,7 @@ describe('App', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '搜索文章' }));
     fireEvent.change(screen.getByLabelText('文章平台'), {
-      target: { value: 'rss' },
+      target: { value: 'google' },
     });
     fireEvent.change(screen.getByLabelText('文章排序'), {
       target: { value: 'score' },
@@ -447,7 +616,7 @@ describe('App', () => {
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
-        '/api/articles?platform=rss&sort=score&direction=desc',
+        '/api/articles?sourceGroup=google&sort=score&direction=desc',
       ),
     );
 
@@ -509,7 +678,7 @@ describe('App', () => {
     await screen.findByText('等待第一次扫描');
 
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
-    fireEvent.click(screen.getByRole('switch', { name: '开启 HN 来源' }));
+    fireEvent.click(screen.getByRole('switch', { name: '开启 Hacker News 来源组' }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith('/api/sources/source_1', {

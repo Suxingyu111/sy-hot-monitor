@@ -200,6 +200,74 @@ describe('articles API', () => {
     }
   });
 
+  it('filters articles by platform group', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItems = createRawItemsRepository(db);
+      rawItems.saveMany([
+        candidate({
+          title: 'Google channel story',
+          url: 'https://news.google.com/rss/articles/google-ai',
+          platform: 'search_rss',
+          rawJson: { provider: 'google_news', keywordValue: 'Gemini' },
+        }),
+        candidate({
+          title: 'Bing channel story',
+          url: 'https://www.bing.com/news/search?q=ai',
+          platform: 'search_rss',
+          rawJson: { provider: 'bing_news', keywordValue: 'Gemini' },
+        }),
+      ]);
+
+      const response = await request(createApp({ db }))
+        .get('/api/articles')
+        .query({ sourceGroup: 'google' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.items.map((item: { title: string }) => item.title)).toEqual([
+        'Google channel story',
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('filters articles by keyword value', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItems = createRawItemsRepository(db);
+      rawItems.saveMany([
+        candidate({
+          title: 'OpenAI keyword story',
+          rawJson: { provider: 'google_news', keywordValue: 'OpenAI' },
+        }),
+        candidate({
+          title: 'Claude keyword story',
+          url: 'https://anthropic.com/news/claude-code-keyword',
+          rawJson: { provider: 'google_news', keywordValue: 'Claude Code' },
+        }),
+      ]);
+
+      const response = await request(createApp({ db }))
+        .get('/api/articles')
+        .query({ keywordValue: 'Claude Code' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.items.map((item: { title: string }) => item.title)).toEqual([
+        'Claude keyword story',
+      ]);
+      expect(response.body.items[0]).toMatchObject({
+        keywordValue: 'Claude Code',
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it('filters articles by collected time range', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);
