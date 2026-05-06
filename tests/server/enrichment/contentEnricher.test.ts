@@ -100,6 +100,149 @@ describe('content enricher', () => {
     });
   });
 
+  it('falls back to the first actual JSON-LD graph record when no article record exists', () => {
+    const html = `<!doctype html>
+      <html>
+        <head>
+          <script type="application/ld+json">
+            {
+              "@context": "https://schema.org",
+              "@graph": [
+                {
+                  "@type": "WebPage",
+                  "headline": "Graph fallback title",
+                  "datePublished": "2026-05-06T12:15:00+08:00",
+                  "author": { "name": "Graph Author" },
+                  "publisher": { "name": "Graph Publisher" },
+                  "inLanguage": "zh-CN",
+                  "image": "/graph.jpg"
+                },
+                {
+                  "@type": "Organization",
+                  "name": "Second graph record"
+                }
+              ]
+            }
+          </script>
+        </head>
+        <body>
+          <article>
+            <p>Body text from graph fallback story.</p>
+          </article>
+        </body>
+      </html>`;
+
+    const enrichment = extractArticleEnrichment(html, 'https://news.example.com/story');
+
+    expect(enrichment).toMatchObject({
+      extractedTitle: 'Graph fallback title',
+      author: 'Graph Author',
+      siteName: 'Graph Publisher',
+      language: 'zh-CN',
+      imageUrl: 'https://news.example.com/graph.jpg',
+      publishedAt: '2026-05-06T04:15:00.000Z',
+      publishedAtSource: 'json-ld.datePublished',
+      status: 'success',
+    });
+    expect(enrichment.metadataJson).toMatchObject({
+      jsonLd: {
+        type: 'WebPage',
+        headline: 'Graph fallback title',
+      },
+    });
+  });
+
+  it('extracts Open Graph, canonical and normalized meta published time without JSON-LD', () => {
+    const html = `<!doctype html>
+      <html lang="en-US">
+        <head>
+          <link rel="canonical" href="../canonical/og-story">
+          <meta property="og:title" content="OG fallback title">
+          <meta property="og:site_name" content="OG Publisher">
+          <meta property="og:image" content="/images/og-story.png">
+          <meta name="date" content="2026-05-06T14:00:00+08:00">
+        </head>
+        <body>
+          <main>
+            <p>Open Graph fallback article body.</p>
+          </main>
+        </body>
+      </html>`;
+
+    const enrichment = extractArticleEnrichment(
+      html,
+      'https://news.example.com/posts/source/story',
+    );
+
+    expect(enrichment).toMatchObject({
+      canonicalUrl: 'https://news.example.com/posts/canonical/og-story',
+      extractedTitle: 'OG fallback title',
+      siteName: 'OG Publisher',
+      language: 'en-US',
+      imageUrl: 'https://news.example.com/images/og-story.png',
+      publishedAt: '2026-05-06T06:00:00.000Z',
+      publishedAtSource: 'meta.published_time',
+      status: 'success',
+    });
+  });
+
+  it('updates the returned candidate after a successful HTTP enrichment', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(
+        `<!doctype html>
+        <html>
+          <head>
+            <link rel="canonical" href="https://publisher.example.com/story">
+            <meta name="author" content="Publisher Author">
+            <meta property="og:site_name" content="Publisher Site">
+            <meta property="article:published_time" content="2026-05-06T08:20:00Z">
+          </head>
+          <body>
+            <article>
+              <h1>Publisher title</h1>
+              <p>Publisher paragraph one.</p>
+              <p>Publisher paragraph two.</p>
+            </article>
+          </body>
+        </html>`,
+        {
+          headers: { 'content-type': 'text/html' },
+        },
+      ),
+    );
+    const enricher = createHttpContentEnricher({ fetchImpl });
+
+    const result = await enricher.enrich(
+      candidate({
+        rawJson: {
+          collector: 'test',
+          untouched: true,
+        },
+      }),
+    );
+
+    expect(result.candidate).toMatchObject({
+      title: 'Publisher title',
+      content: [
+        'Publisher title',
+        'Publisher paragraph one.',
+        'Publisher paragraph two.',
+      ].join('\n\n'),
+      publishedAt: '2026-05-06T08:20:00.000Z',
+      rawJson: {
+        collector: 'test',
+        untouched: true,
+        enrichment: {
+          canonicalUrl: 'https://publisher.example.com/story',
+          author: 'Publisher Author',
+          siteName: 'Publisher Site',
+          status: 'success',
+        },
+      },
+    });
+    expect(result.enrichment.publishedAtSource).toBe('meta.published_time');
+  });
+
   it('returns fetch_timeout when the request aborts on timeout', async () => {
     vi.useFakeTimers();
     const fetchImpl = vi.fn(

@@ -132,11 +132,14 @@ function collectJsonLdRecords(value: unknown): Record<string, unknown>[] {
   }
 
   const record = value as Record<string, unknown>;
-  return [
-    record,
-    ...collectJsonLdRecords(record['@graph']),
-    ...collectJsonLdRecords(record.mainEntity),
-  ];
+  const graphRecords = collectJsonLdRecords(record['@graph']);
+  const mainEntityRecords = collectJsonLdRecords(record.mainEntity);
+
+  if (graphRecords.length > 0) {
+    return [...graphRecords, ...mainEntityRecords, record];
+  }
+
+  return [record, ...mainEntityRecords];
 }
 
 function parseJsonLdRecords($: CheerioAPI): Record<string, unknown>[] {
@@ -183,6 +186,17 @@ function firstIsoDate(
     const value = isoDate(candidate.value);
     if (value) {
       return { value, source: candidate.source };
+    }
+  }
+
+  return undefined;
+}
+
+function firstCleanText(values: readonly (string | undefined)[]): string | undefined {
+  for (const value of values) {
+    const text = cleanMetadataText(value);
+    if (text) {
+      return text;
     }
   }
 
@@ -245,13 +259,12 @@ export function extractArticleEnrichment(
       'meta[property="og:published_time"]',
     ]),
   };
-  const title = cleanMetadataText(
-    stringFromJsonLd(jsonLdRecord?.headline) ??
-      openGraph.title ??
-      metaContent($, ['meta[name="twitter:title"]']) ??
-      $('title').first().text() ??
-      $('h1').first().text(),
-  );
+  const title = firstCleanText([
+    stringFromJsonLd(jsonLdRecord?.headline),
+    openGraph.title ?? metaContent($, ['meta[name="twitter:title"]']),
+    $('title').first().text(),
+    $('h1').first().text(),
+  ]);
   const author = cleanMetadataText(
     stringFromJsonLd(jsonLdRecord?.author) ??
       metaContent($, [
@@ -280,10 +293,10 @@ export function extractArticleEnrichment(
   );
   const publishedAt = firstIsoDate([
     { value: jsonLdDate, source: 'json-ld.datePublished' },
-    { value: openGraph.publishedTime, source: 'meta.article:published_time' },
+    { value: openGraph.publishedTime, source: 'meta.published_time' },
     {
       value: metaContent($, ['meta[name="date"]', 'meta[name="pubdate"]']),
-      source: 'meta.date',
+      source: 'meta.published_time',
     },
   ]);
   const fullText = cleanReadableText(extractReadableText(html, maxCharacters));
