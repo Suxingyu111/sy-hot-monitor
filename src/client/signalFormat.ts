@@ -63,6 +63,7 @@ export function engagementLabel(summary: EngagementSummary | undefined): string 
 export function enrichmentMissingLabel(
   enrichment: ContentEnrichmentSummary | undefined,
 ): string | undefined {
+  if (!enrichment) return '尚未补采原文信息';
   if (!enrichment?.missingReasons.length) return undefined;
 
   return enrichment.missingReasons
