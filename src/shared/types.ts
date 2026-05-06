@@ -20,6 +20,17 @@ export type SourcePlatformGroup =
   | 'search-rss';
 export type PublishedAtPrecision = 'exact' | 'date' | 'relative' | 'unknown';
 export type FreshnessStatus = 'fresh' | 'late' | 'stale' | 'unknown';
+export type EnrichmentStatus =
+  | 'success'
+  | 'not_provided'
+  | 'fetch_timeout'
+  | 'fetch_failed'
+  | 'metadata_missing'
+  | 'extract_failed'
+  | 'blocked'
+  | 'skipped';
+export type UserActionTargetType = 'raw_item' | 'event';
+export type UserActionKind = 'read' | 'saved' | 'ignored';
 export type SourcePlatform =
   | 'rss'
   | 'hacker_news'
@@ -70,12 +81,53 @@ export interface SourceConfig {
   updatedAt: string;
 }
 
+export interface UserActionState {
+  read: boolean;
+  saved: boolean;
+  ignored: boolean;
+}
+
+export interface ContentEnrichmentSummary {
+  canonicalUrl?: string;
+  resolvedUrl?: string;
+  extractedTitle?: string;
+  excerpt?: string;
+  fullTextPreview?: string;
+  author?: string;
+  siteName?: string;
+  language?: string;
+  imageUrl?: string;
+  publishedAt?: string;
+  publishedAtSource?: string;
+  metadataJson?: Record<string, unknown>;
+  status: EnrichmentStatus;
+  errorMessage?: string;
+  fetchedAt?: string;
+  contentFingerprint?: string;
+  missingReasons: string[];
+}
+
+export interface EngagementSummary {
+  metrics: Record<string, number | string | boolean>;
+  label?: string;
+}
+
 export interface EventEvidence {
   id: string;
   eventId: string;
   rawItemId?: string;
   sourceName?: string;
   sourcePlatform?: SourcePlatform;
+  sourceType?: 'official' | 'community' | 'search';
+  authorityLevel?: SourceAuthorityLevel;
+  engagementJson?: Record<string, unknown>;
+  engagementSummary?: EngagementSummary;
+  publishedAt?: string;
+  collectedAt?: string;
+  publishedAtPrecision?: PublishedAtPrecision;
+  freshnessStatus?: FreshnessStatus;
+  enrichment?: ContentEnrichmentSummary;
+  actionState?: UserActionState;
   keywordValue?: string;
   url: string;
   title: string;
@@ -132,6 +184,9 @@ export interface SearchArticle {
   authorityLevel?: SourceAuthorityLevel;
   externalId?: string;
   engagementJson?: Record<string, unknown>;
+  engagementSummary?: EngagementSummary;
+  enrichment?: ContentEnrichmentSummary;
+  actionState?: UserActionState;
   dedupeKey?: string;
   contentFingerprint?: string;
   publishedAtPrecision?: PublishedAtPrecision;

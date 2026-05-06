@@ -17,8 +17,10 @@ describe('database migration', () => {
       'content_translations',
       'event_evidence',
       'events',
+      'item_user_actions',
       'keywords',
       'notifications',
+      'raw_item_enrichments',
       'raw_items',
       'scan_runs',
       'sources',
@@ -76,6 +78,53 @@ describe('database migration', () => {
     });
 
     db.close();
+  });
+
+  it('migrates enrichment and item action tables for existing databases', () => {
+    const db = createDatabase(':memory:');
+    try {
+      migrateDatabase(db);
+
+      const enrichmentColumns = db
+        .prepare('PRAGMA table_info(raw_item_enrichments)')
+        .all() as Array<{ name: string }>;
+      const actionColumns = db
+        .prepare('PRAGMA table_info(item_user_actions)')
+        .all() as Array<{ name: string }>;
+
+      expect(enrichmentColumns.map((column) => column.name)).toEqual([
+        'id',
+        'raw_item_id',
+        'canonical_url',
+        'resolved_url',
+        'extracted_title',
+        'excerpt',
+        'full_text',
+        'author',
+        'site_name',
+        'language',
+        'image_url',
+        'published_at',
+        'published_at_source',
+        'metadata_json',
+        'status',
+        'error_message',
+        'fetched_at',
+        'content_fingerprint',
+        'created_at',
+        'updated_at',
+      ]);
+      expect(actionColumns.map((column) => column.name)).toEqual([
+        'id',
+        'target_type',
+        'target_id',
+        'action',
+        'created_at',
+        'updated_at',
+      ]);
+    } finally {
+      db.close();
+    }
   });
 
   it('removes retired Tavily and GitHub source data during migration', () => {

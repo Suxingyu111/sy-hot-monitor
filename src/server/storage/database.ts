@@ -50,6 +50,7 @@ export function migrateDatabase(db: AppDatabase): void {
   migrateKeywordsTopicIdNullable(db);
   migrateSourceAndRawItemMetadata(db);
   migrateScanRunProgress(db);
+  migrateEnrichmentAndActions(db);
   removeRetiredSourcePlatformData(db);
 }
 
@@ -156,6 +157,50 @@ function migrateScanRunProgress(db: AppDatabase): void {
   addColumnIfMissing(db, 'scan_runs', 'completed_collect_tasks INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing(db, 'scan_runs', "current_source_name TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(db, 'scan_runs', "current_keyword TEXT NOT NULL DEFAULT ''");
+}
+
+function migrateEnrichmentAndActions(db: AppDatabase): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS raw_item_enrichments (
+      id TEXT PRIMARY KEY,
+      raw_item_id TEXT NOT NULL UNIQUE,
+      canonical_url TEXT,
+      resolved_url TEXT,
+      extracted_title TEXT,
+      excerpt TEXT,
+      full_text TEXT,
+      author TEXT,
+      site_name TEXT,
+      language TEXT,
+      image_url TEXT,
+      published_at TEXT,
+      published_at_source TEXT,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL,
+      error_message TEXT NOT NULL DEFAULT '',
+      fetched_at TEXT,
+      content_fingerprint TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (raw_item_id) REFERENCES raw_items(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS raw_item_enrichments_canonical_url_idx
+    ON raw_item_enrichments(canonical_url);
+
+    CREATE TABLE IF NOT EXISTS item_user_actions (
+      id TEXT PRIMARY KEY,
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(target_type, target_id, action)
+    );
+
+    CREATE INDEX IF NOT EXISTS item_user_actions_target_idx
+    ON item_user_actions(target_type, target_id);
+  `);
 }
 
 function removeRetiredSourcePlatformData(db: AppDatabase): void {
