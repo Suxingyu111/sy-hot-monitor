@@ -1,4 +1,4 @@
-import { groupCandidates } from '../analysis/dedupe.js';
+import { canonicalizeUrl, groupCandidates } from '../analysis/dedupe.js';
 import { scoreGroupHeat } from '../analysis/heatScore.js';
 import type {
   AnalysisInput,
@@ -86,7 +86,7 @@ type CandidateEnrichment =
 
 interface EnrichedCandidates {
   candidates: RawCandidate[];
-  enrichmentByUrl: Map<string, CandidateEnrichment>;
+  enrichmentByDedupeKey: Map<string, CandidateEnrichment>;
 }
 
 const noopContentEnricher: ContentEnricher = {
@@ -477,26 +477,57 @@ function candidateWithSourceAndKeyword(
   };
 }
 
+function candidateDedupeKey(candidate: RawCandidate): string {
+  if (candidate.dedupeKey?.trim()) {
+    return candidate.dedupeKey.trim();
+  }
+
+  try {
+    return canonicalizeUrl(candidate.url);
+  } catch {
+    if (candidate.externalId?.trim()) {
+      return `${candidate.platform ?? 'unknown'}:${candidate.externalId.trim()}`;
+    }
+
+    return candidate.url.trim().toLowerCase();
+  }
+}
+
+function failedEnrichment(error: unknown): CandidateEnrichment {
+  return {
+    status: 'fetch_failed',
+    errorMessage: toErrorMessage(error),
+    fetchedAt: new Date().toISOString(),
+    metadataJson: {},
+  };
+}
+
 async function enrichCandidates(
   candidates: RawCandidate[],
   contentEnricher: ContentEnricher,
 ): Promise<EnrichedCandidates> {
   const results = await Promise.all(
-    candidates.map(async (candidate) => ({
-      originalUrl: candidate.url,
-      result: await contentEnricher.enrich(candidate),
-    })),
+    candidates.map(async (candidate) => {
+      try {
+        const result = await contentEnricher.enrich(candidate);
+        return { candidate: result.candidate, enrichment: result.enrichment };
+      } catch (error) {
+        return { candidate, enrichment: failedEnrichment(error) };
+      }
+    }),
   );
-  const enrichmentByUrl = new Map<string, CandidateEnrichment>();
+  const enrichmentByDedupeKey = new Map<string, CandidateEnrichment>();
 
-  for (const { originalUrl, result } of results) {
-    enrichmentByUrl.set(originalUrl, result.enrichment);
-    enrichmentByUrl.set(result.candidate.url, result.enrichment);
+  for (const result of results) {
+    const dedupeKey = candidateDedupeKey(result.candidate);
+    if (!enrichmentByDedupeKey.has(dedupeKey)) {
+      enrichmentByDedupeKey.set(dedupeKey, result.enrichment);
+    }
   }
 
   return {
-    candidates: results.map(({ result }) => result.candidate),
-    enrichmentByUrl,
+    candidates: results.map((result) => result.candidate),
+    enrichmentByDedupeKey,
   };
 }
 
@@ -741,10 +772,13 @@ export function createScanService({
 
               const {
                 candidates: enrichedSourceCandidates,
-                enrichmentByUrl,
+                enrichmentByDedupeKey,
               } = sourceCandidates.length > 0
                 ? await enrichCandidates(sourceCandidates, enricher)
-                : { candidates: [], enrichmentByUrl: new Map<string, CandidateEnrichment>() };
+                : {
+                    candidates: [],
+                    enrichmentByDedupeKey: new Map<string, CandidateEnrichment>(),
+                  };
               const savedSourceCandidates = enrichedSourceCandidates.length > 0
                 ? rawItems.saveMany(
                     enrichedSourceCandidates
@@ -754,7 +788,9 @@ export function createScanService({
                   )
                 : [];
               for (const savedCandidate of savedSourceCandidates) {
-                const enrichment = enrichmentByUrl.get(savedCandidate.url);
+                const enrichment = savedCandidate.dedupeKey
+                  ? enrichmentByDedupeKey.get(savedCandidate.dedupeKey)
+                  : undefined;
                 if (savedCandidate.id && enrichment) {
                   rawItemEnrichments.upsert({
                     rawItemId: savedCandidate.id,
