@@ -903,6 +903,119 @@ describe('scan service', () => {
     }
   });
 
+  it('matches enrichment to the fresh duplicate when the first duplicate becomes stale after enrichment', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-06T10:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createDueSearchSource(db);
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const duplicateUrl = 'https://example.com/openai-filtered-duplicate';
+      const firstCandidate = {
+        sourceType: 'search' as const,
+        platform: 'search_rss' as const,
+        authorityLevel: 'trusted' as const,
+        url: duplicateUrl,
+        title: 'First collector title',
+        content: 'First collector summary',
+        publishedAt: '2026-05-06T09:50:00.000Z',
+        collectedAt: '2026-05-06T10:00:00.000Z',
+        score: 0.8,
+        rawJson: {},
+      };
+      const secondCandidate = {
+        ...firstCandidate,
+        title: 'Second collector title',
+        content: 'Second collector summary',
+        score: 0.7,
+      };
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({
+          items: [firstCandidate, secondCandidate],
+          nextCursor: {},
+        }),
+      };
+      const contentEnricher = {
+        enrich: vi.fn(async (candidate: typeof firstCandidate) => {
+          const isFirst = candidate.title === firstCandidate.title;
+          return {
+            candidate: {
+              ...candidate,
+              title: isFirst ? 'Stale enriched title' : 'Fresh enriched title',
+              content: isFirst ? 'Stale enriched full text' : 'Fresh enriched full text',
+              publishedAt: isFirst
+                ? '2026-05-01T10:00:00.000Z'
+                : '2026-05-06T09:45:00.000Z',
+            },
+            enrichment: {
+              canonicalUrl: candidate.url,
+              extractedTitle: isFirst ? 'Stale enriched title' : 'Fresh enriched title',
+              fullText: isFirst ? 'Stale enriched full text' : 'Fresh enriched full text',
+              author: isFirst ? 'Stale Author' : 'Fresh Author',
+              publishedAt: isFirst
+                ? '2026-05-01T10:00:00.000Z'
+                : '2026-05-06T09:45:00.000Z',
+              publishedAtSource: 'meta',
+              status: 'success' as const,
+              fetchedAt: '2026-05-06T10:00:00.000Z',
+              metadataJson: {},
+            },
+          };
+        }),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'medium',
+          heatScore: 60,
+          spoofRisk: 'low',
+          shouldNotify: false,
+          notificationLevel: 'digest',
+          summary: 'Fresh duplicate digest.',
+          evidence: ['article'],
+        }),
+      };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({
+        db,
+        collectorRegistry,
+        analyzer,
+        notifier,
+        contentEnricher,
+      });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(1);
+      const [savedCandidate] = createRawItemsRepository(db).list();
+      expect(savedCandidate).toMatchObject({
+        title: 'Fresh enriched title',
+        summary: 'Fresh enriched full text',
+        publishedAt: '2026-05-06T09:45:00.000Z',
+      });
+      const summaries = createRawItemEnrichmentsRepository(db).findSummaryByRawItemIds([
+        savedCandidate?.id ?? '',
+      ]);
+      expect(summaries.get(savedCandidate?.id ?? '')).toMatchObject({
+        author: 'Fresh Author',
+        extractedTitle: 'Fresh enriched title',
+      });
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
   it('drops stale and unknown-time candidates before storage', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-04T12:00:00.000Z'));

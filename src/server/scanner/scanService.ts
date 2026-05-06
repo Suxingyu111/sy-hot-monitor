@@ -84,9 +84,13 @@ interface SourceCollectionResult {
 type CandidateEnrichment =
   Awaited<ReturnType<ContentEnricher['enrich']>>['enrichment'];
 
-interface EnrichedCandidates {
-  candidates: RawCandidate[];
-  enrichmentByDedupeKey: Map<string, CandidateEnrichment>;
+interface EnrichedCandidate {
+  candidate: RawCandidate;
+  enrichment: CandidateEnrichment;
+}
+
+interface StorableEnrichedCandidate extends EnrichedCandidate {
+  dedupeKey: string;
 }
 
 const noopContentEnricher: ContentEnricher = {
@@ -505,8 +509,8 @@ function failedEnrichment(error: unknown): CandidateEnrichment {
 async function enrichCandidates(
   candidates: RawCandidate[],
   contentEnricher: ContentEnricher,
-): Promise<EnrichedCandidates> {
-  const results = await Promise.all(
+): Promise<EnrichedCandidate[]> {
+  return Promise.all(
     candidates.map(async (candidate) => {
       try {
         const result = await contentEnricher.enrich(candidate);
@@ -516,19 +520,23 @@ async function enrichCandidates(
       }
     }),
   );
-  const enrichmentByDedupeKey = new Map<string, CandidateEnrichment>();
+}
 
-  for (const result of results) {
-    const dedupeKey = candidateDedupeKey(result.candidate);
-    if (!enrichmentByDedupeKey.has(dedupeKey)) {
-      enrichmentByDedupeKey.set(dedupeKey, result.enrichment);
+function enqueueEnrichmentsByDedupeKey(
+  candidates: StorableEnrichedCandidate[],
+): Map<string, CandidateEnrichment[]> {
+  const enrichmentsByDedupeKey = new Map<string, CandidateEnrichment[]>();
+
+  for (const candidate of candidates) {
+    const queue = enrichmentsByDedupeKey.get(candidate.dedupeKey);
+    if (queue) {
+      queue.push(candidate.enrichment);
+    } else {
+      enrichmentsByDedupeKey.set(candidate.dedupeKey, [candidate.enrichment]);
     }
   }
 
-  return {
-    candidates: results.map((result) => result.candidate),
-    enrichmentByDedupeKey,
-  };
+  return enrichmentsByDedupeKey;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -770,26 +778,34 @@ export function createScanService({
                 }
               }
 
-              const {
-                candidates: enrichedSourceCandidates,
-                enrichmentByDedupeKey,
-              } = sourceCandidates.length > 0
+              const enrichedSourceCandidates = sourceCandidates.length > 0
                 ? await enrichCandidates(sourceCandidates, enricher)
-                : {
-                    candidates: [],
-                    enrichmentByDedupeKey: new Map<string, CandidateEnrichment>(),
-                  };
-              const savedSourceCandidates = enrichedSourceCandidates.length > 0
+                : [];
+              const storableSourceCandidates = enrichedSourceCandidates
+                .map((item): StorableEnrichedCandidate | undefined => {
+                  const candidate = candidateWithFreshness(item.candidate, now);
+
+                  return candidate
+                    ? {
+                        ...item,
+                        candidate,
+                        dedupeKey: candidateDedupeKey(candidate),
+                      }
+                    : undefined;
+                })
+                .filter((item): item is StorableEnrichedCandidate => Boolean(item))
+                .filter((item) => shouldStoreCandidate(item.candidate));
+              const enrichmentQueueByDedupeKey = enqueueEnrichmentsByDedupeKey(
+                storableSourceCandidates,
+              );
+              const savedSourceCandidates = storableSourceCandidates.length > 0
                 ? rawItems.saveMany(
-                    enrichedSourceCandidates
-                      .map((candidate) => candidateWithFreshness(candidate, now))
-                      .filter((candidate): candidate is RawCandidate => Boolean(candidate))
-                      .filter(shouldStoreCandidate),
+                    storableSourceCandidates.map((item) => item.candidate),
                   )
                 : [];
               for (const savedCandidate of savedSourceCandidates) {
                 const enrichment = savedCandidate.dedupeKey
-                  ? enrichmentByDedupeKey.get(savedCandidate.dedupeKey)
+                  ? enrichmentQueueByDedupeKey.get(savedCandidate.dedupeKey)?.shift()
                   : undefined;
                 if (savedCandidate.id && enrichment) {
                   rawItemEnrichments.upsert({
