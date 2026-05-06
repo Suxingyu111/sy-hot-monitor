@@ -57,7 +57,7 @@ function parseJsonObject(value: string | null): Record<string, unknown> {
 }
 
 function previewFullText(value: string | null): string | undefined {
-  if (!value) return undefined;
+  if (!value?.trim()) return undefined;
   if (value.length <= maxFullTextPreviewLength) return value;
   return `${value.slice(0, maxFullTextPreviewLength)}...`;
 }
@@ -71,7 +71,7 @@ function missingReasons(row: RawItemEnrichmentRow): string[] {
   if (!row.published_at) {
     reasons.add('metadata_missing');
   }
-  if (!row.full_text) {
+  if (!row.full_text?.trim()) {
     reasons.add('extract_failed');
   }
 
@@ -93,7 +93,7 @@ function toSummary(row: RawItemEnrichmentRow): ContentEnrichmentSummary {
     publishedAtSource: row.published_at_source ?? undefined,
     metadataJson: parseJsonObject(row.metadata_json),
     status: row.status,
-    errorMessage: row.error_message ?? undefined,
+    errorMessage: row.error_message?.trim() ? row.error_message : undefined,
     fetchedAt: row.fetched_at ?? undefined,
     contentFingerprint: row.content_fingerprint ?? undefined,
     missingReasons: missingReasons(row),
