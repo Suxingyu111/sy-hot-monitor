@@ -128,6 +128,38 @@ async function runConcurrently<T>(
   await Promise.all(workers);
 }
 
+function createAsyncLimiter(limit: number) {
+  const maxActive = Math.max(1, Math.floor(limit));
+  let active = 0;
+  const queue: Array<() => void> = [];
+
+  function scheduleNext(): void {
+    if (active >= maxActive) return;
+    const next = queue.shift();
+    if (next) next();
+  }
+
+  return async function limitTask<T>(task: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const run = () => {
+        active += 1;
+        task()
+          .then(resolve, reject)
+          .finally(() => {
+            active -= 1;
+            scheduleNext();
+          });
+      };
+
+      if (active < maxActive) {
+        run();
+      } else {
+        queue.push(run);
+      }
+    });
+  };
+}
+
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
@@ -510,28 +542,29 @@ function failedEnrichment(error: unknown): CandidateEnrichment {
 async function enrichCandidates(
   candidates: RawCandidate[],
   contentEnricher: ContentEnricher,
+  enrichmentLimiter: ReturnType<typeof createAsyncLimiter>,
 ): Promise<EnrichedCandidate[]> {
   const results: Array<EnrichedCandidate | undefined> = Array.from({
     length: candidates.length,
   });
 
-  await runConcurrently(
-    candidates.map((candidate, index) => ({ candidate, index })),
-    maxConcurrentCandidateEnrichments,
-    async ({ candidate, index }) => {
-      try {
-        const result = await contentEnricher.enrich(candidate);
-        results[index] = {
-          candidate: result.candidate,
-          enrichment: result.enrichment,
-        };
-      } catch (error) {
-        results[index] = {
-          candidate,
-          enrichment: failedEnrichment(error),
-        };
-      }
-    },
+  await Promise.all(
+    candidates.map((candidate, index) =>
+      enrichmentLimiter(async () => {
+        try {
+          const result = await contentEnricher.enrich(candidate);
+          results[index] = {
+            candidate: result.candidate,
+            enrichment: result.enrichment,
+          };
+        } catch (error) {
+          results[index] = {
+            candidate,
+            enrichment: failedEnrichment(error),
+          };
+        }
+      }),
+    ),
   );
 
   return results.map((result, index) => {
@@ -725,6 +758,7 @@ export function createScanService({
           0,
         );
         const collectionResults: SourceCollectionResult[] = [];
+        const enrichmentLimiter = createAsyncLimiter(maxConcurrentCandidateEnrichments);
         const activeCollections = new Map<string, {
           sourceName: string;
           keyword?: string;
@@ -803,7 +837,7 @@ export function createScanService({
               }
 
               const enrichedSourceCandidates = sourceCandidates.length > 0
-                ? await enrichCandidates(sourceCandidates, enricher)
+                ? await enrichCandidates(sourceCandidates, enricher, enrichmentLimiter)
                 : [];
               const storableSourceCandidates = enrichedSourceCandidates
                 .map((item): StorableEnrichedCandidate | undefined => {
@@ -827,13 +861,16 @@ export function createScanService({
                     storableSourceCandidates.map((item) => item.candidate),
                   )
                 : [];
-              for (const savedCandidate of savedSourceCandidates) {
-                const enrichment = savedCandidate.dedupeKey
-                  ? enrichmentQueueByDedupeKey.get(savedCandidate.dedupeKey)?.shift()
+              const enrichableRawItems = rawItems.findCandidatesByDedupeKeys([
+                ...enrichmentQueueByDedupeKey.keys(),
+              ]);
+              for (const rawItem of enrichableRawItems) {
+                const enrichment = rawItem.dedupeKey
+                  ? enrichmentQueueByDedupeKey.get(rawItem.dedupeKey)?.shift()
                   : undefined;
-                if (savedCandidate.id && enrichment) {
+                if (rawItem.id && enrichment) {
                   rawItemEnrichments.upsert({
-                    rawItemId: savedCandidate.id,
+                    rawItemId: rawItem.id,
                     ...enrichment,
                   });
                 }

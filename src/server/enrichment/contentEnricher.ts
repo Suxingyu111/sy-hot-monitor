@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { load, type CheerioAPI } from 'cheerio';
 import {
   cleanReadableText,
@@ -20,10 +22,15 @@ export interface HttpContentEnricherOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   maxCharacters?: number;
+  maxBytes?: number;
+  maxRedirects?: number;
+  resolveHostname?: (hostname: string) => Promise<readonly string[]>;
 }
 
 const defaultTimeoutMs = 6_000;
 const defaultMaxCharacters = 500_000;
+const defaultMaxBytes = 2_000_000;
+const defaultMaxRedirects = 3;
 const articleTypes = new Set(['article', 'newsarticle', 'blogposting', 'report']);
 
 function nowIso(): string {
@@ -36,6 +43,123 @@ function isSafeHttpUrl(url: string): boolean {
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
     return false;
+  }
+}
+
+class ContentBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ContentBlockedError';
+  }
+}
+
+function isContentBlockedError(error: unknown): error is ContentBlockedError {
+  return error instanceof Error && error.name === 'ContentBlockedError';
+}
+
+async function defaultResolveHostname(hostname: string): Promise<string[]> {
+  const addresses = await dnsLookup(hostname, { all: true, verbatim: true });
+  return addresses.map((address) => address.address);
+}
+
+function normalizedHostname(hostname: string): string {
+  return hostname.startsWith('[') && hostname.endsWith(']')
+    ? hostname.slice(1, -1).toLowerCase()
+    : hostname.toLowerCase();
+}
+
+function isLocalHostname(hostname: string): boolean {
+  const normalized = normalizedHostname(hostname);
+  return normalized === 'localhost' || normalized.endsWith('.localhost');
+}
+
+function ipv4Parts(address: string): [number, number, number, number] | undefined {
+  const parts = address.split('.').map((part) => Number(part));
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return undefined;
+  }
+
+  return parts as [number, number, number, number];
+}
+
+function isBlockedIpv4(address: string): boolean {
+  const parts = ipv4Parts(address);
+  if (!parts) return true;
+
+  const [first, second] = parts;
+  return (
+    first === 0 ||
+    first === 10 ||
+    first === 127 ||
+    first === 169 && second === 254 ||
+    first === 172 && second >= 16 && second <= 31 ||
+    first === 192 && (second === 0 || second === 168) ||
+    first === 100 && second >= 64 && second <= 127 ||
+    first === 198 && (second === 18 || second === 19) ||
+    first >= 224
+  );
+}
+
+function isBlockedIpv6(address: string): boolean {
+  const normalized = address.toLowerCase();
+  const mappedIpv4 = normalized.startsWith('::ffff:')
+    ? normalized.slice('::ffff:'.length)
+    : undefined;
+  if (mappedIpv4 && isIP(mappedIpv4) === 4) {
+    return isBlockedIpv4(mappedIpv4);
+  }
+
+  return (
+    normalized === '::' ||
+    normalized === '::1' ||
+    normalized.startsWith('fc') ||
+    normalized.startsWith('fd') ||
+    normalized.startsWith('fe8') ||
+    normalized.startsWith('fe9') ||
+    normalized.startsWith('fea') ||
+    normalized.startsWith('feb') ||
+    normalized.startsWith('ff') ||
+    normalized.startsWith('2001:db8:')
+  );
+}
+
+function isBlockedNetworkAddress(address: string): boolean {
+  const version = isIP(address);
+  if (version === 4) return isBlockedIpv4(address);
+  if (version === 6) return isBlockedIpv6(address);
+  return true;
+}
+
+async function assertSafeFetchUrl(
+  url: string,
+  resolveHostname: NonNullable<HttpContentEnricherOptions['resolveHostname']>,
+): Promise<void> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new ContentBlockedError('Blocked malformed URL');
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new ContentBlockedError('Blocked non-HTTP URL');
+  }
+
+  const hostname = normalizedHostname(parsed.hostname);
+  if (!hostname || isLocalHostname(hostname)) {
+    throw new ContentBlockedError('Blocked local hostname');
+  }
+
+  if (isIP(hostname)) {
+    if (isBlockedNetworkAddress(hostname)) {
+      throw new ContentBlockedError('Blocked private network URL');
+    }
+    return;
+  }
+
+  const addresses = await resolveHostname(hostname);
+  if (addresses.length === 0 || addresses.some(isBlockedNetworkAddress)) {
+    throw new ContentBlockedError('Blocked private network URL');
   }
 }
 
@@ -371,22 +495,114 @@ async function fetchHtmlWithTimeout(
   fetchImpl: typeof fetch,
   url: string,
   timeoutMs: number,
+  maxBytes: number,
+  maxRedirects: number,
+  resolveHostname: NonNullable<HttpContentEnricherOptions['resolveHostname']>,
 ): Promise<{ response: Response; html?: string }> {
   return withTimeout(async (signal) => {
-    const response = await fetchImpl(url, {
-      headers: {
-        Accept: 'text/html,application/xhtml+xml',
-        'User-Agent': 'sy-hot-monitor/0.1 enrichment bot',
-      },
-      signal,
-    });
+    let currentUrl = url;
 
-    if (!response.ok) {
-      return { response };
+    for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount += 1) {
+      await assertSafeFetchUrl(currentUrl, resolveHostname);
+      const response = await fetchImpl(currentUrl, {
+        headers: {
+          Accept: 'text/html,application/xhtml+xml',
+          'User-Agent': 'sy-hot-monitor/0.1 enrichment bot',
+        },
+        redirect: 'manual',
+        signal,
+      });
+
+      if (response.url && response.url !== currentUrl) {
+        await assertSafeFetchUrl(response.url, resolveHostname);
+      }
+
+      if (isRedirectResponse(response)) {
+        const location = response.headers.get('location');
+        if (!location) {
+          return { response };
+        }
+        currentUrl = new URL(location, currentUrl).toString();
+        continue;
+      }
+
+      if (!response.ok) {
+        return { response };
+      }
+
+      assertHtmlResponse(response);
+      return { response, html: await readResponseText(response, maxBytes) };
     }
 
-    return { response, html: await response.text() };
+    throw new ContentBlockedError('Too many redirects while fetching article');
   }, timeoutMs);
+}
+
+function isRedirectResponse(response: Response): boolean {
+  return response.status >= 300 && response.status < 400;
+}
+
+function responseHeader(response: Response, name: string): string | null {
+  return response.headers?.get(name) ?? null;
+}
+
+function assertHtmlResponse(response: Response): void {
+  const contentType = responseHeader(response, 'content-type')
+    ?.split(';', 1)[0]
+    ?.trim()
+    .toLowerCase();
+
+  if (contentType !== 'text/html' && contentType !== 'application/xhtml+xml') {
+    throw new ContentBlockedError(
+      `Unsupported content type: ${contentType || 'missing'}`,
+    );
+  }
+}
+
+function declaredContentLength(response: Response): number | undefined {
+  const value = responseHeader(response, 'content-length');
+  if (!value) return undefined;
+
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+async function readResponseText(response: Response, maxBytes: number): Promise<string> {
+  const declaredLength = declaredContentLength(response);
+  if (declaredLength !== undefined && declaredLength > maxBytes) {
+    throw new ContentBlockedError('Response exceeds enrichment byte limit');
+  }
+
+  if (!response.body) {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      throw new ContentBlockedError('Response exceeds enrichment byte limit');
+    }
+    return text;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytesRead = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytesRead += value.byteLength;
+      if (bytesRead > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new ContentBlockedError('Response exceeds enrichment byte limit');
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+
+    chunks.push(decoder.decode());
+    return chunks.join('');
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 function failureEnrichment(
@@ -447,6 +663,9 @@ export function createHttpContentEnricher(
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
   const maxCharacters = options.maxCharacters ?? defaultMaxCharacters;
+  const maxBytes = options.maxBytes ?? defaultMaxBytes;
+  const maxRedirects = options.maxRedirects ?? defaultMaxRedirects;
+  const resolveHostname = options.resolveHostname ?? defaultResolveHostname;
 
   return {
     async enrich(candidate: RawCandidate): Promise<ContentEnrichmentResult> {
@@ -460,6 +679,9 @@ export function createHttpContentEnricher(
           fetchImpl,
           candidate.url,
           timeoutMs,
+          maxBytes,
+          maxRedirects,
+          resolveHostname,
         );
 
         if (!response.ok) {
@@ -480,6 +702,8 @@ export function createHttpContentEnricher(
       } catch (error) {
         const enrichment = isAbortError(error)
           ? failureEnrichment('fetch_timeout')
+          : isContentBlockedError(error)
+            ? failureEnrichment('blocked', error.message)
           : failureEnrichment(
               'fetch_failed',
               error instanceof Error ? error.message : String(error),

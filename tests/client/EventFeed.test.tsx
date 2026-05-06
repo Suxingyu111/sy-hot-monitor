@@ -489,6 +489,8 @@ describe('ArticlesPanel', () => {
             enrichment: {
               author: 'Example Author',
               siteName: 'Example Site',
+              publishedAt: '2026-05-06T09:00:00.000Z',
+              publishedAtSource: 'meta.published_time',
               fullTextPreview: 'Full text preview for this article.',
               status: 'skipped',
               missingReasons: ['skipped'],
@@ -507,6 +509,8 @@ describe('ArticlesPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '展开详情' }));
 
     expect(screen.getByText('Example Author')).toBeInTheDocument();
+    expect(screen.getByText('2026-05-06T09:00:00.000Z')).toBeInTheDocument();
+    expect(screen.getByText('meta.published_time')).toBeInTheDocument();
     expect(screen.getByText('Full text preview for this article.')).toBeInTheDocument();
     expect(screen.getByText('已有足够数据，本次跳过补采')).toBeInTheDocument();
   });

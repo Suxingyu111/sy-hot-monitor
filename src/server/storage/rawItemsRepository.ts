@@ -480,6 +480,31 @@ export function createRawItemsRepository(db: AppDatabase) {
     WHERE id = @id
     LIMIT 1`,
   );
+  const getRawItemByDedupeKey = db.prepare(
+    `SELECT
+      id,
+      source_id,
+      topic_id,
+      source_type,
+      platform,
+      authority_level,
+      external_id,
+      engagement_json,
+      dedupe_key,
+      content_fingerprint,
+      published_at_precision,
+      freshness_status,
+      url,
+      title,
+      content,
+      published_at,
+      collected_at,
+      score,
+      raw_json
+    FROM raw_items
+    WHERE dedupe_key = @dedupeKey
+    LIMIT 1`,
+  );
 
   return {
     saveMany(candidates: RawCandidate[]): RawCandidate[] {
@@ -608,6 +633,24 @@ export function createRawItemsRepository(db: AppDatabase) {
 
       for (const id of ids) {
         const row = getRawItemById.get({ id }) as RawCandidateRow | undefined;
+        if (row) {
+          candidates.push(toRawCandidate(row));
+        }
+      }
+
+      return candidates;
+    },
+
+    findCandidatesByDedupeKeys(dedupeKeys: string[]): RawCandidate[] {
+      const candidates: RawCandidate[] = [];
+      const seen = new Set<string>();
+
+      for (const dedupeKey of dedupeKeys) {
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        const row = getRawItemByDedupeKey.get({ dedupeKey }) as
+          | RawCandidateRow
+          | undefined;
         if (row) {
           candidates.push(toRawCandidate(row));
         }

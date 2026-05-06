@@ -6,6 +6,17 @@ import {
 } from '../../../src/server/enrichment/contentEnricher';
 import type { RawCandidate } from '../../../src/shared/types';
 
+const publicResolveHostname = async () => ['93.184.216.34'];
+
+function createTestEnricher(
+  options: Parameters<typeof createHttpContentEnricher>[0] = {},
+) {
+  return createHttpContentEnricher({
+    resolveHostname: publicResolveHostname,
+    ...options,
+  });
+}
+
 function candidate(overrides: Partial<RawCandidate> = {}): RawCandidate {
   return {
     sourceType: 'search',
@@ -210,7 +221,7 @@ describe('content enricher', () => {
         },
       ),
     );
-    const enricher = createHttpContentEnricher({ fetchImpl });
+    const enricher = createTestEnricher({ fetchImpl });
 
     const result = await enricher.enrich(
       candidate({
@@ -251,9 +262,10 @@ describe('content enricher', () => {
       ok: true,
       status: 200,
       url: 'https://publisher.example.com/slow',
+      headers: new Headers({ 'content-type': 'text/html' }),
       text: () => new Promise<string>(() => undefined),
     } as Response));
-    const enricher = createHttpContentEnricher({ fetchImpl, timeoutMs: 1 });
+    const enricher = createTestEnricher({ fetchImpl, timeoutMs: 1 });
 
     const resultPromise = enricher.enrich(candidate());
     const status = await Promise.race([
@@ -276,7 +288,7 @@ describe('content enricher', () => {
           });
         }),
     );
-    const enricher = createHttpContentEnricher({ fetchImpl, timeoutMs: 10 });
+    const enricher = createTestEnricher({ fetchImpl, timeoutMs: 10 });
 
     const resultPromise = enricher.enrich(candidate());
     await vi.advanceTimersByTimeAsync(10);
@@ -291,7 +303,7 @@ describe('content enricher', () => {
   it('returns blocked for HTTP 401 and 403 responses', async () => {
     for (const status of [401, 403]) {
       const fetchImpl = vi.fn(async () => new Response('', { status }));
-      const enricher = createHttpContentEnricher({ fetchImpl });
+      const enricher = createTestEnricher({ fetchImpl });
 
       await expect(enricher.enrich(candidate())).resolves.toMatchObject({
         enrichment: {
@@ -304,7 +316,7 @@ describe('content enricher', () => {
 
   it('returns fetch_failed for HTTP 500 responses', async () => {
     const fetchImpl = vi.fn(async () => new Response('', { status: 500 }));
-    const enricher = createHttpContentEnricher({ fetchImpl });
+    const enricher = createTestEnricher({ fetchImpl });
 
     await expect(enricher.enrich(candidate())).resolves.toMatchObject({
       enrichment: {
@@ -316,7 +328,7 @@ describe('content enricher', () => {
 
   it('blocks unsafe URLs without calling fetch', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
-    const enricher = createHttpContentEnricher({ fetchImpl });
+    const enricher = createTestEnricher({ fetchImpl });
 
     await expect(
       enricher.enrich(candidate({ url: 'file:///etc/passwd' })),
@@ -325,6 +337,104 @@ describe('content enricher', () => {
         status: 'blocked',
       },
     });
+    await expect(
+      enricher.enrich(candidate({ url: 'http://127.0.0.1:8080/admin' })),
+    ).resolves.toMatchObject({
+      enrichment: {
+        status: 'blocked',
+      },
+    });
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('blocks hostnames that resolve to private network addresses', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const resolveHostname = vi.fn(async () => ['10.0.0.12']);
+    const enricher = createHttpContentEnricher({ fetchImpl, resolveHostname });
+
+    await expect(
+      enricher.enrich(candidate({ url: 'https://publisher.example.com/story' })),
+    ).resolves.toMatchObject({
+      enrichment: {
+        status: 'blocked',
+      },
+    });
+    expect(resolveHostname).toHaveBeenCalledWith('publisher.example.com');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('blocks redirects to private network targets before following them', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response('', {
+        status: 302,
+        headers: {
+          location: 'http://127.0.0.1/internal',
+        },
+      }),
+    );
+    const enricher = createTestEnricher({ fetchImpl });
+
+    await expect(enricher.enrich(candidate())).resolves.toMatchObject({
+      enrichment: {
+        status: 'blocked',
+      },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks non-HTML responses without reading the body', async () => {
+    const text = vi.fn(async () => 'not html');
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://publisher.example.com/file.bin',
+      headers: new Headers({ 'content-type': 'application/octet-stream' }),
+      text,
+    } as unknown as Response));
+    const enricher = createTestEnricher({ fetchImpl });
+
+    await expect(enricher.enrich(candidate())).resolves.toMatchObject({
+      enrichment: {
+        status: 'blocked',
+      },
+    });
+    expect(text).not.toHaveBeenCalled();
+  });
+
+  it('blocks responses that declare a body larger than the byte limit', async () => {
+    const text = vi.fn(async () => '<article>oversized</article>');
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://publisher.example.com/oversized',
+      headers: new Headers({
+        'content-type': 'text/html',
+        'content-length': '1024',
+      }),
+      text,
+    } as unknown as Response));
+    const enricher = createTestEnricher({ fetchImpl, maxBytes: 10 });
+
+    await expect(enricher.enrich(candidate())).resolves.toMatchObject({
+      enrichment: {
+        status: 'blocked',
+      },
+    });
+    expect(text).not.toHaveBeenCalled();
+  });
+
+  it('stops reading streamed HTML when the byte limit is exceeded', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response('<article>this html is too large</article>', {
+        headers: { 'content-type': 'text/html' },
+      }),
+    );
+    const enricher = createTestEnricher({ fetchImpl, maxBytes: 10 });
+
+    await expect(enricher.enrich(candidate())).resolves.toMatchObject({
+      enrichment: {
+        status: 'blocked',
+      },
+    });
   });
 });

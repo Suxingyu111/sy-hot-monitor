@@ -232,8 +232,8 @@ export function ArticlesPanel({
             const expanded = expandedArticleIds.has(article.id);
             const engagementText = engagementLabel(article.engagementSummary);
             const missingText = enrichmentMissingLabel(article.enrichment);
-            const publishedAtSource = article.enrichment?.publishedAtSource
-              ?? article.enrichment?.publishedAt;
+            const enrichmentPublishedAt = article.enrichment?.publishedAt;
+            const publishedAtSource = article.enrichment?.publishedAtSource;
             const platformGroup = sourceDisplayGroupFor({
               name: article.sourceName,
               platform: article.platform,
@@ -384,9 +384,15 @@ export function ArticlesPanel({
                         <span>{article.enrichment.siteName}</span>
                       </span>
                     ) : null}
-                    {publishedAtSource ? (
+                    {enrichmentPublishedAt ? (
                       <span>
                         <strong>来源发布时间</strong>
+                        <span>{enrichmentPublishedAt}</span>
+                      </span>
+                    ) : null}
+                    {publishedAtSource ? (
+                      <span>
+                        <strong>发布时间来源</strong>
                         <span>{publishedAtSource}</span>
                       </span>
                     ) : null}
