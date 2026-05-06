@@ -204,6 +204,48 @@ describe('articles API', () => {
     }
   });
 
+  it('applies the article limit after excluding ignored items', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItems = createRawItemsRepository(db);
+      const olderVisible = rawItems.saveMany([
+        candidate({
+          title: 'Older visible story',
+          url: 'https://example.com/older-visible',
+          collectedAt: '2026-05-03T08:00:00.000Z',
+        }),
+      ])[0];
+      const newerIgnored = rawItems.saveMany([
+        candidate({
+          title: 'Newer ignored story',
+          url: 'https://example.com/newer-ignored',
+          collectedAt: '2026-05-03T09:00:00.000Z',
+        }),
+      ])[0];
+      createUserActionsRepository(db).setAction({
+        targetType: 'raw_item',
+        targetId: newerIgnored.id as string,
+        action: 'ignored',
+        enabled: true,
+      });
+
+      const response = await request(createApp({ db }))
+        .get('/api/articles')
+        .query({ limit: '1' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.items).toHaveLength(1);
+      expect(response.body.items[0]).toMatchObject({
+        id: olderVisible.id,
+        title: 'Older visible story',
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it('searches articles by title content url and keyword metadata', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

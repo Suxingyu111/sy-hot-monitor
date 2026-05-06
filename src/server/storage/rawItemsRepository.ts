@@ -497,6 +497,13 @@ export function createRawItemsRepository(db: AppDatabase) {
       };
       const query = options.query?.trim();
 
+      where.push(`NOT EXISTS (
+        SELECT 1 FROM item_user_actions
+        WHERE item_user_actions.target_type = 'raw_item'
+          AND item_user_actions.target_id = raw_items.id
+          AND item_user_actions.action = 'ignored'
+      )`);
+
       if (query) {
         params.query = `%${escapeLikeTerm(query)}%`;
         where.push(
@@ -588,14 +595,12 @@ export function createRawItemsRepository(db: AppDatabase) {
       const enrichmentById = enrichments.findSummaryByRawItemIds(ids);
       const actionById = userActions.statesForTargets('raw_item', ids);
 
-      return articles
-        .map((article) => ({
-          ...article,
-          engagementSummary: engagementSummary(article.engagementJson ?? {}),
-          enrichment: enrichmentById.get(article.id),
-          actionState: actionStateOrDefault(actionById.get(article.id)),
-        }))
-        .filter((article) => article.actionState.ignored !== true);
+      return articles.map((article) => ({
+        ...article,
+        engagementSummary: engagementSummary(article.engagementJson ?? {}),
+        enrichment: enrichmentById.get(article.id),
+        actionState: actionStateOrDefault(actionById.get(article.id)),
+      }));
     },
 
     findCandidatesByIds(ids: string[]): RawCandidate[] {

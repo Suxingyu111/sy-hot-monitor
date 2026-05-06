@@ -525,6 +525,27 @@ describe('client api', () => {
     ).rejects.toThrow('动作更新失败');
   });
 
+  it('rejects malformed item action success responses with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          actionState: { read: false, saved: 'yes', ignored: false },
+        }),
+      }),
+    );
+
+    await expect(
+      setItemAction({
+        targetType: 'raw_item',
+        targetId: 'raw_1',
+        action: 'saved',
+        enabled: true,
+      }),
+    ).rejects.toThrow('动作更新失败');
+  });
+
   it('returns topics from a valid response', async () => {
     const topics = [topic];
 
