@@ -394,6 +394,34 @@ describe('ArticlesPanel', () => {
     });
   });
 
+  it('handles rejected clipboard writes when copying article summaries', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('clipboard denied'));
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(
+      <ArticlesPanel
+        articles={[article]}
+        onSearch={vi.fn()}
+        query=""
+      />,
+    );
+
+    expect(() => {
+      fireEvent.click(screen.getByRole('button', { name: /复制摘要/ }));
+    }).not.toThrow();
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(
+      [
+        article.title,
+        article.summary,
+        article.url,
+      ].join('\n\n'),
+    ));
+  });
+
   it('shows article platform badges and applies platform group filters', async () => {
     const onSearch = vi.fn();
 

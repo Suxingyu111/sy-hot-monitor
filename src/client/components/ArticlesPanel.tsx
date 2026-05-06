@@ -157,7 +157,11 @@ export function ArticlesPanel({
   }
 
   async function handleCopyArticle(article: SearchArticle) {
-    await navigator.clipboard?.writeText(copyArticleSummary(article));
+    try {
+      await navigator.clipboard?.writeText(copyArticleSummary(article));
+    } catch {
+      // Clipboard access can be denied outside secure contexts or without permission.
+    }
   }
 
   return (
