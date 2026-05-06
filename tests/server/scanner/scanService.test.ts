@@ -1016,6 +1016,132 @@ describe('scan service', () => {
     }
   });
 
+  it('limits concurrent candidate enrichment for one source', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-06T10:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+    let runPromise: ReturnType<ReturnType<typeof createScanService>['runOnce']> | undefined;
+    const enrichments: Array<ReturnType<typeof deferred<void>>> = [];
+
+    try {
+      createDueSearchSource(db);
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const candidates = Array.from({ length: 5 }, (_, index) => ({
+        sourceType: 'search' as const,
+        platform: 'search_rss' as const,
+        authorityLevel: 'trusted' as const,
+        url: `https://example.com/openai-concurrency-${index}`,
+        title: `Collector title ${index}`,
+        content: `Collector summary ${index}`,
+        publishedAt: '2026-05-06T09:50:00.000Z',
+        collectedAt: '2026-05-06T10:00:00.000Z',
+        score: 0.8,
+        rawJson: {},
+      }));
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({
+          items: candidates,
+          nextCursor: {},
+        }),
+      };
+      enrichments.push(...candidates.map(() => deferred<void>()));
+      let active = 0;
+      let maxActive = 0;
+      const contentEnricher = {
+        enrich: vi.fn(async (candidate: (typeof candidates)[number]) => {
+          const index = candidates.findIndex((item) => item.url === candidate.url);
+          active += 1;
+          maxActive = Math.max(maxActive, active);
+
+          try {
+            await enrichments[index]?.promise;
+          } finally {
+            active -= 1;
+          }
+
+          return {
+            candidate: {
+              ...candidate,
+              title: `Enriched ${candidate.title}`,
+              content: `Enriched ${candidate.content}`,
+            },
+            enrichment: {
+              canonicalUrl: candidate.url,
+              extractedTitle: `Enriched ${candidate.title}`,
+              fullText: `Enriched ${candidate.content}`,
+              author: `Author ${index}`,
+              status: 'success' as const,
+              fetchedAt: '2026-05-06T10:00:00.000Z',
+              metadataJson: {},
+            },
+          };
+        }),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'medium',
+          heatScore: 60,
+          spoofRisk: 'low',
+          shouldNotify: false,
+          notificationLevel: 'digest',
+          summary: 'Concurrency digest.',
+          evidence: ['article'],
+        }),
+      };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+      const service = createScanService({
+        db,
+        collectorRegistry,
+        analyzer,
+        notifier,
+        contentEnricher,
+      });
+      runPromise = service.runOnce();
+
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(contentEnricher.enrich).toHaveBeenCalledTimes(4);
+      expect(maxActive).toBeLessThanOrEqual(4);
+
+      enrichments[0]?.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(contentEnricher.enrich).toHaveBeenCalledTimes(5);
+      expect(maxActive).toBeLessThanOrEqual(4);
+
+      for (const enrichment of enrichments) {
+        enrichment.resolve();
+      }
+
+      const result = await runPromise;
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(5);
+      expect(createRawItemsRepository(db).list()).toHaveLength(5);
+      expect(maxActive).toBeLessThanOrEqual(4);
+    } finally {
+      for (const enrichment of enrichments) {
+        enrichment.resolve();
+      }
+      await runPromise?.catch(() => undefined);
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
   it('drops stale and unknown-time candidates before storage', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-04T12:00:00.000Z'));

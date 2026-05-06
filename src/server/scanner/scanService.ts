@@ -70,6 +70,7 @@ const xReservedGroupsPerScan = Math.ceil(baseAnalyzedGroupsPerScan * 0.4);
 const candidateGroupLookaheadLimit = 100;
 const recentNewsWindowHours = realtimeWindowHours;
 const maxConcurrentSourceCollections = 4;
+const maxConcurrentCandidateEnrichments = 4;
 
 interface SourceCollectionPlan {
   source: SourceConfig;
@@ -510,16 +511,39 @@ async function enrichCandidates(
   candidates: RawCandidate[],
   contentEnricher: ContentEnricher,
 ): Promise<EnrichedCandidate[]> {
-  return Promise.all(
-    candidates.map(async (candidate) => {
+  const results: Array<EnrichedCandidate | undefined> = Array.from({
+    length: candidates.length,
+  });
+
+  await runConcurrently(
+    candidates.map((candidate, index) => ({ candidate, index })),
+    maxConcurrentCandidateEnrichments,
+    async ({ candidate, index }) => {
       try {
         const result = await contentEnricher.enrich(candidate);
-        return { candidate: result.candidate, enrichment: result.enrichment };
+        results[index] = {
+          candidate: result.candidate,
+          enrichment: result.enrichment,
+        };
       } catch (error) {
-        return { candidate, enrichment: failedEnrichment(error) };
+        results[index] = {
+          candidate,
+          enrichment: failedEnrichment(error),
+        };
       }
-    }),
+    },
   );
+
+  return results.map((result, index) => {
+    if (result) {
+      return result;
+    }
+
+    return {
+      candidate: candidates[index] as RawCandidate,
+      enrichment: failedEnrichment('补采任务未返回结果'),
+    };
+  });
 }
 
 function enqueueEnrichmentsByDedupeKey(
