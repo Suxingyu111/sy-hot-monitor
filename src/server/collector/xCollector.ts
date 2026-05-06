@@ -616,7 +616,7 @@ function isReplyTweet(tweet: TwitterApiTweet): boolean {
 }
 
 function isRetweet(tweet: TwitterApiTweet): boolean {
-  return tweet.retweeted_tweet !== undefined;
+  return tweet.retweeted_tweet !== undefined && tweet.retweeted_tweet !== null;
 }
 
 function accountAgeYears(user: TwitterApiUser | undefined, now: Date): number | undefined {

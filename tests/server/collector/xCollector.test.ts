@@ -570,6 +570,61 @@ describe('X collector', () => {
     }));
   });
 
+  it('keeps original posts when twitterapi.io returns null retweeted_tweet', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '503',
+          url: 'https://x.com/attention/status/503',
+          text: 'OpenAI launches a new realtime agent feature',
+          createdAt: 'Sun May 03 23:00:00 +0000 2026',
+          retweetCount: 4,
+          replyCount: 3,
+          likeCount: 10,
+          quoteCount: 1,
+          viewCount: 500,
+          inReplyToId: null,
+          retweeted_tweet: null,
+          author: {
+            id: 'u_attention',
+            name: 'Attention AI',
+            userName: 'attention_ai',
+            followers: 200,
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['{keyword}'],
+          queryType: 'Top',
+          maxResults: 10,
+          xQualityGate: {
+            enabled: true,
+            minLikes: 10,
+            minReposts: 5,
+            minViews: 500,
+            minAuthorFollowers: 100,
+            requireOriginalPost: true,
+          },
+        },
+      }),
+    );
+
+    expect(result.items.map((item) => item.externalId)).toEqual(['503']);
+    expect(result.items[0]?.rawJson.xQuality).toEqual(expect.objectContaining({
+      passed: true,
+      tier: 'high_attention',
+    }));
+  });
+
   it('keeps early verified originals while dropping replies and retweets with the x quality gate', async () => {
     const requestJson = vi.fn().mockResolvedValue({
       status: 'success',
