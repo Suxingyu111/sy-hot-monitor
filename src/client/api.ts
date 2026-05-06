@@ -9,11 +9,20 @@ import type {
 export interface ScanRun {
   id: string;
   status: string;
+  phase?: string;
   startedAt?: string;
   finishedAt?: string;
   candidateCount: number;
   eventCount: number;
   notificationCount?: number;
+  totalSources?: number;
+  completedSources?: number;
+  totalKeywords?: number;
+  completedKeywords?: number;
+  totalCollectTasks?: number;
+  completedCollectTasks?: number;
+  currentSourceName?: string;
+  currentKeyword?: string;
   errorMessage?: string;
 }
 
@@ -176,11 +185,20 @@ function isScanRun(data: unknown): data is ScanRun {
   return (
     typeof data.id === 'string' &&
     typeof data.status === 'string' &&
+    isOptionalString(data.phase) &&
     isOptionalString(data.startedAt) &&
     isOptionalString(data.finishedAt) &&
     isFiniteNumber(data.candidateCount) &&
     isFiniteNumber(data.eventCount) &&
     isOptionalNumber(data.notificationCount) &&
+    isOptionalNumber(data.totalSources) &&
+    isOptionalNumber(data.completedSources) &&
+    isOptionalNumber(data.totalKeywords) &&
+    isOptionalNumber(data.completedKeywords) &&
+    isOptionalNumber(data.totalCollectTasks) &&
+    isOptionalNumber(data.completedCollectTasks) &&
+    isOptionalString(data.currentSourceName) &&
+    isOptionalString(data.currentKeyword) &&
     isOptionalString(data.errorMessage)
   );
 }

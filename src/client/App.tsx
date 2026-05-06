@@ -40,6 +40,13 @@ import type {
   ScanRunQueryOptions,
   SourceQueryOptions,
 } from './api';
+import {
+  boundedScanCount,
+  runningScanFallback,
+  scanCurrentTargetLabel,
+  scanPhaseLabel,
+  scanProgressPercent,
+} from './scanProgress';
 import type { HotEvent, Keyword, SearchArticle, SourceConfig } from '../shared/types';
 
 type ActiveTab = 'feed' | 'settings' | 'scans' | 'articles';
@@ -82,6 +89,7 @@ export function App() {
   const [events, setEvents] = useState<HotEvent[]>([]);
   const [keywords, setKeywords] = useState<Keyword[]>([]);
   const [scanRuns, setScanRuns] = useState<ScanRun[]>([]);
+  const [activeScanRun, setActiveScanRun] = useState<ScanRun | undefined>();
   const [articles, setArticles] = useState<SearchArticle[]>([]);
   const [sources, setSources] = useState<SourceConfig[]>([]);
   const [sourceRows, setSourceRows] = useState<SourceConfig[]>([]);
@@ -98,6 +106,7 @@ export function App() {
   const latestEventsRequestId = useRef(0);
   const latestKeywordsRequestId = useRef(0);
   const latestScanRunsRequestId = useRef(0);
+  const latestActiveScanRunRequestId = useRef(0);
   const latestArticlesRequestId = useRef(0);
   const latestSourcesRequestId = useRef(0);
   const latestSourceRowsRequestId = useRef(0);
@@ -146,6 +155,23 @@ export function App() {
       setScanRuns(nextScanRuns);
     } catch (loadError) {
       if (requestId !== latestScanRunsRequestId.current) return;
+      setError(loadError instanceof Error ? loadError.message : '扫描记录加载失败');
+    }
+  }, []);
+
+  const loadActiveScanRun = useCallback(async () => {
+    const requestId = latestActiveScanRunRequestId.current + 1;
+    latestActiveScanRunRequestId.current = requestId;
+    try {
+      const runningRuns = await fetchScanRuns({
+        status: 'running',
+        sort: 'started',
+        direction: 'desc',
+      });
+      if (requestId !== latestActiveScanRunRequestId.current) return;
+      setActiveScanRun(runningRuns.find((run) => run.status === 'running'));
+    } catch (loadError) {
+      if (requestId !== latestActiveScanRunRequestId.current) return;
       setError(loadError instanceof Error ? loadError.message : '扫描记录加载失败');
     }
   }, []);
@@ -204,9 +230,27 @@ export function App() {
     void loadEvents();
     void loadKeywords();
     void loadScanRuns();
+    void loadActiveScanRun();
     void loadArticles();
     void loadSources(true);
-  }, [loadArticles, loadEvents, loadKeywords, loadScanRuns, loadSources]);
+  }, [loadActiveScanRun, loadArticles, loadEvents, loadKeywords, loadScanRuns, loadSources]);
+
+  useEffect(() => {
+    if (!scanning && activeScanRun?.status !== 'running') {
+      return undefined;
+    }
+
+    void loadActiveScanRun();
+    void loadScanRuns(scanRunFilters);
+    const intervalId = window.setInterval(() => {
+      void loadActiveScanRun();
+      void loadScanRuns(scanRunFilters);
+    }, 1_500);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [activeScanRun?.status, loadActiveScanRun, loadScanRuns, scanRunFilters, scanning]);
 
   async function handleScan() {
     if (scanning || scanInFlightRef.current) return;
@@ -217,6 +261,7 @@ export function App() {
       await triggerScan();
       await Promise.all([
         loadEvents(eventFilters),
+        loadActiveScanRun(),
         loadScanRuns(scanRunFilters),
         loadArticles(articleFilters),
         hasSourceFilters(sourceFilters)
@@ -333,13 +378,17 @@ export function App() {
   }
 
   const activeKeywordCount = keywords.filter((keyword) => keyword.enabled).length;
+  const visibleScanRun = activeScanRun ?? (scanning ? runningScanFallback() : undefined);
+  const activeScanPercent = scanProgressPercent(visibleScanRun);
+  const scanActive = Boolean(visibleScanRun);
+  const scanButtonLabel = scanActive ? `扫描中 ${activeScanPercent}%` : '快速扫描';
   const latestScanStatus = scanRuns[0]?.status ?? 'standby';
   const snapshot = [
     {
       id: 'events',
       label: '活跃热点',
       value: events.length,
-      detail: scanning ? '扫描推进中' : '等待新信号',
+      detail: scanActive ? `扫描推进中 ${activeScanPercent}%` : '等待新信号',
       Icon: snapshotIcons.events,
     },
     {
@@ -380,25 +429,57 @@ export function App() {
         <div className="deck-header__actions">
           <div className="deck-status" aria-label="雷达状态">
             <span className="deck-status__dot" aria-hidden="true" />
-            <span>{scanning ? 'SCAN ACTIVE' : 'WATCHING'}</span>
+            <span>{scanActive ? 'SCAN ACTIVE' : 'WATCHING'}</span>
           </div>
           <MovingBorderButton
-            aria-label={scanning ? '快速扫描进行中' : '快速扫描热点'}
+            aria-label={scanActive ? scanButtonLabel : '快速扫描热点'}
             className="deck-scan-button"
-            disabled={scanning}
+            disabled={scanActive}
             duration={1800}
             onClick={handleScan}
             type="button"
           >
             <RotateCw
               aria-hidden="true"
-              className={scanning ? 'icon-spin' : undefined}
+              className={scanActive ? 'icon-spin' : undefined}
               size={18}
             />
-            {scanning ? '扫描中' : '快速扫描'}
+            {scanButtonLabel}
           </MovingBorderButton>
         </div>
       </header>
+
+      {visibleScanRun ? (
+        <section className="global-scan-progress" aria-label="当前扫描进度">
+          <div className="global-scan-progress__meta">
+            <div>
+              <strong>正在扫描 {activeScanPercent}%</strong>
+              <span>{scanPhaseLabel(visibleScanRun)}</span>
+            </div>
+            <div className="global-scan-progress__counts">
+              <span>
+                来源 {boundedScanCount(visibleScanRun.completedSources)}/{boundedScanCount(visibleScanRun.totalSources)}
+              </span>
+              <span>
+                关键词 {boundedScanCount(visibleScanRun.completedKeywords)}/{boundedScanCount(visibleScanRun.totalKeywords)}
+              </span>
+              {scanCurrentTargetLabel(visibleScanRun) ? (
+                <span>当前：{scanCurrentTargetLabel(visibleScanRun)}</span>
+              ) : null}
+            </div>
+          </div>
+          <div
+            aria-label="全局扫描进度"
+            aria-valuemax={100}
+            aria-valuemin={0}
+            aria-valuenow={activeScanPercent}
+            className="scan-progress global-scan-progress__bar"
+            role="progressbar"
+          >
+            <span style={{ width: `${activeScanPercent}%` }} />
+          </div>
+        </section>
+      ) : null}
 
       <BentoGrid className="signal-snapshot" aria-label="信号概览">
         {snapshot.map(({ detail, Icon, id, label, value }) => (
@@ -439,6 +520,7 @@ export function App() {
       <div className="deck-layout">
         <div className="deck-content">{renderActivePanel()}</div>
         <StatusPanel
+          activeScanRun={visibleScanRun}
           eventCount={events.length}
           lastUpdatedLabel={lastUpdatedLabel}
           onScan={handleScan}

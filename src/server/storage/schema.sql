@@ -121,11 +121,20 @@ CREATE TABLE IF NOT EXISTS event_evidence (
 CREATE TABLE IF NOT EXISTS scan_runs (
   id TEXT PRIMARY KEY,
   status TEXT NOT NULL,
+  phase TEXT NOT NULL DEFAULT 'queued',
   started_at TEXT NOT NULL,
   finished_at TEXT,
   candidate_count INTEGER NOT NULL DEFAULT 0,
   event_count INTEGER NOT NULL DEFAULT 0,
   notification_count INTEGER NOT NULL DEFAULT 0,
+  total_sources INTEGER NOT NULL DEFAULT 0,
+  completed_sources INTEGER NOT NULL DEFAULT 0,
+  total_keywords INTEGER NOT NULL DEFAULT 0,
+  completed_keywords INTEGER NOT NULL DEFAULT 0,
+  total_collect_tasks INTEGER NOT NULL DEFAULT 0,
+  completed_collect_tasks INTEGER NOT NULL DEFAULT 0,
+  current_source_name TEXT NOT NULL DEFAULT '',
+  current_keyword TEXT NOT NULL DEFAULT '',
   error_message TEXT NOT NULL DEFAULT ''
 );
 

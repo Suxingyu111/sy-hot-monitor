@@ -49,6 +49,7 @@ export function migrateDatabase(db: AppDatabase): void {
   db.exec(schema);
   migrateKeywordsTopicIdNullable(db);
   migrateSourceAndRawItemMetadata(db);
+  migrateScanRunProgress(db);
   removeRetiredSourcePlatformData(db);
 }
 
@@ -143,6 +144,18 @@ function migrateSourceAndRawItemMetadata(db: AppDatabase): void {
     SET scan_interval_minutes = @minimum
     WHERE scan_interval_minutes < @minimum`,
   ).run({ minimum: minSourceScanIntervalMinutes });
+}
+
+function migrateScanRunProgress(db: AppDatabase): void {
+  addColumnIfMissing(db, 'scan_runs', "phase TEXT NOT NULL DEFAULT 'queued'");
+  addColumnIfMissing(db, 'scan_runs', 'total_sources INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'scan_runs', 'completed_sources INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'scan_runs', 'total_keywords INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'scan_runs', 'completed_keywords INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'scan_runs', 'total_collect_tasks INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'scan_runs', 'completed_collect_tasks INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'scan_runs', "current_source_name TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(db, 'scan_runs', "current_keyword TEXT NOT NULL DEFAULT ''");
 }
 
 function removeRetiredSourcePlatformData(db: AppDatabase): void {

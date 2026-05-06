@@ -9,10 +9,17 @@ import {
   ShieldX,
   TriangleAlert,
 } from 'lucide-react';
+import type { ScanRun } from '../api';
+import {
+  boundedScanCount,
+  scanPhaseLabel,
+  scanProgressPercent,
+} from '../scanProgress';
 import type { SourceConfig } from '../../shared/types';
 import { HoverBorderGradient } from './ui/aceternity';
 
 interface StatusPanelProps {
+  activeScanRun?: ScanRun;
   eventCount: number;
   onScan: () => void;
   sources: SourceConfig[];
@@ -21,6 +28,7 @@ interface StatusPanelProps {
 }
 
 export function StatusPanel({
+  activeScanRun,
   eventCount,
   onScan,
   sources,
@@ -29,6 +37,8 @@ export function StatusPanel({
 }: StatusPanelProps) {
   const enabledSourceCount = sources.filter((source) => source.enabled).length;
   const errorSourceCount = sources.filter((source) => source.errorCount > 0).length;
+  const progressPercent = scanProgressPercent(activeScanRun);
+  const scanButtonLabel = activeScanRun ? `扫描中 ${progressPercent}%` : '立即扫描';
   const latestSourceSuccess =
     sources
       .map((source) => source.lastSuccessAt)
@@ -61,6 +71,53 @@ export function StatusPanel({
           <strong>{lastUpdatedLabel}</strong>
         </div>
       </div>
+
+      {activeScanRun ? (
+        <section className="status-scan-progress" aria-label="当前扫描进度详情">
+          <div className="status-scan-progress__head">
+            <span>扫描阶段</span>
+            <strong>{scanPhaseLabel(activeScanRun)}</strong>
+          </div>
+          <div
+            aria-label="侧栏扫描进度"
+            aria-valuemax={100}
+            aria-valuemin={0}
+            aria-valuenow={progressPercent}
+            className="scan-progress"
+            role="progressbar"
+          >
+            <span style={{ width: `${progressPercent}%` }} />
+          </div>
+          <dl className="status-scan-progress__grid">
+            <div>
+              <dt>信息源</dt>
+              <dd>
+                {boundedScanCount(activeScanRun.completedSources)} / {boundedScanCount(activeScanRun.totalSources)}
+              </dd>
+            </div>
+            <div>
+              <dt>关键词</dt>
+              <dd>
+                {boundedScanCount(activeScanRun.completedKeywords)} / {boundedScanCount(activeScanRun.totalKeywords)}
+              </dd>
+            </div>
+            <div>
+              <dt>采集任务</dt>
+              <dd>
+                {boundedScanCount(activeScanRun.completedCollectTasks)} / {boundedScanCount(activeScanRun.totalCollectTasks)}
+              </dd>
+            </div>
+            <div>
+              <dt>当前信息源</dt>
+              <dd>{activeScanRun.currentSourceName?.trim() || '等待调度'}</dd>
+            </div>
+            <div>
+              <dt>当前关键词</dt>
+              <dd>{activeScanRun.currentKeyword?.trim() || '来源扫描'}</dd>
+            </div>
+          </dl>
+        </section>
+      ) : null}
 
       <section className="source-health-summary" aria-label="来源健康概览">
         <div className="source-health-summary__item">
@@ -116,13 +173,17 @@ export function StatusPanel({
       <HoverBorderGradient
         className="scan-button__content"
         containerClassName="scan-button"
-        disabled={scanning}
+        disabled={scanning || Boolean(activeScanRun)}
         duration={1.8}
         onClick={onScan}
         type="button"
       >
-        <RotateCw aria-hidden="true" className={scanning ? 'icon-spin' : undefined} size={18} />
-        {scanning ? '扫描中' : '立即扫描'}
+        <RotateCw
+          aria-hidden="true"
+          className={scanning || activeScanRun ? 'icon-spin' : undefined}
+          size={18}
+        />
+        {scanButtonLabel}
       </HoverBorderGradient>
     </aside>
   );

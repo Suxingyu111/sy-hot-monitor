@@ -66,6 +66,37 @@ const p0ExtraAnalyzedGroupsPerScan = 10;
 const xReservedGroupsPerScan = Math.ceil(baseAnalyzedGroupsPerScan * 0.4);
 const candidateGroupLookaheadLimit = 100;
 const recentNewsWindowHours = realtimeWindowHours;
+const maxConcurrentSourceCollections = 4;
+
+interface SourceCollectionPlan {
+  source: SourceConfig;
+  keywordsToCollect: Array<Keyword | undefined>;
+}
+
+interface SourceCollectionResult {
+  savedCandidates: RawCandidate[];
+  analysisCandidates: RawCandidate[];
+}
+
+async function runConcurrently<T>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  let nextIndex = 0;
+  const workers = Array.from(
+    { length: Math.min(Math.max(1, limit), items.length) },
+    async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        await worker(items[index] as T);
+      }
+    },
+  );
+
+  await Promise.all(workers);
+}
 
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -430,64 +461,150 @@ export function createScanService({
           forceSourceId: options.sourceId,
           forceAllSources: options.forceAllSources,
         });
-        const savedCandidates: RawCandidate[] = [];
-        const analysisCandidates: RawCandidate[] = [];
+        const sourcePlans: SourceCollectionPlan[] = dueSources
+          .map((source) => ({
+            source,
+            keywordsToCollect: collectKeywordsForSource(source, enabledKeywords),
+          }))
+          .filter((plan) => plan.keywordsToCollect.length > 0);
+        const totalSources = sourcePlans.length;
+        const totalKeywords = sourcePlans.reduce(
+          (sum, plan) =>
+            sum + plan.keywordsToCollect.filter((keyword) => keyword !== undefined).length,
+          0,
+        );
+        const totalCollectTasks = sourcePlans.reduce(
+          (sum, plan) => sum + plan.keywordsToCollect.length,
+          0,
+        );
+        const collectionResults: SourceCollectionResult[] = [];
+        const activeCollections = new Map<string, {
+          sourceName: string;
+          keyword?: string;
+        }>();
+        let completedSources = 0;
+        let completedKeywords = 0;
+        let completedCollectTasks = 0;
 
-        for (const source of dueSources) {
-          const keywordsToCollect = collectKeywordsForSource(source, enabledKeywords);
-          if (keywordsToCollect.length === 0) {
-            continue;
-          }
+        function currentCollection(): {
+          sourceName: string;
+          keyword?: string;
+        } | undefined {
+          return [...activeCollections.values()].at(-1);
+        }
 
-          const sourceCandidates: RawCandidate[] = [];
-          let sourceForCollection = source;
-          let nextCursor: Record<string, unknown> = source.cursorJson;
+        function updateCollectionProgress(): void {
+          const current = currentCollection();
+          scanRuns.updateProgress(scanRun.id, {
+            phase: 'collecting',
+            totalSources,
+            completedSources,
+            totalKeywords,
+            completedKeywords,
+            totalCollectTasks,
+            completedCollectTasks,
+            currentSourceName: current?.sourceName ?? '',
+            currentKeyword: current?.keyword ?? '',
+          });
+        }
 
-          try {
-            for (const keyword of keywordsToCollect) {
-              const result = await collectorRegistry.collect({
-                source: sourceForCollection,
-                keyword,
-                now,
-                recentHours: recentNewsWindowHours,
-              });
-              nextCursor = result.nextCursor ?? nextCursor;
-              sourceForCollection = {
-                ...sourceForCollection,
-                cursorJson: nextCursor,
-              };
-              sourceCandidates.push(
-                ...result.items.map((candidate) =>
-                  candidateWithSourceAndKeyword(candidate, source, keyword),
-                ),
-              );
-            }
+        updateCollectionProgress();
 
-            if (sourceCandidates.length > 0) {
-              const storableCandidates = sourceCandidates
-                .map((candidate) => candidateWithFreshness(candidate, now))
-                .filter((candidate): candidate is RawCandidate => Boolean(candidate))
-                .filter(shouldStoreCandidate);
-              const savedSourceCandidates = rawItems.saveMany(storableCandidates);
-              savedCandidates.push(...savedSourceCandidates);
-              analysisCandidates.push(
-                ...savedSourceCandidates
+        await runConcurrently(
+          sourcePlans,
+          maxConcurrentSourceCollections,
+          async ({ source, keywordsToCollect }) => {
+            const sourceCandidates: RawCandidate[] = [];
+            let sourceForCollection = source;
+            let nextCursor: Record<string, unknown> = source.cursorJson;
+            let completedSourceTasks = 0;
+
+            try {
+              for (const keyword of keywordsToCollect) {
+                activeCollections.set(source.id, {
+                  sourceName: source.name,
+                  keyword: keyword?.value,
+                });
+                updateCollectionProgress();
+
+                try {
+                  const result = await collectorRegistry.collect({
+                    source: sourceForCollection,
+                    keyword,
+                    now,
+                    recentHours: recentNewsWindowHours,
+                  });
+                  nextCursor = result.nextCursor ?? nextCursor;
+                  sourceForCollection = {
+                    ...sourceForCollection,
+                    cursorJson: nextCursor,
+                  };
+                  sourceCandidates.push(
+                    ...result.items.map((candidate) =>
+                      candidateWithSourceAndKeyword(candidate, source, keyword),
+                    ),
+                  );
+                } finally {
+                  activeCollections.delete(source.id);
+                  completedSourceTasks += 1;
+                  completedCollectTasks += 1;
+                  if (keyword) {
+                    completedKeywords += 1;
+                  }
+                  updateCollectionProgress();
+                }
+              }
+
+              const savedSourceCandidates = sourceCandidates.length > 0
+                ? rawItems.saveMany(
+                    sourceCandidates
+                      .map((candidate) => candidateWithFreshness(candidate, now))
+                      .filter((candidate): candidate is RawCandidate => Boolean(candidate))
+                      .filter(shouldStoreCandidate),
+                  )
+                : [];
+              collectionResults.push({
+                savedCandidates: savedSourceCandidates,
+                analysisCandidates: savedSourceCandidates
                   .filter(isRealtimeCandidate)
                   .filter(shouldAnalyzeCandidate),
-              );
-            }
+              });
 
-            sources.markSuccess(source.id, {
-              scannedAt,
-              cursorJson: nextCursor,
-            });
-          } catch (error) {
-            sources.markFailure(source.id, {
-              scannedAt,
-              errorMessage: toErrorMessage(error),
-            });
-          }
-        }
+              sources.markSuccess(source.id, {
+                scannedAt,
+                cursorJson: nextCursor,
+              });
+            } catch (error) {
+              const remainingTasks = Math.max(
+                0,
+                keywordsToCollect.length - completedSourceTasks,
+              );
+              const remainingKeywords = keywordsToCollect
+                .slice(completedSourceTasks)
+                .filter((keyword) => keyword !== undefined)
+                .length;
+              completedCollectTasks += remainingTasks;
+              completedKeywords += remainingKeywords;
+              completedSourceTasks += remainingTasks;
+
+              sources.markFailure(source.id, {
+                scannedAt,
+                errorMessage: toErrorMessage(error),
+              });
+            } finally {
+              activeCollections.delete(source.id);
+              completedSources += 1;
+              updateCollectionProgress();
+            }
+          },
+        );
+
+        const savedCandidates = collectionResults.flatMap(
+          (result) => result.savedCandidates,
+        );
+        const analysisCandidates = collectionResults.flatMap(
+          (result) => result.analysisCandidates,
+        );
 
         if (analysisCandidates.length > 0) {
           candidateGroups.upsertPendingGroups(groupCandidates(analysisCandidates), now);
@@ -501,6 +618,11 @@ export function createScanService({
           limit: candidateGroupLookaheadLimit,
         });
         const groupsToAnalyze = selectCandidateGroupsForAnalysis(pendingGroups);
+        scanRuns.updateProgress(scanRun.id, {
+          phase: 'analyzing',
+          currentSourceName: '',
+          currentKeyword: '',
+        });
 
         for (const group of groupsToAnalyze) {
           if (events.hasGroupKey(group.groupKey)) {
@@ -598,6 +720,7 @@ export function createScanService({
           candidateGroups.markIgnored(group.groupKey, group.reason, now);
         }
 
+        scanRuns.updateProgress(scanRun.id, { phase: 'notifying' });
         const notificationCount = await notifier.notifyImmediateEvents();
 
         return scanRuns.finish(scanRun.id, {

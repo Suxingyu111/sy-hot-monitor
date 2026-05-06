@@ -1,14 +1,29 @@
 import { Activity, CircleAlert, Database, MailCheck, ScanLine } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ScanRunQueryOptions } from '../api';
+import {
+  boundedScanCount,
+  scanCurrentTargetLabel,
+  scanPhaseLabel,
+  scanProgressPercent,
+} from '../scanProgress';
 import { SignalSelect, type SignalSelectOption } from './ui/SignalSelect';
 
 export interface ScanRunItem {
   id: string;
   status: string;
+  phase?: string;
   candidateCount: number;
   eventCount: number;
   notificationCount?: number;
+  totalSources?: number;
+  completedSources?: number;
+  totalKeywords?: number;
+  completedKeywords?: number;
+  totalCollectTasks?: number;
+  completedCollectTasks?: number;
+  currentSourceName?: string;
+  currentKeyword?: string;
   startedAt?: string;
   errorMessage?: string;
 }
@@ -45,6 +60,15 @@ function formatErrorMessage(errorMessage: string): string {
   }
 
   return `${errorMessage.slice(0, maxVisibleErrorLength)}...`;
+}
+
+function shouldShowProgress(run: ScanRunItem): boolean {
+  return (
+    run.status === 'running' ||
+    run.totalCollectTasks !== undefined ||
+    run.totalSources !== undefined ||
+    run.totalKeywords !== undefined
+  );
 }
 
 export function ScanRunsPanel({
@@ -130,6 +154,36 @@ export function ScanRunsPanel({
                   通知：{run.notificationCount ?? 0}
                 </span>
               </div>
+
+              {shouldShowProgress(run) ? (
+                <div className="ops-log__progress">
+                  <div className="ops-log__progress-head">
+                    <span>采集进度：{scanProgressPercent(run)}%</span>
+                    <span>阶段：{scanPhaseLabel(run)}</span>
+                  </div>
+                  <div
+                    aria-label="扫描进度"
+                    aria-valuemax={100}
+                    aria-valuemin={0}
+                    aria-valuenow={scanProgressPercent(run)}
+                    className="scan-progress"
+                    role="progressbar"
+                  >
+                    <span style={{ width: `${scanProgressPercent(run)}%` }} />
+                  </div>
+                  <div className="ops-log__progress-detail">
+                    <span>
+                      来源：{boundedScanCount(run.completedSources)}/{boundedScanCount(run.totalSources)}
+                    </span>
+                    <span>
+                      关键词：{boundedScanCount(run.completedKeywords)}/{boundedScanCount(run.totalKeywords)}
+                    </span>
+                    {scanCurrentTargetLabel(run) ? (
+                      <span>当前：{scanCurrentTargetLabel(run)}</span>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
 
               {run.errorMessage ? (
                 <p className="ops-log__error" title={run.errorMessage}>

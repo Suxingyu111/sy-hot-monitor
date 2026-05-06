@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/client/App';
+import type { ScanRun } from '../../src/client/api';
 import { EventFeed } from '../../src/client/components/EventFeed';
 import { StatusPanel } from '../../src/client/components/StatusPanel';
 import type { HotEvent, Keyword, SearchArticle, SourceConfig } from '../../src/shared/types';
@@ -89,7 +90,7 @@ function sourcesResponse(items: SourceConfig[]) {
   };
 }
 
-const scanRun = {
+const scanRun: ScanRun = {
   id: 'scan_1',
   status: 'success',
   startedAt: '2026-05-03T00:00:00.000Z',
@@ -97,6 +98,24 @@ const scanRun = {
   eventCount: 3,
   notificationCount: 1,
   errorMessage: '',
+};
+
+const runningScanRun: ScanRun = {
+  ...scanRun,
+  id: 'scan_running',
+  status: 'running',
+  phase: 'collecting',
+  candidateCount: 0,
+  eventCount: 0,
+  notificationCount: 0,
+  totalSources: 12,
+  completedSources: 5,
+  totalKeywords: 45,
+  completedKeywords: 18,
+  totalCollectTasks: 45,
+  completedCollectTasks: 19,
+  currentSourceName: '微博热搜',
+  currentKeyword: 'OpenAI',
 };
 
 const article: SearchArticle = {
@@ -146,7 +165,7 @@ function appFetchMock({
 }: {
   events?: HotEvent[];
   keywords?: Keyword[];
-  scanRuns?: typeof scanRun[];
+  scanRuns?: ScanRun[];
   articles?: SearchArticle[];
   searchedArticles?: SearchArticle[];
   sources?: SourceConfig[];
@@ -238,15 +257,61 @@ describe('StatusPanel', () => {
     expect(screen.getByText('最近来源成功')).toBeInTheDocument();
     expect(screen.getByText('2026-05-04T00:00:00.000Z')).toBeInTheDocument();
   });
+
+  it('renders running scan progress details', () => {
+    render(
+      <StatusPanel
+        activeScanRun={runningScanRun}
+        eventCount={0}
+        onScan={() => undefined}
+        sources={[source]}
+      />,
+    );
+
+    expect(screen.getByText('扫描阶段')).toBeInTheDocument();
+    expect(screen.getByText('采集中')).toBeInTheDocument();
+    expect(screen.getByText('信息源')).toBeInTheDocument();
+    expect(screen.getByText('5 / 12')).toBeInTheDocument();
+    expect(screen.getByText('关键词')).toBeInTheDocument();
+    expect(screen.getByText('18 / 45')).toBeInTheDocument();
+    expect(screen.getByText('采集任务')).toBeInTheDocument();
+    expect(screen.getByText('19 / 45')).toBeInTheDocument();
+    expect(screen.getByText('当前信息源')).toBeInTheDocument();
+    expect(screen.getByText('微博热搜')).toBeInTheDocument();
+    expect(screen.getByText('当前关键词')).toBeInTheDocument();
+    expect(screen.getByText('OpenAI')).toBeInTheDocument();
+  });
 });
 
 describe('App', () => {
+  it('shows global scan progress and disables scan actions while a scan is running', async () => {
+    const fetchMock = appFetchMock({
+      keywords: [keyword],
+      scanRuns: [runningScanRun],
+      sources: [source],
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByText('正在扫描 42%')).toBeInTheDocument();
+    expect(screen.getByText('来源 5/12')).toBeInTheDocument();
+    expect(screen.getByText('关键词 18/45')).toBeInTheDocument();
+    expect(screen.getByText('当前：微博热搜 / OpenAI')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: '全局扫描进度' })).toHaveAttribute(
+      'aria-valuenow',
+      '42',
+    );
+    expect(screen.getAllByRole('button', { name: /扫描中 42%/ })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /扫描中 42%/ })[0]).toBeDisabled();
+  });
+
   it('does not surface keyword loading errors during initial feed load', async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url === '/api/events') return Promise.resolve(eventResponse([]));
       if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
       if (url === '/api/sources') return Promise.resolve(sourcesResponse([]));
-      if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
+      if (url.startsWith('/api/scans')) return Promise.resolve(scanRunsResponse([]));
       if (url === '/api/articles') return Promise.resolve(articlesResponse([]));
       throw new Error(`Unexpected URL: ${url}`);
     });
@@ -264,7 +329,7 @@ describe('App', () => {
       if (url === '/api/events') return eventsRequest.promise;
       if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
       if (url === '/api/sources') return Promise.resolve({ ok: false });
-      if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
+      if (url.startsWith('/api/scans')) return Promise.resolve(scanRunsResponse([]));
       if (url === '/api/articles') return Promise.resolve(articlesResponse([]));
       throw new Error(`Unexpected URL: ${url}`);
     });
@@ -434,7 +499,7 @@ describe('App', () => {
         });
       }
       if (url === '/api/sources') return Promise.resolve(sourcesResponse([disabledSource]));
-      if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
+      if (url.startsWith('/api/scans')) return Promise.resolve(scanRunsResponse([]));
       if (url === '/api/articles') return Promise.resolve(articlesResponse([]));
       throw new Error(`Unexpected URL: ${url}`);
     });
@@ -464,6 +529,9 @@ describe('App', () => {
     const freshEvent: HotEvent = { ...event, id: 'event_fresh', title: '扫描新热点' };
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url === '/api/scans' && init?.method === 'POST') return Promise.resolve({ ok: true });
+      if (url.startsWith('/api/scans?status=running')) {
+        return Promise.resolve(scanRunsResponse([]));
+      }
       if (url === '/api/scans') {
         scanRunRequestCount += 1;
         return Promise.resolve(
@@ -509,7 +577,7 @@ describe('App', () => {
     const scanRequest = deferred<{ ok: true }>();
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url === '/api/scans' && init?.method === 'POST') return scanRequest.promise;
-      if (url === '/api/scans') return Promise.resolve(scanRunsResponse([]));
+      if (url.startsWith('/api/scans')) return Promise.resolve(scanRunsResponse([]));
       if (url === '/api/keywords') return Promise.resolve(keywordResponse([]));
       if (url === '/api/sources') return Promise.resolve(sourcesResponse([]));
       if (url === '/api/articles') return Promise.resolve(articlesResponse([]));

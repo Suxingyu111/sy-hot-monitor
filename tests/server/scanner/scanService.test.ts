@@ -80,6 +80,17 @@ function freshPublishedAt(): string {
   return new Date().toISOString();
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((innerResolve, innerReject) => {
+    resolve = innerResolve;
+    reject = innerReject;
+  });
+
+  return { promise, resolve, reject };
+}
+
 describe('scan service', () => {
   it('collects due sources through registry and updates source health', async () => {
     vi.useFakeTimers();
@@ -279,6 +290,136 @@ describe('scan service', () => {
         source: expect.objectContaining({ id: secondSource.id }),
         keyword: expect.objectContaining({ value: 'DeepSeek' }),
       }));
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
+  it('collects multiple due sources concurrently and records running progress', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-04T00:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const sources = createSourcesRepository(db);
+      const firstSource = sources.create({
+        name: 'Search RSS',
+        type: 'search',
+        platform: 'search_rss',
+        url: 'https://www.bing.com/news/search',
+        authorityLevel: 'trusted',
+        scanIntervalMinutes: 60,
+        enabled: true,
+      });
+      const secondSource = sources.create({
+        name: 'SearXNG',
+        type: 'search',
+        platform: 'searxng',
+        url: 'https://search.example.com/search',
+        authorityLevel: 'trusted',
+        scanIntervalMinutes: 60,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const firstCollection = deferred<{
+        items: [];
+        nextCursor: Record<string, unknown>;
+      }>();
+      const secondCollection = deferred<{
+        items: [];
+        nextCursor: Record<string, unknown>;
+      }>();
+      const collectorRegistry = {
+        collect: vi.fn(({ source }: SourceCollectInput) => {
+          if (source.id === firstSource.id) {
+            return firstCollection.promise;
+          }
+
+          if (source.id === secondSource.id) {
+            return secondCollection.promise;
+          }
+
+          throw new Error(`Unexpected source ${source.id}`);
+        }),
+      };
+      const analyzer = { analyze: vi.fn() };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const runPromise = service.runOnce();
+      let assertionError: unknown;
+
+      try {
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(collectorRegistry.collect).toHaveBeenCalledTimes(2);
+        expect(
+          db.prepare(
+            `SELECT
+              status,
+              phase,
+              total_sources,
+              completed_sources,
+              total_keywords,
+              completed_keywords,
+              total_collect_tasks,
+              completed_collect_tasks
+            FROM scan_runs`,
+          ).get(),
+        ).toMatchObject({
+          status: 'running',
+          phase: 'collecting',
+          total_sources: 2,
+          completed_sources: 0,
+          total_keywords: 2,
+          completed_keywords: 0,
+          total_collect_tasks: 2,
+          completed_collect_tasks: 0,
+        });
+
+        firstCollection.resolve({ items: [], nextCursor: { first: true } });
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(
+          db.prepare(
+            `SELECT
+              completed_sources,
+              completed_keywords,
+              completed_collect_tasks
+            FROM scan_runs`,
+          ).get(),
+        ).toMatchObject({
+          completed_sources: 1,
+          completed_keywords: 1,
+          completed_collect_tasks: 1,
+        });
+      } catch (error) {
+        assertionError = error;
+      } finally {
+        firstCollection.resolve({ items: [], nextCursor: { first: true } });
+        secondCollection.resolve({ items: [], nextCursor: { second: true } });
+      }
+
+      const result = await runPromise;
+      if (assertionError) {
+        throw assertionError;
+      }
+
+      expect(result.status).toBe('success');
+      expect(result.phase).toBe('finished');
+      expect(result.completedSources).toBe(2);
+      expect(result.completedKeywords).toBe(2);
+      expect(result.completedCollectTasks).toBe(2);
     } finally {
       vi.useRealTimers();
       db.close();
