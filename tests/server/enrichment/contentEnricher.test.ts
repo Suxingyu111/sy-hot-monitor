@@ -216,7 +216,10 @@ describe('content enricher', () => {
       candidate({
         rawJson: {
           collector: 'test',
-          untouched: true,
+          enrichment: {
+            previous: 'keep',
+            author: 'old',
+          },
         },
       }),
     );
@@ -231,8 +234,8 @@ describe('content enricher', () => {
       publishedAt: '2026-05-06T08:20:00.000Z',
       rawJson: {
         collector: 'test',
-        untouched: true,
         enrichment: {
+          previous: 'keep',
           canonicalUrl: 'https://publisher.example.com/story',
           author: 'Publisher Author',
           siteName: 'Publisher Site',
@@ -241,6 +244,26 @@ describe('content enricher', () => {
       },
     });
     expect(result.enrichment.publishedAtSource).toBe('meta.published_time');
+  });
+
+  it('returns fetch_timeout when reading the response body does not finish before timeout', async () => {
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://publisher.example.com/slow',
+      text: () => new Promise<string>(() => undefined),
+    } as Response));
+    const enricher = createHttpContentEnricher({ fetchImpl, timeoutMs: 1 });
+
+    const resultPromise = enricher.enrich(candidate());
+    const status = await Promise.race([
+      resultPromise.then((result) => result.enrichment.status),
+      new Promise((resolve) => {
+        setTimeout(() => resolve('still_pending'), 25);
+      }),
+    ]);
+
+    expect(status).toBe('fetch_timeout');
   });
 
   it('returns fetch_timeout when the request aborts on timeout', async () => {
@@ -261,6 +284,32 @@ describe('content enricher', () => {
     await expect(resultPromise).resolves.toMatchObject({
       enrichment: {
         status: 'fetch_timeout',
+      },
+    });
+  });
+
+  it('returns blocked for HTTP 401 and 403 responses', async () => {
+    for (const status of [401, 403]) {
+      const fetchImpl = vi.fn(async () => new Response('', { status }));
+      const enricher = createHttpContentEnricher({ fetchImpl });
+
+      await expect(enricher.enrich(candidate())).resolves.toMatchObject({
+        enrichment: {
+          status: 'blocked',
+          errorMessage: `HTTP ${status}`,
+        },
+      });
+    }
+  });
+
+  it('returns fetch_failed for HTTP 500 responses', async () => {
+    const fetchImpl = vi.fn(async () => new Response('', { status: 500 }));
+    const enricher = createHttpContentEnricher({ fetchImpl });
+
+    await expect(enricher.enrich(candidate())).resolves.toMatchObject({
+      enrichment: {
+        status: 'fetch_failed',
+        errorMessage: 'HTTP 500',
       },
     });
   });

@@ -324,25 +324,69 @@ export function extractArticleEnrichment(
   };
 }
 
-async function fetchWithTimeout(
+function abortError(): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException('Aborted', 'AbortError');
+  }
+
+  const error = new Error('Aborted');
+  error.name = 'AbortError';
+  return error;
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException
+    ? error.name === 'AbortError'
+    : error instanceof Error && error.name === 'AbortError';
+}
+
+async function withTimeout<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const controller = new AbortController();
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    const timeout = setTimeout(() => {
+      controller.abort();
+      reject(abortError());
+    }, timeoutMs);
+
+    controller.signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timeout);
+      },
+      { once: true },
+    );
+  });
+
+  try {
+    return await Promise.race([operation(controller.signal), timeoutPromise]);
+  } finally {
+    controller.abort();
+  }
+}
+
+async function fetchHtmlWithTimeout(
   fetchImpl: typeof fetch,
   url: string,
   timeoutMs: number,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    return await fetchImpl(url, {
+): Promise<{ response: Response; html?: string }> {
+  return withTimeout(async (signal) => {
+    const response = await fetchImpl(url, {
       headers: {
         Accept: 'text/html,application/xhtml+xml',
         'User-Agent': 'sy-hot-monitor/0.1 enrichment bot',
       },
-      signal: controller.signal,
+      signal,
     });
-  } finally {
-    clearTimeout(timeout);
-  }
+
+    if (!response.ok) {
+      return { response };
+    }
+
+    return { response, html: await response.text() };
+  }, timeoutMs);
 }
 
 function failureEnrichment(
@@ -357,10 +401,26 @@ function failureEnrichment(
   };
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function definedRecord(
+  value: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(value).filter((entry) => entry[1] !== undefined),
+  );
+}
+
 function candidateWithEnrichment(
   candidate: RawCandidate,
   enrichment: Omit<UpsertRawItemEnrichmentInput, 'rawItemId'>,
 ): RawCandidate {
+  const existingEnrichment = isPlainRecord(candidate.rawJson.enrichment)
+    ? candidate.rawJson.enrichment
+    : {};
+
   return {
     ...candidate,
     title: enrichment.extractedTitle ?? candidate.title,
@@ -369,10 +429,13 @@ function candidateWithEnrichment(
     rawJson: {
       ...candidate.rawJson,
       enrichment: {
-        canonicalUrl: enrichment.canonicalUrl,
-        author: enrichment.author,
-        siteName: enrichment.siteName,
-        status: enrichment.status,
+        ...existingEnrichment,
+        ...definedRecord({
+          canonicalUrl: enrichment.canonicalUrl,
+          author: enrichment.author,
+          siteName: enrichment.siteName,
+          status: enrichment.status,
+        }),
       },
     },
   };
@@ -393,7 +456,11 @@ export function createHttpContentEnricher(
       }
 
       try {
-        const response = await fetchWithTimeout(fetchImpl, candidate.url, timeoutMs);
+        const { response, html } = await fetchHtmlWithTimeout(
+          fetchImpl,
+          candidate.url,
+          timeoutMs,
+        );
 
         if (!response.ok) {
           const status =
@@ -404,19 +471,14 @@ export function createHttpContentEnricher(
           return { candidate: candidateWithEnrichment(candidate, enrichment), enrichment };
         }
 
-        const html = await response.text();
         const enrichment = extractArticleEnrichment(
-          html,
+          html ?? '',
           response.url || candidate.url,
           maxCharacters,
         );
         return { candidate: candidateWithEnrichment(candidate, enrichment), enrichment };
       } catch (error) {
-        const isAbortError =
-          error instanceof DOMException
-            ? error.name === 'AbortError'
-            : error instanceof Error && error.name === 'AbortError';
-        const enrichment = isAbortError
+        const enrichment = isAbortError(error)
           ? failureEnrichment('fetch_timeout')
           : failureEnrichment(
               'fetch_failed',
