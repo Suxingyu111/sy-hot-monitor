@@ -14,6 +14,7 @@ import {
 } from '../../../src/server/storage/eventsRepository';
 import { createKeywordsRepository } from '../../../src/server/storage/keywordsRepository';
 import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRepository';
+import { createRawItemEnrichmentsRepository } from '../../../src/server/storage/rawItemEnrichmentsRepository';
 import { createSourcesRepository } from '../../../src/server/storage/sourcesRepository';
 import { createTopicsRepository } from '../../../src/server/storage/topicsRepository';
 
@@ -543,6 +544,113 @@ describe('scan service', () => {
       expect(
         db.prepare('SELECT freshness_status FROM raw_items').get(),
       ).toEqual({ freshness_status: 'late' });
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
+  it('enriches collected candidates before saving and stores enrichment summaries', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-06T10:00:00.000Z'));
+
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createDueSearchSource(db);
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectedCandidate = {
+        sourceType: 'search' as const,
+        platform: 'search_rss' as const,
+        authorityLevel: 'trusted' as const,
+        url: 'https://example.com/openai-enriched',
+        title: 'Collector title',
+        content: 'Collector summary',
+        publishedAt: '2026-05-06T09:50:00.000Z',
+        collectedAt: '2026-05-06T10:00:00.000Z',
+        score: 0.8,
+        rawJson: {},
+      };
+      const enrichedCandidate = {
+        ...collectedCandidate,
+        title: 'Enriched title',
+        content: 'Full enriched article text',
+        publishedAt: '2026-05-06T09:45:00.000Z',
+      };
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({
+          items: [collectedCandidate],
+          nextCursor: {},
+        }),
+      };
+      const contentEnricher = {
+        enrich: vi.fn().mockResolvedValue({
+          candidate: enrichedCandidate,
+          enrichment: {
+            canonicalUrl: 'https://example.com/openai-enriched',
+            resolvedUrl: 'https://example.com/openai-enriched?utm=removed',
+            extractedTitle: 'Enriched title',
+            excerpt: 'Full enriched article text',
+            fullText: 'Full enriched article text',
+            author: 'Example Author',
+            siteName: 'Example News',
+            publishedAt: '2026-05-06T09:45:00.000Z',
+            publishedAtSource: 'meta',
+            status: 'success' as const,
+            fetchedAt: '2026-05-06T10:00:00.000Z',
+            contentFingerprint: 'fingerprint-enriched',
+          },
+        }),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'medium',
+          heatScore: 60,
+          spoofRisk: 'low',
+          shouldNotify: false,
+          notificationLevel: 'digest',
+          summary: 'OpenAI enriched digest.',
+          evidence: ['enriched article'],
+        }),
+      };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({
+        db,
+        collectorRegistry,
+        analyzer,
+        notifier,
+        contentEnricher,
+      });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(contentEnricher.enrich).toHaveBeenCalledWith(expect.objectContaining({
+        title: 'Collector title',
+        content: 'Collector summary',
+        publishedAt: '2026-05-06T09:50:00.000Z',
+      }));
+      const [savedCandidate] = createRawItemsRepository(db).list();
+      expect(savedCandidate).toMatchObject({
+        title: 'Enriched title',
+        summary: 'Full enriched article text',
+        publishedAt: '2026-05-06T09:45:00.000Z',
+      });
+      const summaries = createRawItemEnrichmentsRepository(db).findSummaryByRawItemIds([
+        savedCandidate?.id ?? '',
+      ]);
+      expect(summaries.get(savedCandidate?.id ?? '')).toMatchObject({
+        author: 'Example Author',
+        status: 'success',
+      });
     } finally {
       vi.useRealTimers();
       db.close();

@@ -4,6 +4,7 @@ import type {
   AnalysisInput,
   AnalysisResult,
 } from '../analysis/openRouterAnalyzer.js';
+import type { ContentEnricher } from '../enrichment/contentEnricher.js';
 import type {
   Keyword,
   NotificationLevel,
@@ -34,6 +35,7 @@ import {
   createScanRunsRepository,
   type ScanRunRecord,
 } from '../storage/scanRunsRepository.js';
+import { createRawItemEnrichmentsRepository } from '../storage/rawItemEnrichmentsRepository.js';
 import { createSourcesRepository } from '../storage/sourcesRepository.js';
 
 export interface AnalyzerLike {
@@ -58,6 +60,7 @@ export interface ScanServiceDependencies {
   collectorRegistry: CollectorRegistryLike;
   analyzer: AnalyzerLike;
   notifier: NotifierLike;
+  contentEnricher?: ContentEnricher;
 }
 
 const baseAnalyzedGroupsPerScan = 15;
@@ -77,6 +80,28 @@ interface SourceCollectionResult {
   savedCandidates: RawCandidate[];
   analysisCandidates: RawCandidate[];
 }
+
+type CandidateEnrichment =
+  Awaited<ReturnType<ContentEnricher['enrich']>>['enrichment'];
+
+interface EnrichedCandidates {
+  candidates: RawCandidate[];
+  enrichmentByUrl: Map<string, CandidateEnrichment>;
+}
+
+const noopContentEnricher: ContentEnricher = {
+  async enrich(candidate) {
+    return {
+      candidate,
+      enrichment: {
+        status: 'skipped',
+        errorMessage: '未配置原文补采器',
+        fetchedAt: new Date().toISOString(),
+        metadataJson: {},
+      },
+    };
+  },
+};
 
 async function runConcurrently<T>(
   items: T[],
@@ -452,6 +477,29 @@ function candidateWithSourceAndKeyword(
   };
 }
 
+async function enrichCandidates(
+  candidates: RawCandidate[],
+  contentEnricher: ContentEnricher,
+): Promise<EnrichedCandidates> {
+  const results = await Promise.all(
+    candidates.map(async (candidate) => ({
+      originalUrl: candidate.url,
+      result: await contentEnricher.enrich(candidate),
+    })),
+  );
+  const enrichmentByUrl = new Map<string, CandidateEnrichment>();
+
+  for (const { originalUrl, result } of results) {
+    enrichmentByUrl.set(originalUrl, result.enrichment);
+    enrichmentByUrl.set(result.candidate.url, result.enrichment);
+  }
+
+  return {
+    candidates: results.map(({ result }) => result.candidate),
+    enrichmentByUrl,
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -574,13 +622,16 @@ export function createScanService({
   collectorRegistry,
   analyzer,
   notifier,
+  contentEnricher,
 }: ScanServiceDependencies) {
   const keywords = createKeywordsRepository(db);
   const rawItems = createRawItemsRepository(db);
+  const rawItemEnrichments = createRawItemEnrichmentsRepository(db);
   const candidateGroups = createCandidateGroupsRepository(db);
   const events = createEventsRepository(db);
   const scanRuns = createScanRunsRepository(db);
   const sources = createSourcesRepository(db);
+  const enricher = contentEnricher ?? noopContentEnricher;
 
   return {
     async runOnce(options: ScanRunOptions = {}): Promise<ScanRunRecord> {
@@ -688,14 +739,29 @@ export function createScanService({
                 }
               }
 
-              const savedSourceCandidates = sourceCandidates.length > 0
+              const {
+                candidates: enrichedSourceCandidates,
+                enrichmentByUrl,
+              } = sourceCandidates.length > 0
+                ? await enrichCandidates(sourceCandidates, enricher)
+                : { candidates: [], enrichmentByUrl: new Map<string, CandidateEnrichment>() };
+              const savedSourceCandidates = enrichedSourceCandidates.length > 0
                 ? rawItems.saveMany(
-                    sourceCandidates
+                    enrichedSourceCandidates
                       .map((candidate) => candidateWithFreshness(candidate, now))
                       .filter((candidate): candidate is RawCandidate => Boolean(candidate))
                       .filter(shouldStoreCandidate),
                   )
                 : [];
+              for (const savedCandidate of savedSourceCandidates) {
+                const enrichment = enrichmentByUrl.get(savedCandidate.url);
+                if (savedCandidate.id && enrichment) {
+                  rawItemEnrichments.upsert({
+                    rawItemId: savedCandidate.id,
+                    ...enrichment,
+                  });
+                }
+              }
               collectionResults.push({
                 savedCandidates: savedSourceCandidates,
                 analysisCandidates: savedSourceCandidates

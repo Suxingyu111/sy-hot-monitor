@@ -10,6 +10,7 @@ import { createBilibiliCollector } from './collector/bilibiliCollector.js';
 import { createConfiguredXCollector } from './collector/xCollector.js';
 import { createCollectorRegistry } from './collector/collectorRegistry.js';
 import { createDuckDuckGoLiteCollector } from './collector/duckDuckGoLiteCollector.js';
+import { createHttpContentEnricher } from './enrichment/contentEnricher.js';
 import { createHackerNewsCollector } from './collector/hackerNewsCollector.js';
 import { createRssCollector } from './collector/rssCollector.js';
 import { createSearchRssCollector } from './collector/searchRssCollector.js';
@@ -173,7 +174,14 @@ const notifier = createEmailNotifier({
   translator: emailTranslator,
   contentFetcher: createHttpArticleContentFetcher(),
 });
-const scanService = createScanService({ db, collectorRegistry, analyzer, notifier });
+const contentEnricher = createHttpContentEnricher();
+const scanService = createScanService({
+  db,
+  collectorRegistry,
+  analyzer,
+  notifier,
+  contentEnricher,
+});
 const runScan = createSerializedRunScan((options?: ScanRunOptions) =>
   scanService.runOnce(options),
 );
