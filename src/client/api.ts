@@ -525,6 +525,7 @@ function isHotEvent(data: unknown): data is HotEvent {
     typeof data.firstSeenAt === 'string' &&
     typeof data.lastSeenAt === 'string' &&
     isJsonObject(data.analysisJson) &&
+    (data.actionState === undefined || isUserActionState(data.actionState)) &&
     Array.isArray(data.evidence) &&
     data.evidence.every(isEventEvidence)
   );

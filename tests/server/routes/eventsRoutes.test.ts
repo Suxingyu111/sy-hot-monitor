@@ -410,6 +410,118 @@ describe('events routes', () => {
     }
   });
 
+  it('returns event-level action state in event list and detail responses', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const app = createApp({ db });
+      const event = createEventsRepository(db).createEvent(createEventInput());
+      createUserActionsRepository(db).setAction({
+        targetType: 'event',
+        targetId: event.id,
+        action: 'saved',
+        enabled: true,
+      });
+
+      const listResponse = await request(app).get('/api/events');
+      const detailResponse = await request(app).get(`/api/events/${event.id}`);
+
+      expect(listResponse.status).toBe(200);
+      expect(listResponse.body.items[0]).toMatchObject({
+        id: event.id,
+        actionState: { read: false, saved: true, ignored: false },
+      });
+      expect(detailResponse.status).toBe(200);
+      expect(detailResponse.body).toMatchObject({
+        id: event.id,
+        actionState: { read: false, saved: true, ignored: false },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('hides ignored events from list responses but keeps detail action state visible', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const app = createApp({ db });
+      const events = createEventsRepository(db);
+      const visibleEvent = events.createEvent(createEventInput({ title: '可见事件' }));
+      const ignoredEvent = events.createEvent(createEventInput({ title: '已忽略事件' }));
+      createUserActionsRepository(db).setAction({
+        targetType: 'event',
+        targetId: ignoredEvent.id,
+        action: 'ignored',
+        enabled: true,
+      });
+
+      const listResponse = await request(app).get('/api/events');
+      const detailResponse = await request(app).get(`/api/events/${ignoredEvent.id}`);
+
+      expect(listResponse.status).toBe(200);
+      expect(listResponse.body.items.map((item: { id: string }) => item.id)).toEqual([
+        visibleEvent.id,
+      ]);
+      expect(detailResponse.status).toBe(200);
+      expect(detailResponse.body).toMatchObject({
+        id: ignoredEvent.id,
+        actionState: { read: false, saved: false, ignored: true },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('filters ignored events before applying list limits', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const app = createApp({ db });
+      const events = createEventsRepository(db);
+      const visibleEvent = events.createEvent(createEventInput({ title: '次新可见事件' }));
+      const ignoredEvent = events.createEvent(createEventInput({ title: '最新已忽略事件' }));
+      db.prepare(
+        `UPDATE events
+        SET first_seen_at = @firstSeenAt,
+          last_seen_at = @firstSeenAt
+        WHERE id = @id`,
+      ).run({
+        id: visibleEvent.id,
+        firstSeenAt: '2026-05-03T08:00:00.000Z',
+      });
+      db.prepare(
+        `UPDATE events
+        SET first_seen_at = @firstSeenAt,
+          last_seen_at = @firstSeenAt
+        WHERE id = @id`,
+      ).run({
+        id: ignoredEvent.id,
+        firstSeenAt: '2026-05-03T09:00:00.000Z',
+      });
+      createUserActionsRepository(db).setAction({
+        targetType: 'event',
+        targetId: ignoredEvent.id,
+        action: 'ignored',
+        enabled: true,
+      });
+
+      const response = await request(app).get('/api/events').query({ limit: '1' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.items).toHaveLength(1);
+      expect(response.body.items[0]).toMatchObject({
+        id: visibleEvent.id,
+        title: '次新可见事件',
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it('batch loads enriched evidence metadata for multiple listed events', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);
@@ -514,9 +626,11 @@ describe('events routes', () => {
       ).toHaveLength(1);
       expect(
         prepareSpy.mock.calls.filter(([sql]) =>
-          typeof sql === 'string' && sql.includes('FROM item_user_actions'),
+          typeof sql === 'string' &&
+            sql.includes('FROM item_user_actions') &&
+            sql.includes('SELECT\n          target_id,\n          action'),
         ),
-      ).toHaveLength(1);
+      ).toHaveLength(2);
     } finally {
       db.close();
     }

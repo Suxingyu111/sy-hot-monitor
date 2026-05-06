@@ -100,6 +100,7 @@ const event = {
   firstSeenAt: '2026-05-03T00:00:00.000Z',
   lastSeenAt: '2026-05-03T00:00:00.000Z',
   analysisJson: {},
+  actionState: { read: false, saved: true, ignored: false },
   evidence: [
     {
       id: 'evidence_1',
@@ -258,6 +259,23 @@ describe('client api', () => {
               ...event.evidence[0],
               actionState: { read: true, saved: 'yes', ignored: false },
             }],
+          }],
+        }),
+      }),
+    );
+
+    await expect(fetchEvents()).rejects.toThrow('热点列表加载失败');
+  });
+
+  it('rejects event responses with malformed event action state', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          items: [{
+            ...event,
+            actionState: { read: true, saved: false, ignored: 'no' },
           }],
         }),
       }),

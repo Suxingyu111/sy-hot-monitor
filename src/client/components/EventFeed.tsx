@@ -18,7 +18,6 @@ import type {
   Keyword,
   SourcePlatformGroup,
   UserActionKind,
-  UserActionState,
 } from '../../shared/types';
 import {
   filterableSourcePlatformGroupDefinitions,
@@ -46,7 +45,6 @@ interface EventFeedProps {
 }
 
 type EventSort = NonNullable<EventQueryOptions['sort']>;
-type EventWithActionState = HotEvent & { actionState?: UserActionState };
 
 const eventSortOptions: SignalSelectOption[] = [
   { value: 'newest', label: '最新发现', tone: 'cyan', hint: '按首次捕获时间' },
@@ -127,10 +125,6 @@ function evidencePlatformCount(event: HotEvent): number {
   return eventPlatformGroups(event).length;
 }
 
-function eventActionState(event: HotEvent): UserActionState | undefined {
-  return (event as EventWithActionState).actionState;
-}
-
 function getRiskLabel(risk: HotEvent['spoofRisk']) {
   if (risk === 'high') return '高风险';
   if (risk === 'medium') return '需核验';
@@ -206,13 +200,17 @@ export function EventFeed({
   async function handleSetAction(event: HotEvent, action: UserActionKind) {
     if (!onSetAction) return;
 
-    const enabled = !(eventActionState(event)?.[action] ?? false);
-    await onSetAction({
-      targetType: 'event',
-      targetId: event.id,
-      action,
-      enabled,
-    });
+    try {
+      const enabled = !(event.actionState?.[action] ?? false);
+      await onSetAction({
+        targetType: 'event',
+        targetId: event.id,
+        action,
+        enabled,
+      });
+    } catch {
+      // App-level handlers surface errors themselves; this keeps standalone usage quiet.
+    }
   }
 
   const filterControls = (
@@ -325,7 +323,7 @@ export function EventFeed({
           0,
           allReasonsExpanded ? visibleEvidence.length : 3,
         );
-        const actionState = eventActionState(event);
+        const actionState = event.actionState;
 
         return (
           <CardSpotlight

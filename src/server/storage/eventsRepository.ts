@@ -11,6 +11,7 @@ import type {
   SpoofRisk,
   FreshnessStatus,
   PublishedAtPrecision,
+  UserActionState,
 } from '../../shared/types.js';
 import { createId, nowIso, type AppDatabase } from './database.js';
 import { createRawItemEnrichmentsRepository } from './rawItemEnrichmentsRepository.js';
@@ -159,7 +160,11 @@ function mapEvidence(row: EventEvidenceRow): EventEvidence {
   };
 }
 
-function mapEvent(row: EventRow, evidence: EventEvidence[]): HotEvent {
+function mapEvent(
+  row: EventRow,
+  evidence: EventEvidence[],
+  actionState: UserActionState | undefined,
+): HotEvent {
   return {
     id: row.id,
     topicId: row.topic_id ?? undefined,
@@ -174,6 +179,7 @@ function mapEvent(row: EventRow, evidence: EventEvidence[]): HotEvent {
     firstSeenAt: row.first_seen_at,
     lastSeenAt: row.last_seen_at,
     analysisJson: JSON.parse(row.analysis_json) as Record<string, unknown>,
+    actionState,
     evidence,
   };
 }
@@ -359,6 +365,7 @@ export function createEventsRepository(db: AppDatabase) {
       eventIds.map((eventId) => [eventId, []]),
     );
     const evidence = attachEvidenceDetails(loadEvidenceRowsForEventIds(eventIds));
+    const actionByEventId = userActions.statesForTargets('event', eventIds);
 
     for (const item of evidence) {
       const group = evidenceByEventId.get(item.eventId);
@@ -367,7 +374,11 @@ export function createEventsRepository(db: AppDatabase) {
       }
     }
 
-    return rows.map((row) => mapEvent(row, evidenceByEventId.get(row.id) ?? []));
+    return rows.map((row) => mapEvent(
+      row,
+      evidenceByEventId.get(row.id) ?? [],
+      actionByEventId.get(row.id),
+    ));
   }
 
   function getById(id: string): HotEvent | undefined {
@@ -492,6 +503,13 @@ export function createEventsRepository(db: AppDatabase) {
     list(options: EventListOptions): HotEvent[] {
       const where: string[] = [];
       const params: Record<string, unknown> = { limit: options.limit };
+
+      where.push(`NOT EXISTS (
+        SELECT 1 FROM item_user_actions
+        WHERE item_user_actions.target_type = 'event'
+          AND item_user_actions.target_id = events.id
+          AND item_user_actions.action = 'ignored'
+      )`);
 
       if (options.query) {
         params.query = `%${escapeLikeTerm(options.query)}%`;

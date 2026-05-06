@@ -430,6 +430,52 @@ describe('EventFeed', () => {
       enabled: true,
     });
   });
+
+  it('uses event action state to render active action buttons and disable active actions', () => {
+    const onSetAction = vi.fn();
+
+    render(
+      <EventFeed
+        events={[{
+          ...event,
+          actionState: { read: true, saved: true, ignored: false },
+        }]}
+        loading={false}
+        onSetAction={onSetAction}
+      />,
+    );
+
+    const readButton = screen.getByRole('button', { name: /标记已读热点/ });
+    const savedButton = screen.getByRole('button', { name: /收藏热点/ });
+
+    expect(readButton).toHaveAttribute('aria-pressed', 'true');
+    expect(savedButton).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(readButton);
+
+    expect(onSetAction).toHaveBeenCalledWith({
+      targetType: 'event',
+      targetId: 'event_1',
+      action: 'read',
+      enabled: false,
+    });
+  });
+
+  it('handles rejected event action callbacks without surfacing unhandled rejections', async () => {
+    const onSetAction = vi.fn().mockRejectedValue(new Error('action failed'));
+
+    render(
+      <EventFeed
+        events={[event]}
+        loading={false}
+        onSetAction={onSetAction}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /标记已读热点/ }));
+
+    await waitFor(() => expect(onSetAction).toHaveBeenCalled());
+  });
 });
 
 describe('ArticlesPanel', () => {

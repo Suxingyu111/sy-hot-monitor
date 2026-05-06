@@ -149,6 +149,7 @@ export interface HotEvent {
   firstSeenAt: string;
   lastSeenAt: string;
   analysisJson: Record<string, unknown>;
+  actionState?: UserActionState;
   evidence: EventEvidence[];
 }
 
