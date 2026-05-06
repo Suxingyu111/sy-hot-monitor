@@ -308,8 +308,8 @@ describe('ArticlesPanel', () => {
               author: 'Example Author',
               siteName: 'Example Site',
               fullTextPreview: 'Full text preview for this article.',
-              status: 'success',
-              missingReasons: [],
+              status: 'skipped',
+              missingReasons: ['skipped'],
             },
             actionState: { read: false, saved: false, ignored: false },
           },
@@ -326,12 +326,13 @@ describe('ArticlesPanel', () => {
 
     expect(screen.getByText('Example Author')).toBeInTheDocument();
     expect(screen.getByText('Full text preview for this article.')).toBeInTheDocument();
+    expect(screen.getByText('已有足够数据，本次跳过补采')).toBeInTheDocument();
   });
 
-  it('calls article action callback for saved and ignored actions', () => {
+  it('calls article action callback for read, saved and ignored actions', () => {
     const onSetAction = vi.fn();
 
-    render(
+    const { rerender } = render(
       <ArticlesPanel
         articles={[
           {
@@ -345,9 +346,16 @@ describe('ArticlesPanel', () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /标记已读文章/ }));
     fireEvent.click(screen.getByRole('button', { name: /收藏文章/ }));
     fireEvent.click(screen.getByRole('button', { name: /忽略文章/ }));
 
+    expect(onSetAction).toHaveBeenCalledWith({
+      targetType: 'raw_item',
+      targetId: 'raw_1',
+      action: 'read',
+      enabled: true,
+    });
     expect(onSetAction).toHaveBeenCalledWith({
       targetType: 'raw_item',
       targetId: 'raw_1',
@@ -359,6 +367,30 @@ describe('ArticlesPanel', () => {
       targetId: 'raw_1',
       action: 'ignored',
       enabled: true,
+    });
+
+    onSetAction.mockClear();
+    rerender(
+      <ArticlesPanel
+        articles={[
+          {
+            ...article,
+            actionState: { read: true, saved: false, ignored: false },
+          },
+        ]}
+        onSearch={vi.fn()}
+        onSetAction={onSetAction}
+        query=""
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /标记已读文章/ }));
+
+    expect(onSetAction).toHaveBeenCalledWith({
+      targetType: 'raw_item',
+      targetId: 'raw_1',
+      action: 'read',
+      enabled: false,
     });
   });
 

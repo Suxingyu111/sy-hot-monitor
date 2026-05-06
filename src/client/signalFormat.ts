@@ -26,7 +26,7 @@ const missingReasonLabels = new Map<string, string>([
   ['metadata_missing', '页面未暴露发布时间或作者'],
   ['extract_failed', '正文提取失败'],
   ['blocked', '平台拦截或需要登录'],
-  ['skipped', '已跳过补采'],
+  ['skipped', '已有足够数据，本次跳过补采'],
 ]);
 
 export function compactNumber(value: number): string {
