@@ -38,6 +38,7 @@ export function createItemActionsRoutes(db: AppDatabase) {
     if (
       !isTargetType(targetType) ||
       !isAction(action) ||
+      targetId.trim().length === 0 ||
       typeof enabled !== 'boolean'
     ) {
       validationError(res);

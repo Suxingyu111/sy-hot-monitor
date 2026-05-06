@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../../src/server/app';
 import {
   createDatabase,
@@ -405,6 +405,118 @@ describe('events routes', () => {
       expect(
         detailResponse.body.evidence[0].engagementSummary.metrics,
       ).not.toHaveProperty('nested');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('batch loads enriched evidence metadata for multiple listed events', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItems = createRawItemsRepository(db);
+      const firstRawItem = rawItems.saveMany([
+        rawCandidate({
+          title: 'First raw item',
+          url: 'https://example.com/first-raw-item',
+        }),
+      ])[0];
+      const secondRawItem = rawItems.saveMany([
+        rawCandidate({
+          title: 'Second raw item',
+          url: 'https://example.com/second-raw-item',
+        }),
+      ])[0];
+      createRawItemEnrichmentsRepository(db).upsert({
+        rawItemId: firstRawItem.id as string,
+        siteName: 'First Site',
+        fullText: 'First evidence preview',
+        status: 'success',
+      });
+      createRawItemEnrichmentsRepository(db).upsert({
+        rawItemId: secondRawItem.id as string,
+        siteName: 'Second Site',
+        fullText: 'Second evidence preview',
+        status: 'success',
+      });
+      createUserActionsRepository(db).setAction({
+        targetType: 'raw_item',
+        targetId: firstRawItem.id as string,
+        action: 'saved',
+        enabled: true,
+      });
+      createUserActionsRepository(db).setAction({
+        targetType: 'raw_item',
+        targetId: secondRawItem.id as string,
+        action: 'read',
+        enabled: true,
+      });
+
+      createEventsRepository(db).createEvent(
+        createEventInput({
+          title: 'First event',
+          evidence: [{
+            rawItemId: firstRawItem.id,
+            url: firstRawItem.url,
+            title: firstRawItem.title,
+            reason: 'First evidence',
+          }],
+        }),
+      );
+      createEventsRepository(db).createEvent(
+        createEventInput({
+          title: 'Second event',
+          evidence: [{
+            rawItemId: secondRawItem.id,
+            url: secondRawItem.url,
+            title: secondRawItem.title,
+            reason: 'Second evidence',
+          }],
+        }),
+      );
+
+      const app = createApp({ db });
+      const prepareSpy = vi.spyOn(db, 'prepare');
+
+      const response = await request(app).get('/api/events').query({ limit: '2' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.items).toHaveLength(2);
+      expect(response.body.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            title: 'First event',
+            evidence: [expect.objectContaining({
+              enrichment: expect.objectContaining({
+                siteName: 'First Site',
+                fullTextPreview: 'First evidence preview',
+              }),
+              actionState: { read: false, saved: true, ignored: false },
+            })],
+          }),
+          expect.objectContaining({
+            title: 'Second event',
+            evidence: [expect.objectContaining({
+              enrichment: expect.objectContaining({
+                siteName: 'Second Site',
+                fullTextPreview: 'Second evidence preview',
+              }),
+              actionState: { read: true, saved: false, ignored: false },
+            })],
+          }),
+        ]),
+      );
+      expect(
+        prepareSpy.mock.calls.filter(([sql]) =>
+          typeof sql === 'string' && sql.includes('FROM raw_item_enrichments'),
+        ),
+      ).toHaveLength(1);
+      expect(
+        prepareSpy.mock.calls.filter(([sql]) =>
+          typeof sql === 'string' && sql.includes('FROM item_user_actions'),
+        ),
+      ).toHaveLength(1);
     } finally {
       db.close();
     }

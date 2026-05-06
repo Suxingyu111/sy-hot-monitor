@@ -61,6 +61,7 @@ describe('item action routes', () => {
   it.each([
     ['/api/item-actions/comment/raw_1/saved', { enabled: true }],
     ['/api/item-actions/raw_item/raw_1/pinned', { enabled: true }],
+    ['/api/item-actions/raw_item/%20%20/saved', { enabled: true }],
     ['/api/item-actions/raw_item/raw_1/saved', { enabled: 'true' }],
     ['/api/item-actions/raw_item/raw_1/saved', {}],
     ['/api/item-actions/raw_item/raw_1/saved', undefined],

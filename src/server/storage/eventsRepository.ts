@@ -201,6 +201,20 @@ function addInFilter(
   where.push(`${expression} IN (${placeholders.join(', ')})`);
 }
 
+function addIdFilter(
+  params: Record<string, unknown>,
+  ids: readonly string[],
+  prefix: string,
+): string {
+  return ids
+    .map((id, index) => {
+      const key = `${prefix}${index}`;
+      params[key] = id;
+      return `@${key}`;
+    })
+    .join(', ');
+}
+
 function sourceGroupFilterExpression(group: SourcePlatformGroup): string {
   if (group === 'x-twitter') return "raw_items.platform = 'x'";
   if (group === 'google') {
@@ -291,31 +305,15 @@ export function createEventsRepository(db: AppDatabase) {
   const enrichments = createRawItemEnrichmentsRepository(db);
   const userActions = createUserActionsRepository(db);
 
-  function attachEvidenceDetails(evidenceRows: EventEvidenceRow[]): EventEvidence[] {
-    const evidence = evidenceRows.map(mapEvidence);
-    const rawItemIds = evidence
-      .map((item) => item.rawItemId)
-      .filter((id): id is string => Boolean(id));
-    const enrichmentById = enrichments.findSummaryByRawItemIds(rawItemIds);
-    const actionById = userActions.statesForTargets('raw_item', rawItemIds);
-
-    return evidence.map((item) => ({
-      ...item,
-      enrichment: item.rawItemId ? enrichmentById.get(item.rawItemId) : undefined,
-      actionState: item.rawItemId ? actionById.get(item.rawItemId) : undefined,
-    }));
-  }
-
-  function getById(id: string): HotEvent | undefined {
-    const row = db
-      .prepare('SELECT * FROM events WHERE id = @id')
-      .get({ id }) as EventRow | undefined;
-
-    if (!row) {
-      return undefined;
+  function loadEvidenceRowsForEventIds(eventIds: string[]): EventEvidenceRow[] {
+    if (eventIds.length === 0) {
+      return [];
     }
 
-    const evidenceRows = db
+    const params: Record<string, unknown> = {};
+    const eventIdFilter = addIdFilter(params, eventIds, 'eventId');
+
+    return db
       .prepare(
         `SELECT
           event_evidence.*,
@@ -332,12 +330,56 @@ export function createEventsRepository(db: AppDatabase) {
         FROM event_evidence
         LEFT JOIN raw_items ON raw_items.id = event_evidence.raw_item_id
         LEFT JOIN sources ON sources.id = raw_items.source_id
-        WHERE event_evidence.event_id = @eventId
-        ORDER BY event_evidence.created_at ASC, event_evidence.id ASC`,
+        WHERE event_evidence.event_id IN (${eventIdFilter})
+        ORDER BY event_evidence.event_id ASC,
+          event_evidence.created_at ASC,
+          event_evidence.id ASC`,
       )
-      .all({ eventId: id }) as EventEvidenceRow[];
+      .all(params) as EventEvidenceRow[];
+  }
 
-    return mapEvent(row, attachEvidenceDetails(evidenceRows));
+  function attachEvidenceDetails(evidenceRows: EventEvidenceRow[]): EventEvidence[] {
+    const evidence = evidenceRows.map(mapEvidence);
+    const rawItemIds = evidence
+      .map((item) => item.rawItemId)
+      .filter((id): id is string => Boolean(id));
+    const enrichmentById = enrichments.findSummaryByRawItemIds(rawItemIds);
+    const actionById = userActions.statesForTargets('raw_item', rawItemIds);
+
+    return evidence.map((item) => ({
+      ...item,
+      enrichment: item.rawItemId ? enrichmentById.get(item.rawItemId) : undefined,
+      actionState: item.rawItemId ? actionById.get(item.rawItemId) : undefined,
+    }));
+  }
+
+  function mapEventsWithEvidence(rows: EventRow[]): HotEvent[] {
+    const eventIds = rows.map((row) => row.id);
+    const evidenceByEventId = new Map<string, EventEvidence[]>(
+      eventIds.map((eventId) => [eventId, []]),
+    );
+    const evidence = attachEvidenceDetails(loadEvidenceRowsForEventIds(eventIds));
+
+    for (const item of evidence) {
+      const group = evidenceByEventId.get(item.eventId);
+      if (group) {
+        group.push(item);
+      }
+    }
+
+    return rows.map((row) => mapEvent(row, evidenceByEventId.get(row.id) ?? []));
+  }
+
+  function getById(id: string): HotEvent | undefined {
+    const row = db
+      .prepare('SELECT * FROM events WHERE id = @id')
+      .get({ id }) as EventRow | undefined;
+
+    if (!row) {
+      return undefined;
+    }
+
+    return mapEventsWithEvidence([row])[0];
   }
 
   const insertEvent = db.prepare(
@@ -552,18 +594,16 @@ export function createEventsRepository(db: AppDatabase) {
       const direction = options.direction === 'asc' ? 'ASC' : 'DESC';
       const rows = db
         .prepare(
-          `SELECT events.id FROM events
+          `SELECT events.* FROM events
           ${whereSql}
           ORDER BY ${eventSortExpression(options.sort)} ${direction},
             events.first_seen_at DESC,
             events.id DESC
           LIMIT @limit`,
         )
-        .all(params) as Pick<EventRow, 'id'>[];
+        .all(params) as EventRow[];
 
-      return rows
-        .map((row) => getById(row.id))
-        .filter((event): event is HotEvent => Boolean(event));
+      return mapEventsWithEvidence(rows);
     },
 
     hasGroupKey(groupKey: string): boolean {
