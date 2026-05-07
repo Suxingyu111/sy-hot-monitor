@@ -7,8 +7,13 @@ import type {
   SourceAuthorityLevel,
   SourcePlatform,
   SourcePlatformGroup,
+  UserActionKind,
   UserActionState,
 } from '../../shared/types.js';
+import {
+  sourceDisplayGroupFor,
+  sourcePlatformGroupLabel,
+} from '../../shared/sourceDisplay.js';
 import { canonicalizeUrl } from '../analysis/dedupe.js';
 import { evaluateCandidateFreshness } from '../collector/freshness.js';
 import { createId, type AppDatabase } from './database.js';
@@ -38,6 +43,7 @@ interface RawItemRow {
   collected_at: string;
   score: number;
   keyword_value: string | null;
+  raw_json?: string | null;
 }
 
 interface RawCandidateRow {
@@ -68,10 +74,28 @@ export type ArticleListSort =
   | 'score'
   | 'authority'
   | 'freshness'
-  | 'platform';
+  | 'platform'
+  | 'relevance';
+
+export type ArticleListScope = 'all' | 'title';
+
+export interface FacetCount {
+  value: string;
+  label: string;
+  count: number;
+}
+
+export interface ArticleListResult {
+  items: SearchArticle[];
+  total: number;
+  limit: number;
+  offset: number;
+  facets: Record<string, FacetCount[]>;
+}
 
 export interface ArticleListOptions {
   query?: string;
+  scope?: ArticleListScope;
   platform?: SourcePlatform[];
   sourceGroup?: SourcePlatformGroup[];
   keywordValue?: string;
@@ -86,9 +110,12 @@ export interface ArticleListOptions {
   publishedAfter?: string;
   publishedBefore?: string;
   hasPublishedAt?: boolean;
+  hasFullText?: boolean;
+  action?: UserActionKind[];
   sort?: ArticleListSort;
   direction?: 'asc' | 'desc';
   limit?: number;
+  offset?: number;
 }
 
 function escapeLikeTerm(value: string): string {
@@ -168,7 +195,17 @@ function addSourceGroupFilter(where: string[], groups: SourcePlatformGroup[] | u
   where.push(`(${groups.map(sourceGroupFilterExpression).join(' OR ')})`);
 }
 
-function articleSortExpression(sort: ArticleListSort | undefined): string {
+function articleSortExpression(sort: ArticleListSort | undefined, hasQuery = false): string {
+  if (sort === 'relevance' && hasQuery) {
+    return `CASE
+      WHEN lower(raw_items.title) = lower(@queryText) THEN 1000
+      WHEN raw_items.title LIKE @query ESCAPE '\\' THEN 700
+      WHEN raw_items.content LIKE @query ESCAPE '\\' THEN 300
+      WHEN raw_items.url LIKE @query ESCAPE '\\' THEN 100
+      WHEN raw_items.raw_json LIKE @query ESCAPE '\\' THEN 50
+      ELSE 0
+    END + raw_items.score`;
+  }
   if (sort === 'published') return "COALESCE(raw_items.published_at, '')";
   if (sort === 'score') return 'raw_items.score';
   if (sort === 'platform') return 'raw_items.platform';
@@ -206,6 +243,117 @@ function parseJsonObject(value: string | null): Record<string, unknown> {
 
 function actionStateOrDefault(value: UserActionState | undefined): UserActionState {
   return value ?? { read: false, saved: false, ignored: false };
+}
+
+function sourceTypeFacetLabel(value: SearchArticle['sourceType']): string {
+  if (value === 'official') return '官方';
+  if (value === 'search') return '搜索';
+  return '社区';
+}
+
+function authorityFacetLabel(value: SourceAuthorityLevel): string {
+  if (value === 'official') return '官方';
+  if (value === 'trusted') return '可信';
+  return '社区';
+}
+
+function freshnessFacetLabel(value: FreshnessStatus): string {
+  if (value === 'fresh') return '新鲜';
+  if (value === 'late') return '延迟';
+  if (value === 'stale') return '过期';
+  return '未知';
+}
+
+function actionFacetLabel(value: UserActionKind): string {
+  if (value === 'read') return '已读';
+  if (value === 'saved') return '已收藏';
+  return '已忽略';
+}
+
+function contentStatusFacetLabel(value: string): string {
+  if (value === 'full-text') return '有全文';
+  if (value === 'preview') return '有摘要';
+  return '待补采';
+}
+
+function incrementFacet(
+  facets: Map<string, FacetCount>,
+  value: string | undefined,
+  label: string | undefined,
+): void {
+  if (!value) return;
+
+  const current = facets.get(value);
+  facets.set(value, {
+    value,
+    label: label ?? value,
+    count: (current?.count ?? 0) + 1,
+  });
+}
+
+function facetEntries(facets: Map<string, FacetCount>): FacetCount[] {
+  return Array.from(facets.values()).sort((left, right) => {
+    if (right.count !== left.count) return right.count - left.count;
+    return left.label.localeCompare(right.label, 'zh-CN');
+  });
+}
+
+function articleContentStatus(article: SearchArticle): string {
+  if (article.enrichment?.fullTextPreview?.trim()) return 'full-text';
+  if (article.enrichment?.excerpt?.trim() || article.summary.trim()) return 'preview';
+  return 'missing';
+}
+
+function buildArticleFacets(articles: SearchArticle[]): Record<string, FacetCount[]> {
+  const sourceGroups = new Map<string, FacetCount>();
+  const sourceTypes = new Map<string, FacetCount>();
+  const authorityLevels = new Map<string, FacetCount>();
+  const freshnessStatuses = new Map<string, FacetCount>();
+  const keywordValues = new Map<string, FacetCount>();
+  const actions = new Map<string, FacetCount>();
+  const contentStatuses = new Map<string, FacetCount>();
+
+  for (const article of articles) {
+    const group = sourceDisplayGroupFor({
+      name: article.sourceName,
+      platform: article.platform,
+      url: article.url,
+    });
+    incrementFacet(sourceGroups, group, sourcePlatformGroupLabel(group));
+    incrementFacet(sourceTypes, article.sourceType, sourceTypeFacetLabel(article.sourceType));
+    incrementFacet(
+      authorityLevels,
+      article.authorityLevel,
+      article.authorityLevel ? authorityFacetLabel(article.authorityLevel) : undefined,
+    );
+    incrementFacet(
+      freshnessStatuses,
+      article.freshnessStatus,
+      article.freshnessStatus ? freshnessFacetLabel(article.freshnessStatus) : undefined,
+    );
+    incrementFacet(keywordValues, article.keywordValue, article.keywordValue);
+    incrementFacet(
+      contentStatuses,
+      articleContentStatus(article),
+      contentStatusFacetLabel(articleContentStatus(article)),
+    );
+
+    for (const action of ['read', 'saved', 'ignored'] as const) {
+      if (article.actionState?.[action]) {
+        incrementFacet(actions, action, actionFacetLabel(action));
+      }
+    }
+  }
+
+  return {
+    sourceGroup: facetEntries(sourceGroups),
+    sourceType: facetEntries(sourceTypes),
+    authorityLevel: facetEntries(authorityLevels),
+    freshnessStatus: facetEntries(freshnessStatuses),
+    keywordValue: facetEntries(keywordValues),
+    action: facetEntries(actions),
+    contentStatus: facetEntries(contentStatuses),
+  };
 }
 
 function engagementSummary(value: Record<string, unknown>): EngagementSummary | undefined {
@@ -446,7 +594,8 @@ export function createRawItemsRepository(db: AppDatabase) {
       raw_items.published_at,
       raw_items.collected_at,
       raw_items.score,
-      json_extract(raw_items.raw_json, '$.keywordValue') AS keyword_value
+      json_extract(raw_items.raw_json, '$.keywordValue') AS keyword_value,
+      raw_items.raw_json
     FROM raw_items
     LEFT JOIN sources ON sources.id = raw_items.source_id
     WHERE (
@@ -536,6 +685,184 @@ export function createRawItemsRepository(db: AppDatabase) {
     LIMIT 1`,
   );
 
+  function hydratedArticlesFromRows(rows: RawItemRow[]): SearchArticle[] {
+    const articles = rows.map(toSearchArticle);
+    const ids = articles.map((article) => article.id);
+    const enrichmentById = enrichments.findSummaryByRawItemIds(ids);
+    const actionById = userActions.statesForTargets('raw_item', ids);
+
+    return articles.map((article) => ({
+      ...article,
+      engagementSummary: engagementSummary(article.engagementJson ?? {}),
+      enrichment: enrichmentById.get(article.id),
+      actionState: actionStateOrDefault(actionById.get(article.id)),
+    }));
+  }
+
+  function buildArticleListWhere(options: ArticleListOptions) {
+    const where: string[] = [];
+    const params: Record<string, unknown> = {
+      limit: Math.max(1, Math.floor(options.limit ?? 100)),
+      offset: Math.max(0, Math.floor(options.offset ?? 0)),
+    };
+    const query = options.query?.trim();
+    const actionFilters = Array.from(new Set(options.action ?? []));
+
+    if (!actionFilters.includes('ignored')) {
+      where.push(`NOT EXISTS (
+        SELECT 1 FROM item_user_actions
+        WHERE item_user_actions.target_type = 'raw_item'
+          AND item_user_actions.target_id = raw_items.id
+          AND item_user_actions.action = 'ignored'
+      )`);
+    }
+
+    if (actionFilters.length > 0) {
+      const actionWhere: string[] = [];
+      addInFilter(actionWhere, params, 'item_user_actions.action', actionFilters, 'action');
+      where.push(`EXISTS (
+        SELECT 1 FROM item_user_actions
+        WHERE item_user_actions.target_type = 'raw_item'
+          AND item_user_actions.target_id = raw_items.id
+          AND ${actionWhere.join(' AND ')}
+      )`);
+    }
+
+    if (query) {
+      params.query = `%${escapeLikeTerm(query)}%`;
+      params.queryText = query;
+      if (options.scope === 'title') {
+        where.push("raw_items.title LIKE @query ESCAPE '\\'");
+      } else {
+        where.push(
+          `(raw_items.title LIKE @query ESCAPE '\\'
+            OR raw_items.content LIKE @query ESCAPE '\\'
+            OR raw_items.url LIKE @query ESCAPE '\\'
+            OR raw_items.raw_json LIKE @query ESCAPE '\\')`,
+        );
+      }
+    }
+
+    addInFilter(where, params, 'raw_items.platform', options.platform, 'platform');
+    addSourceGroupFilter(where, options.sourceGroup);
+
+    if (options.keywordValue?.trim()) {
+      params.keywordValue = options.keywordValue.trim();
+      where.push("json_extract(raw_items.raw_json, '$.keywordValue') = @keywordValue");
+    }
+
+    addInFilter(where, params, 'raw_items.source_type', options.sourceType, 'sourceType');
+    addInFilter(
+      where,
+      params,
+      'raw_items.authority_level',
+      options.authorityLevel,
+      'authorityLevel',
+    );
+    addInFilter(
+      where,
+      params,
+      'raw_items.freshness_status',
+      options.freshnessStatus,
+      'freshnessStatus',
+    );
+
+    if (options.sourceId?.trim()) {
+      params.sourceId = options.sourceId.trim();
+      where.push('raw_items.source_id = @sourceId');
+    }
+
+    if (options.minScore !== undefined) {
+      params.minScore = options.minScore;
+      where.push('raw_items.score >= @minScore');
+    }
+
+    if (options.maxScore !== undefined) {
+      params.maxScore = options.maxScore;
+      where.push('raw_items.score <= @maxScore');
+    }
+
+    if (options.collectedAfter) {
+      params.collectedAfter = options.collectedAfter;
+      where.push('raw_items.collected_at >= @collectedAfter');
+    }
+
+    if (options.collectedBefore) {
+      params.collectedBefore = options.collectedBefore;
+      where.push('raw_items.collected_at <= @collectedBefore');
+    }
+
+    if (options.publishedAfter) {
+      params.publishedAfter = options.publishedAfter;
+      where.push('raw_items.published_at >= @publishedAfter');
+    }
+
+    if (options.publishedBefore) {
+      params.publishedBefore = options.publishedBefore;
+      where.push('raw_items.published_at <= @publishedBefore');
+    }
+
+    if (options.hasPublishedAt === true) {
+      where.push('raw_items.published_at IS NOT NULL');
+    } else if (options.hasPublishedAt === false) {
+      where.push('raw_items.published_at IS NULL');
+    }
+
+    if (options.hasFullText === true) {
+      where.push(`EXISTS (
+        SELECT 1 FROM raw_item_enrichments
+        WHERE raw_item_enrichments.raw_item_id = raw_items.id
+          AND trim(COALESCE(raw_item_enrichments.full_text, '')) <> ''
+      )`);
+    } else if (options.hasFullText === false) {
+      where.push(`NOT EXISTS (
+        SELECT 1 FROM raw_item_enrichments
+        WHERE raw_item_enrichments.raw_item_id = raw_items.id
+          AND trim(COALESCE(raw_item_enrichments.full_text, '')) <> ''
+      )`);
+    }
+
+    return {
+      whereSql: where.length > 0 ? ` AND ${where.join(' AND ')}` : '',
+      params,
+      query,
+    };
+  }
+
+  function listResult(options: ArticleListOptions = {}): ArticleListResult {
+    const { whereSql, params, query } = buildArticleListWhere(options);
+    const direction = options.direction === 'asc' ? 'ASC' : 'DESC';
+    const rows = db.prepare(
+      `${rawItemListSelect}
+      ${whereSql}
+      ORDER BY ${articleSortExpression(options.sort, Boolean(query))} ${direction},
+        raw_items.collected_at DESC,
+        raw_items.id DESC
+      LIMIT @limit OFFSET @offset`,
+    ).all(params);
+
+    const filterParams = { ...params };
+    delete filterParams.limit;
+    delete filterParams.offset;
+    const countRow = db.prepare(
+      `SELECT COUNT(*) AS count
+      FROM (${rawItemListSelect} ${whereSql}) filtered_raw_items`,
+    ).get(filterParams) as { count: number } | undefined;
+    const facetRows = db.prepare(
+      `${rawItemListSelect}
+      ${whereSql}`,
+    ).all(filterParams) as RawItemRow[];
+    const facetArticles = hydratedArticlesFromRows(facetRows);
+
+    return {
+      items: hydratedArticlesFromRows(rows as RawItemRow[]),
+      total: countRow?.count ?? 0,
+      limit: params.limit as number,
+      offset: params.offset as number,
+      facets: buildArticleFacets(facetArticles),
+    };
+  }
+
   return {
     saveMany(candidates: RawCandidate[]): RawCandidate[] {
       if (candidates.length === 0) {
@@ -545,117 +872,10 @@ export function createRawItemsRepository(db: AppDatabase) {
       return saveManyInTransaction(candidates);
     },
 
+    listResult,
+
     list(options: ArticleListOptions = {}): SearchArticle[] {
-      const where: string[] = [];
-      const params: Record<string, unknown> = {
-        limit: Math.max(1, Math.floor(options.limit ?? 100)),
-      };
-      const query = options.query?.trim();
-
-      where.push(`NOT EXISTS (
-        SELECT 1 FROM item_user_actions
-        WHERE item_user_actions.target_type = 'raw_item'
-          AND item_user_actions.target_id = raw_items.id
-          AND item_user_actions.action = 'ignored'
-      )`);
-
-      if (query) {
-        params.query = `%${escapeLikeTerm(query)}%`;
-        where.push(
-          `(raw_items.title LIKE @query ESCAPE '\\'
-            OR raw_items.content LIKE @query ESCAPE '\\'
-            OR raw_items.url LIKE @query ESCAPE '\\'
-            OR raw_items.raw_json LIKE @query ESCAPE '\\')`,
-        );
-      }
-
-      addInFilter(where, params, 'raw_items.platform', options.platform, 'platform');
-      addSourceGroupFilter(where, options.sourceGroup);
-
-      if (options.keywordValue?.trim()) {
-        params.keywordValue = options.keywordValue.trim();
-        where.push("json_extract(raw_items.raw_json, '$.keywordValue') = @keywordValue");
-      }
-
-      addInFilter(where, params, 'raw_items.source_type', options.sourceType, 'sourceType');
-      addInFilter(
-        where,
-        params,
-        'raw_items.authority_level',
-        options.authorityLevel,
-        'authorityLevel',
-      );
-      addInFilter(
-        where,
-        params,
-        'raw_items.freshness_status',
-        options.freshnessStatus,
-        'freshnessStatus',
-      );
-
-      if (options.sourceId?.trim()) {
-        params.sourceId = options.sourceId.trim();
-        where.push('raw_items.source_id = @sourceId');
-      }
-
-      if (options.minScore !== undefined) {
-        params.minScore = options.minScore;
-        where.push('raw_items.score >= @minScore');
-      }
-
-      if (options.maxScore !== undefined) {
-        params.maxScore = options.maxScore;
-        where.push('raw_items.score <= @maxScore');
-      }
-
-      if (options.collectedAfter) {
-        params.collectedAfter = options.collectedAfter;
-        where.push('raw_items.collected_at >= @collectedAfter');
-      }
-
-      if (options.collectedBefore) {
-        params.collectedBefore = options.collectedBefore;
-        where.push('raw_items.collected_at <= @collectedBefore');
-      }
-
-      if (options.publishedAfter) {
-        params.publishedAfter = options.publishedAfter;
-        where.push('raw_items.published_at >= @publishedAfter');
-      }
-
-      if (options.publishedBefore) {
-        params.publishedBefore = options.publishedBefore;
-        where.push('raw_items.published_at <= @publishedBefore');
-      }
-
-      if (options.hasPublishedAt === true) {
-        where.push('raw_items.published_at IS NOT NULL');
-      } else if (options.hasPublishedAt === false) {
-        where.push('raw_items.published_at IS NULL');
-      }
-
-      const whereSql = where.length > 0 ? ` AND ${where.join(' AND ')}` : '';
-      const direction = options.direction === 'asc' ? 'ASC' : 'DESC';
-      const rows = db.prepare(
-        `${rawItemListSelect}
-        ${whereSql}
-        ORDER BY ${articleSortExpression(options.sort)} ${direction},
-          raw_items.collected_at DESC,
-          raw_items.id DESC
-        LIMIT @limit`,
-      ).all(params);
-
-      const articles = (rows as RawItemRow[]).map(toSearchArticle);
-      const ids = articles.map((article) => article.id);
-      const enrichmentById = enrichments.findSummaryByRawItemIds(ids);
-      const actionById = userActions.statesForTargets('raw_item', ids);
-
-      return articles.map((article) => ({
-        ...article,
-        engagementSummary: engagementSummary(article.engagementJson ?? {}),
-        enrichment: enrichmentById.get(article.id),
-        actionState: actionStateOrDefault(actionById.get(article.id)),
-      }));
+      return listResult(options).items;
     },
 
     getDetailById(id: string): SearchArticleDetail | undefined {

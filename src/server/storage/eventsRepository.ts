@@ -11,8 +11,13 @@ import type {
   SpoofRisk,
   FreshnessStatus,
   PublishedAtPrecision,
+  UserActionKind,
   UserActionState,
 } from '../../shared/types.js';
+import {
+  sourceDisplayGroupFor,
+  sourcePlatformGroupLabel,
+} from '../../shared/sourceDisplay.js';
 import { createId, nowIso, type AppDatabase } from './database.js';
 import { createRawItemEnrichmentsRepository } from './rawItemEnrichmentsRepository.js';
 import { createUserActionsRepository } from './userActionsRepository.js';
@@ -86,6 +91,7 @@ export type EventListSort =
 
 export interface EventListOptions {
   limit: number;
+  offset?: number;
   query?: string;
   confidence?: Confidence[];
   spoofRisk?: SpoofRisk[];
@@ -102,8 +108,23 @@ export interface EventListOptions {
   freshnessStatus?: FreshnessStatus[];
   seenAfter?: string;
   seenBefore?: string;
+  action?: UserActionKind[];
   sort?: EventListSort;
   direction?: 'asc' | 'desc';
+}
+
+export interface FacetCount {
+  value: string;
+  label: string;
+  count: number;
+}
+
+export interface EventListResult {
+  items: HotEvent[];
+  total: number;
+  limit: number;
+  offset: number;
+  facets: Record<string, FacetCount[]>;
 }
 
 function parseJsonObject(value: string | null): Record<string, unknown> {
@@ -277,6 +298,127 @@ function addSourceGroupFilter(filters: string[], groups: SourcePlatformGroup[] |
   filters.push(`(${groups.map(sourceGroupFilterExpression).join(' OR ')})`);
 }
 
+function confidenceFacetLabel(value: Confidence): string {
+  if (value === 'high') return '高可信';
+  if (value === 'medium') return '中可信';
+  return '低可信';
+}
+
+function spoofRiskFacetLabel(value: SpoofRisk): string {
+  if (value === 'high') return '高风险';
+  if (value === 'medium') return '需核验';
+  return '低风险';
+}
+
+function notificationFacetLabel(value: NotificationLevel): string {
+  if (value === 'immediate') return '立即通知';
+  if (value === 'digest') return '摘要通知';
+  return '静默';
+}
+
+function statusFacetLabel(value: EventStatus): string {
+  if (value === 'active') return '活跃';
+  if (value === 'pending_analysis') return '待分析';
+  return '已忽略';
+}
+
+function actionFacetLabel(value: UserActionKind): string {
+  if (value === 'read') return '已读';
+  if (value === 'saved') return '已收藏';
+  return '已忽略';
+}
+
+function incrementFacet(
+  facets: Map<string, FacetCount>,
+  value: string | undefined,
+  label: string | undefined,
+): void {
+  if (!value) return;
+
+  const current = facets.get(value);
+  facets.set(value, {
+    value,
+    label: label ?? value,
+    count: (current?.count ?? 0) + 1,
+  });
+}
+
+function facetEntries(facets: Map<string, FacetCount>): FacetCount[] {
+  return Array.from(facets.values()).sort((left, right) => {
+    if (right.count !== left.count) return right.count - left.count;
+    return left.label.localeCompare(right.label, 'zh-CN');
+  });
+}
+
+function eventKeywordValues(event: HotEvent): string[] {
+  const analysisKeywords = Array.isArray(event.analysisJson.keywords)
+    ? event.analysisJson.keywords.filter((value): value is string => typeof value === 'string')
+    : [];
+
+  return Array.from(new Set([
+    ...analysisKeywords,
+    ...event.evidence
+      .map((evidence) => evidence.keywordValue)
+      .filter((value): value is string => Boolean(value)),
+  ]));
+}
+
+function eventPlatformGroups(event: HotEvent): SourcePlatformGroup[] {
+  return Array.from(new Set(event.evidence.map((evidence) => sourceDisplayGroupFor({
+    name: evidence.sourceName ?? evidence.title,
+    platform: evidence.sourcePlatform,
+    url: evidence.url,
+  }))));
+}
+
+function buildEventFacets(events: HotEvent[]): Record<string, FacetCount[]> {
+  const confidences = new Map<string, FacetCount>();
+  const spoofRisks = new Map<string, FacetCount>();
+  const notificationLevels = new Map<string, FacetCount>();
+  const statuses = new Map<string, FacetCount>();
+  const eventTypes = new Map<string, FacetCount>();
+  const sourceGroups = new Map<string, FacetCount>();
+  const keywordValues = new Map<string, FacetCount>();
+  const actions = new Map<string, FacetCount>();
+
+  for (const event of events) {
+    incrementFacet(confidences, event.confidence, confidenceFacetLabel(event.confidence));
+    incrementFacet(spoofRisks, event.spoofRisk, spoofRiskFacetLabel(event.spoofRisk));
+    incrementFacet(
+      notificationLevels,
+      event.notificationLevel,
+      notificationFacetLabel(event.notificationLevel),
+    );
+    incrementFacet(statuses, event.status, statusFacetLabel(event.status));
+    incrementFacet(eventTypes, event.eventType, event.eventType);
+
+    for (const group of eventPlatformGroups(event)) {
+      incrementFacet(sourceGroups, group, sourcePlatformGroupLabel(group));
+    }
+
+    for (const value of eventKeywordValues(event)) {
+      incrementFacet(keywordValues, value, value);
+    }
+
+    for (const action of ['read', 'saved', 'ignored'] as const) {
+      if (event.actionState?.[action]) {
+        incrementFacet(actions, action, actionFacetLabel(action));
+      }
+    }
+  }
+
+  return {
+    confidence: facetEntries(confidences),
+    spoofRisk: facetEntries(spoofRisks),
+    notificationLevel: facetEntries(notificationLevels),
+    status: facetEntries(statuses),
+    eventType: facetEntries(eventTypes),
+    sourceGroup: facetEntries(sourceGroups),
+    keywordValue: facetEntries(keywordValues),
+    action: facetEntries(actions),
+  };
+}
+
 function eventSortExpression(sort: EventListSort | undefined): string {
   if (sort === 'updated') return 'events.last_seen_at';
   if (sort === 'heat') return 'events.heat_score';
@@ -381,6 +523,27 @@ export function createEventsRepository(db: AppDatabase) {
       row,
       evidenceByEventId.get(row.id) ?? [],
       actionByEventId.get(row.id),
+    ));
+  }
+
+  function mapEventsWithFacetEvidence(rows: EventRow[]): HotEvent[] {
+    const eventIds = rows.map((row) => row.id);
+    const evidenceByEventId = new Map<string, EventEvidence[]>(
+      eventIds.map((eventId) => [eventId, []]),
+    );
+    const evidence = loadEvidenceRowsForEventIds(eventIds).map(mapEvidence);
+
+    for (const item of evidence) {
+      const group = evidenceByEventId.get(item.eventId);
+      if (group) {
+        group.push(item);
+      }
+    }
+
+    return rows.map((row) => mapEvent(
+      row,
+      evidenceByEventId.get(row.id) ?? [],
+      undefined,
     ));
   }
 
@@ -491,6 +654,177 @@ export function createEventsRepository(db: AppDatabase) {
     },
   );
 
+  function buildEventListWhere(options: EventListOptions) {
+    const where: string[] = [];
+    const params: Record<string, unknown> = {
+      limit: Math.max(1, Math.floor(options.limit)),
+      offset: Math.max(0, Math.floor(options.offset ?? 0)),
+    };
+    const actionFilters = Array.from(new Set(options.action ?? []));
+
+    if (!actionFilters.includes('ignored')) {
+      where.push(`NOT EXISTS (
+        SELECT 1 FROM item_user_actions
+        WHERE item_user_actions.target_type = 'event'
+          AND item_user_actions.target_id = events.id
+          AND item_user_actions.action = 'ignored'
+      )`);
+    }
+
+    if (actionFilters.length > 0) {
+      const actionWhere: string[] = [];
+      addInFilter(actionWhere, params, 'item_user_actions.action', actionFilters, 'action');
+      where.push(`EXISTS (
+        SELECT 1 FROM item_user_actions
+        WHERE item_user_actions.target_type = 'event'
+          AND item_user_actions.target_id = events.id
+          AND ${actionWhere.join(' AND ')}
+      )`);
+    }
+
+    if (options.query) {
+      params.query = `%${escapeLikeTerm(options.query)}%`;
+      where.push(
+        `(events.title LIKE @query ESCAPE '\\'
+          OR events.summary LIKE @query ESCAPE '\\'
+          OR events.event_type LIKE @query ESCAPE '\\'
+          OR events.analysis_json LIKE @query ESCAPE '\\'
+          OR EXISTS (
+            SELECT 1 FROM event_evidence
+            WHERE event_evidence.event_id = events.id
+              AND (
+                event_evidence.title LIKE @query ESCAPE '\\'
+                OR event_evidence.reason LIKE @query ESCAPE '\\'
+                OR event_evidence.url LIKE @query ESCAPE '\\'
+              )
+          ))`,
+      );
+    }
+
+    addInFilter(where, params, 'events.confidence', options.confidence, 'confidence');
+    addInFilter(where, params, 'events.spoof_risk', options.spoofRisk, 'spoofRisk');
+    addInFilter(
+      where,
+      params,
+      'events.notification_level',
+      options.notificationLevel,
+      'notificationLevel',
+    );
+    addInFilter(where, params, 'events.status', options.status, 'status');
+
+    if (options.eventType?.trim()) {
+      params.eventType = options.eventType.trim();
+      where.push('events.event_type = @eventType');
+    }
+
+    if (options.minHeat !== undefined) {
+      params.minHeat = options.minHeat;
+      where.push('events.heat_score >= @minHeat');
+    }
+
+    if (options.maxHeat !== undefined) {
+      params.maxHeat = options.maxHeat;
+      where.push('events.heat_score <= @maxHeat');
+    }
+
+    if (options.seenAfter) {
+      params.seenAfter = options.seenAfter;
+      where.push('events.first_seen_at >= @seenAfter');
+    }
+
+    if (options.seenBefore) {
+      params.seenBefore = options.seenBefore;
+      where.push('events.first_seen_at <= @seenBefore');
+    }
+
+    const evidenceFilters: string[] = [];
+    addInFilter(evidenceFilters, params, 'raw_items.platform', options.platform, 'platform');
+    addSourceGroupFilter(evidenceFilters, options.sourceGroup);
+
+    if (options.keywordValue?.trim()) {
+      params.keywordValue = options.keywordValue.trim();
+      evidenceFilters.push("json_extract(raw_items.raw_json, '$.keywordValue') = @keywordValue");
+    }
+
+    addInFilter(
+      evidenceFilters,
+      params,
+      'raw_items.source_type',
+      options.sourceType,
+      'sourceType',
+    );
+    addInFilter(
+      evidenceFilters,
+      params,
+      'raw_items.authority_level',
+      options.authorityLevel,
+      'authorityLevel',
+    );
+    addInFilter(
+      evidenceFilters,
+      params,
+      'raw_items.freshness_status',
+      options.freshnessStatus,
+      'freshnessStatus',
+    );
+
+    if (evidenceFilters.length > 0) {
+      where.push(
+        `EXISTS (
+          SELECT 1 FROM event_evidence
+          JOIN raw_items ON raw_items.id = event_evidence.raw_item_id
+          LEFT JOIN sources ON sources.id = raw_items.source_id
+          WHERE event_evidence.event_id = events.id
+            AND ${evidenceFilters.join(' AND ')}
+        )`,
+      );
+    }
+
+    return {
+      whereSql: where.length > 0 ? `WHERE ${where.join(' AND ')}` : '',
+      params,
+    };
+  }
+
+  function listResult(options: EventListOptions): EventListResult {
+    const { whereSql, params } = buildEventListWhere(options);
+    const direction = options.direction === 'asc' ? 'ASC' : 'DESC';
+    const rows = db
+      .prepare(
+        `SELECT events.* FROM events
+        ${whereSql}
+        ORDER BY ${eventSortExpression(options.sort)} ${direction},
+          events.first_seen_at DESC,
+          events.id DESC
+        LIMIT @limit OFFSET @offset`,
+      )
+      .all(params) as EventRow[];
+    const filterParams = { ...params };
+    delete filterParams.limit;
+    delete filterParams.offset;
+    const countRow = db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM events
+        ${whereSql}`,
+      )
+      .get(filterParams) as { count: number } | undefined;
+    const facetRows = db
+      .prepare(
+        `SELECT events.* FROM events
+        ${whereSql}`,
+      )
+      .all(filterParams) as EventRow[];
+    const facetEvents = mapEventsWithFacetEvidence(facetRows);
+
+    return {
+      items: mapEventsWithEvidence(rows),
+      total: countRow?.count ?? 0,
+      limit: params.limit as number,
+      offset: params.offset as number,
+      facets: buildEventFacets(facetEvents),
+    };
+  }
+
   return {
     createEvent(input: CreateEventInput): HotEvent {
       const id = createEventInTransaction(input);
@@ -503,128 +837,10 @@ export function createEventsRepository(db: AppDatabase) {
       return event;
     },
 
+    listResult,
+
     list(options: EventListOptions): HotEvent[] {
-      const where: string[] = [];
-      const params: Record<string, unknown> = { limit: options.limit };
-
-      where.push(`NOT EXISTS (
-        SELECT 1 FROM item_user_actions
-        WHERE item_user_actions.target_type = 'event'
-          AND item_user_actions.target_id = events.id
-          AND item_user_actions.action = 'ignored'
-      )`);
-
-      if (options.query) {
-        params.query = `%${escapeLikeTerm(options.query)}%`;
-        where.push(
-          `(events.title LIKE @query ESCAPE '\\'
-            OR events.summary LIKE @query ESCAPE '\\'
-            OR events.event_type LIKE @query ESCAPE '\\'
-            OR EXISTS (
-              SELECT 1 FROM event_evidence
-              WHERE event_evidence.event_id = events.id
-                AND (
-                  event_evidence.title LIKE @query ESCAPE '\\'
-                  OR event_evidence.reason LIKE @query ESCAPE '\\'
-                  OR event_evidence.url LIKE @query ESCAPE '\\'
-                )
-            ))`,
-        );
-      }
-
-      addInFilter(where, params, 'events.confidence', options.confidence, 'confidence');
-      addInFilter(where, params, 'events.spoof_risk', options.spoofRisk, 'spoofRisk');
-      addInFilter(
-        where,
-        params,
-        'events.notification_level',
-        options.notificationLevel,
-        'notificationLevel',
-      );
-      addInFilter(where, params, 'events.status', options.status, 'status');
-
-      if (options.eventType?.trim()) {
-        params.eventType = options.eventType.trim();
-        where.push('events.event_type = @eventType');
-      }
-
-      if (options.minHeat !== undefined) {
-        params.minHeat = options.minHeat;
-        where.push('events.heat_score >= @minHeat');
-      }
-
-      if (options.maxHeat !== undefined) {
-        params.maxHeat = options.maxHeat;
-        where.push('events.heat_score <= @maxHeat');
-      }
-
-      if (options.seenAfter) {
-        params.seenAfter = options.seenAfter;
-        where.push('events.first_seen_at >= @seenAfter');
-      }
-
-      if (options.seenBefore) {
-        params.seenBefore = options.seenBefore;
-        where.push('events.first_seen_at <= @seenBefore');
-      }
-
-      const evidenceFilters: string[] = [];
-      addInFilter(evidenceFilters, params, 'raw_items.platform', options.platform, 'platform');
-      addSourceGroupFilter(evidenceFilters, options.sourceGroup);
-
-      if (options.keywordValue?.trim()) {
-        params.keywordValue = options.keywordValue.trim();
-        evidenceFilters.push("json_extract(raw_items.raw_json, '$.keywordValue') = @keywordValue");
-      }
-
-      addInFilter(
-        evidenceFilters,
-        params,
-        'raw_items.source_type',
-        options.sourceType,
-        'sourceType',
-      );
-      addInFilter(
-        evidenceFilters,
-        params,
-        'raw_items.authority_level',
-        options.authorityLevel,
-        'authorityLevel',
-      );
-      addInFilter(
-        evidenceFilters,
-        params,
-        'raw_items.freshness_status',
-        options.freshnessStatus,
-        'freshnessStatus',
-      );
-
-      if (evidenceFilters.length > 0) {
-        where.push(
-          `EXISTS (
-            SELECT 1 FROM event_evidence
-            JOIN raw_items ON raw_items.id = event_evidence.raw_item_id
-            LEFT JOIN sources ON sources.id = raw_items.source_id
-            WHERE event_evidence.event_id = events.id
-              AND ${evidenceFilters.join(' AND ')}
-          )`,
-        );
-      }
-
-      const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-      const direction = options.direction === 'asc' ? 'ASC' : 'DESC';
-      const rows = db
-        .prepare(
-          `SELECT events.* FROM events
-          ${whereSql}
-          ORDER BY ${eventSortExpression(options.sort)} ${direction},
-            events.first_seen_at DESC,
-            events.id DESC
-          LIMIT @limit`,
-        )
-        .all(params) as EventRow[];
-
-      return mapEventsWithEvidence(rows);
+      return listResult(options).items;
     },
 
     hasGroupKey(groupKey: string): boolean {

@@ -55,6 +55,11 @@ describe('articles API', () => {
       const response = await request(createApp({ db })).get('/api/articles');
 
       expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        total: 2,
+        limit: 100,
+        offset: 0,
+      });
       expect(response.body.items).toHaveLength(2);
       expect(response.body.items[0]).toMatchObject({
         id: newer.id,
@@ -72,6 +77,112 @@ describe('articles API', () => {
       expect(response.body.items[1]).toMatchObject({
         id: older.id,
         title: 'Older AI tooling story',
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('returns paginated article result metadata and facet counts', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItems = createRawItemsRepository(db);
+      rawItems.saveMany([
+        candidate({
+          title: 'OpenAI release notes',
+          sourceType: 'official',
+          platform: 'rss',
+          authorityLevel: 'official',
+          rawJson: { keywordValue: 'OpenAI' },
+        }),
+        candidate({
+          url: 'https://news.ycombinator.com/item?id=1',
+          title: 'HN discussion about OpenAI',
+          sourceType: 'community',
+          platform: 'hacker_news',
+          authorityLevel: 'community',
+          rawJson: { keywordValue: 'OpenAI' },
+        }),
+        candidate({
+          url: 'https://example.com/claude',
+          title: 'Claude article',
+          rawJson: { keywordValue: 'Claude Code' },
+        }),
+      ]);
+
+      const response = await request(createApp({ db }))
+        .get('/api/articles')
+        .query({
+          q: 'OpenAI',
+          scope: 'title',
+          sort: 'relevance',
+          limit: '1',
+          offset: '1',
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        total: 2,
+        limit: 1,
+        offset: 1,
+      });
+      expect(response.body.items).toHaveLength(1);
+      expect(response.body.facets.sourceGroup).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ value: 'openai', count: 1 }),
+          expect.objectContaining({ value: 'hacker-news', count: 1 }),
+        ]),
+      );
+      expect(response.body.facets.keywordValue).toEqual([
+        expect.objectContaining({ value: 'OpenAI', count: 2 }),
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('filters indexed articles by saved action and full text availability', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItems = createRawItemsRepository(db);
+      const savedWithFullText = rawItems.saveMany([
+        candidate({
+          title: 'Saved full text article',
+          url: 'https://example.com/saved-full-text',
+        }),
+      ])[0];
+      rawItems.saveMany([
+        candidate({
+          title: 'Saved missing full text article',
+          url: 'https://example.com/saved-missing-full-text',
+        }),
+      ]);
+      createRawItemEnrichmentsRepository(db).upsert({
+        rawItemId: savedWithFullText.id as string,
+        fullText: 'Full text body',
+        status: 'success',
+        metadataJson: {},
+      });
+      createUserActionsRepository(db).setAction({
+        targetType: 'raw_item',
+        targetId: savedWithFullText.id as string,
+        action: 'saved',
+        enabled: true,
+      });
+
+      const response = await request(createApp({ db }))
+        .get('/api/articles')
+        .query({ action: 'saved', hasFullText: 'true' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.total).toBe(1);
+      expect(response.body.items[0]).toMatchObject({
+        id: savedWithFullText.id,
+        title: 'Saved full text article',
       });
     } finally {
       db.close();

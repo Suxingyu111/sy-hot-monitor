@@ -49,6 +49,16 @@ export function parseIntegerLimit(
   return Math.min(parsed, max);
 }
 
+export function parseIntegerOffset(value: unknown): number {
+  const parsed = Number(value ?? 0);
+
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 0) {
+    return 0;
+  }
+
+  return parsed;
+}
+
 export function parseIsoDateQuery(value: unknown): string | undefined {
   if (typeof value !== 'string' || !value.trim()) {
     return undefined;

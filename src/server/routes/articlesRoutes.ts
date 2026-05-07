@@ -17,6 +17,7 @@ import {
   parseDirection,
   parseFiniteNumber,
   parseIntegerLimit,
+  parseIntegerOffset,
   parseIsoDateQuery,
   parseQueryText,
   parseSort,
@@ -37,6 +38,8 @@ const sourceGroups = sourcePlatformGroupIds satisfies readonly SourcePlatformGro
 const sourceTypes = ['official', 'community', 'search'] as const;
 const authorityLevels = ['official', 'trusted', 'community'] as const satisfies readonly SourceAuthorityLevel[];
 const freshnessStatuses = ['fresh', 'late', 'stale', 'unknown'] as const satisfies readonly FreshnessStatus[];
+const actionKinds = ['read', 'saved', 'ignored'] as const;
+const articleScopes = ['all', 'title'] as const;
 const articleSorts = [
   'collected',
   'published',
@@ -44,6 +47,7 @@ const articleSorts = [
   'authority',
   'freshness',
   'platform',
+  'relevance',
 ] as const satisfies readonly ArticleListSort[];
 
 export function createArticlesRoutes(db: AppDatabase) {
@@ -64,9 +68,10 @@ export function createArticlesRoutes(db: AppDatabase) {
   });
 
   router.get('/', (req, res) => {
-    res.json({
-      items: rawItems.list({
+    res.json(
+      rawItems.listResult({
         query: parseQueryText(req.query.q),
+        scope: parseSort(req.query.scope, articleScopes, 'all'),
         platform: parseCsvEnum(req.query.platform, sourcePlatforms),
         sourceGroup: parseCsvEnum(req.query.sourceGroup, sourceGroups),
         keywordValue: parseQueryText(req.query.keywordValue),
@@ -81,11 +86,14 @@ export function createArticlesRoutes(db: AppDatabase) {
         publishedAfter: parseIsoDateQuery(req.query.publishedAfter),
         publishedBefore: parseIsoDateQuery(req.query.publishedBefore),
         hasPublishedAt: parseBooleanQuery(req.query.hasPublishedAt),
+        hasFullText: parseBooleanQuery(req.query.hasFullText),
+        action: parseCsvEnum(req.query.action, actionKinds),
         sort: parseSort(req.query.sort, articleSorts, 'collected'),
         direction: parseDirection(req.query.direction),
         limit: parseIntegerLimit(req.query.limit, { fallback: 100, max: 200 }),
+        offset: parseIntegerOffset(req.query.offset),
       }),
-    });
+    );
   });
 
   return router;

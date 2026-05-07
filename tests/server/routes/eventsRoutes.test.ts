@@ -69,10 +69,73 @@ describe('events routes', () => {
 
       const listResponse = await request(app).get('/api/events');
       expect(listResponse.status).toBe(200);
+      expect(listResponse.body).toMatchObject({
+        total: 1,
+        limit: 50,
+        offset: 0,
+      });
       expect(listResponse.body.items[0].id).toBe(event.id);
 
       const detailResponse = await request(app).get(`/api/events/${event.id}`);
       expect(detailResponse.body.evidence).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('returns paginated event result metadata and facets', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const app = createApp({ db });
+      const events = createEventsRepository(db);
+
+      events.createEvent(createEventInput({
+        title: 'OpenAI official update',
+        confidence: 'high',
+        heatScore: 91,
+        analysisJson: { keywords: ['OpenAI'] },
+      }));
+      events.createEvent(createEventInput({
+        title: 'OpenAI community discussion',
+        confidence: 'medium',
+        heatScore: 66,
+        analysisJson: { keywords: ['OpenAI'] },
+      }));
+      events.createEvent(createEventInput({
+        title: 'Claude unrelated update',
+        confidence: 'low',
+        heatScore: 44,
+        analysisJson: { keywords: ['Claude Code'] },
+      }));
+
+      const response = await request(app)
+        .get('/api/events')
+        .query({
+          q: 'OpenAI',
+          limit: '1',
+          offset: '1',
+          sort: 'heat',
+          direction: 'desc',
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        total: 2,
+        limit: 1,
+        offset: 1,
+      });
+      expect(response.body.items).toHaveLength(1);
+      expect(response.body.facets.confidence).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ value: 'high', count: 1 }),
+          expect.objectContaining({ value: 'medium', count: 1 }),
+        ]),
+      );
+      expect(response.body.facets.keywordValue).toEqual([
+        expect.objectContaining({ value: 'OpenAI', count: 2 }),
+      ]);
     } finally {
       db.close();
     }

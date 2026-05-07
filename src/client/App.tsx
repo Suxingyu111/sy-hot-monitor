@@ -12,8 +12,8 @@ import {
 } from 'lucide-react';
 import {
   createKeyword as createKeywordRequest,
-  fetchArticles,
-  fetchEvents,
+  fetchArticleList,
+  fetchEventList,
   fetchKeywords,
   fetchScanRuns,
   fetchSources,
@@ -37,6 +37,7 @@ import {
 import type {
   ArticleQueryOptions,
   EventQueryOptions,
+  FacetResponse,
   ScanRun,
   ScanRunQueryOptions,
   SourceQueryOptions,
@@ -86,20 +87,114 @@ function hasSourceFilters(filters: SourceQueryOptions): boolean {
   );
 }
 
+function serializeQueryValue(value: string | number | boolean | string[] | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const serialized = Array.isArray(value) ? value.join(',') : String(value);
+  return serialized.trim() ? serialized : undefined;
+}
+
+function dashboardParams(): URLSearchParams | undefined {
+  if (typeof window === 'undefined') return undefined;
+  if (globalThis.process?.env?.NODE_ENV === 'test') return undefined;
+  return new URLSearchParams(window.location.search);
+}
+
+function queryParam(params: URLSearchParams | undefined, key: string): string | undefined {
+  const value = params?.get(key)?.trim();
+  return value || undefined;
+}
+
+function readActiveTabFromUrl(): ActiveTab {
+  const tab = queryParam(dashboardParams(), 'tab');
+  return deckTabs.some((item) => item.id === tab) ? tab as ActiveTab : 'feed';
+}
+
+function readEventFiltersFromUrl(): EventQueryOptions {
+  const params = dashboardParams();
+  const sort = queryParam(params, 'eventSort') as EventQueryOptions['sort'];
+  const filters: EventQueryOptions = {
+    q: queryParam(params, 'eventQ'),
+    confidence: queryParam(params, 'eventConfidence') as EventQueryOptions['confidence'],
+    sourceGroup: queryParam(params, 'eventSourceGroup') as EventQueryOptions['sourceGroup'],
+    keywordValue: queryParam(params, 'eventKeyword'),
+    action: queryParam(params, 'eventAction') as EventQueryOptions['action'],
+  };
+  if (sort) {
+    filters.sort = sort;
+    filters.direction = 'desc';
+  }
+  return filters;
+}
+
+function readArticleFiltersFromUrl(): ArticleQueryOptions {
+  const params = dashboardParams();
+  const sort = queryParam(params, 'articleSort') as ArticleQueryOptions['sort'];
+  const filters: ArticleQueryOptions = {
+    q: queryParam(params, 'articleQ'),
+    scope: queryParam(params, 'articleScope') as ArticleQueryOptions['scope'],
+    sourceGroup: queryParam(params, 'articleSourceGroup') as ArticleQueryOptions['sourceGroup'],
+    keywordValue: queryParam(params, 'articleKeyword'),
+    freshnessStatus: queryParam(params, 'articleFreshness') as ArticleQueryOptions['freshnessStatus'],
+    action: queryParam(params, 'articleAction') as ArticleQueryOptions['action'],
+  };
+  if (sort) {
+    filters.sort = sort;
+    filters.direction = 'desc';
+  }
+  return filters;
+}
+
+function writeDashboardUrl(
+  tab: ActiveTab,
+  eventFilters: EventQueryOptions,
+  articleFilters: ArticleQueryOptions,
+) {
+  if (typeof window === 'undefined') return;
+
+  const params = new URLSearchParams();
+  params.set('tab', tab);
+  const entries: Array<[string, string | number | boolean | string[] | undefined]> = [
+    ['eventQ', eventFilters.q],
+    ['eventConfidence', eventFilters.confidence as string | string[] | undefined],
+    ['eventSourceGroup', eventFilters.sourceGroup as string | string[] | undefined],
+    ['eventKeyword', eventFilters.keywordValue],
+    ['eventAction', eventFilters.action as string | string[] | undefined],
+    ['eventSort', eventFilters.sort],
+    ['articleQ', articleFilters.q],
+    ['articleScope', articleFilters.scope],
+    ['articleSourceGroup', articleFilters.sourceGroup as string | string[] | undefined],
+    ['articleKeyword', articleFilters.keywordValue],
+    ['articleFreshness', articleFilters.freshnessStatus as string | string[] | undefined],
+    ['articleAction', articleFilters.action as string | string[] | undefined],
+    ['articleSort', articleFilters.sort],
+  ];
+
+  for (const [key, value] of entries) {
+    const serialized = serializeQueryValue(value);
+    if (serialized) params.set(key, serialized);
+  }
+
+  window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
+}
+
 export function App() {
   const [events, setEvents] = useState<HotEvent[]>([]);
   const [keywords, setKeywords] = useState<Keyword[]>([]);
   const [scanRuns, setScanRuns] = useState<ScanRun[]>([]);
   const [activeScanRun, setActiveScanRun] = useState<ScanRun | undefined>();
   const [articles, setArticles] = useState<SearchArticle[]>([]);
+  const [eventTotalCount, setEventTotalCount] = useState(0);
+  const [articleTotalCount, setArticleTotalCount] = useState(0);
+  const [eventFacets, setEventFacets] = useState<FacetResponse>({});
+  const [articleFacets, setArticleFacets] = useState<FacetResponse>({});
   const [sources, setSources] = useState<SourceConfig[]>([]);
   const [sourceRows, setSourceRows] = useState<SourceConfig[]>([]);
-  const [articleQuery, setArticleQuery] = useState('');
-  const [eventFilters, setEventFilters] = useState<EventQueryOptions>({});
-  const [articleFilters, setArticleFilters] = useState<ArticleQueryOptions>({});
+  const [articleQuery, setArticleQuery] = useState(() => readArticleFiltersFromUrl().q ?? '');
+  const [eventFilters, setEventFilters] = useState<EventQueryOptions>(() => readEventFiltersFromUrl());
+  const [articleFilters, setArticleFilters] = useState<ArticleQueryOptions>(() => readArticleFiltersFromUrl());
   const [scanRunFilters, setScanRunFilters] = useState<ScanRunQueryOptions>({});
   const [sourceFilters, setSourceFilters] = useState<SourceQueryOptions>({});
-  const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => readActiveTabFromUrl());
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +207,7 @@ export function App() {
   const latestSourcesRequestId = useRef(0);
   const latestSourceRowsRequestId = useRef(0);
   const scanInFlightRef = useRef(false);
+  const initialLoadStartedRef = useRef(false);
 
   const loadEvents = useCallback(async (
     filters: EventQueryOptions = {},
@@ -120,9 +216,11 @@ export function App() {
     latestEventsRequestId.current = requestId;
     setLoading(true);
     try {
-      const nextEvents = await fetchEvents(filters);
+      const nextEvents = await fetchEventList(filters);
       if (requestId !== latestEventsRequestId.current) return;
-      setEvents(nextEvents);
+      setEvents(nextEvents.items);
+      setEventTotalCount(nextEvents.total);
+      setEventFacets(nextEvents.facets);
       setLastUpdatedLabel(formatLastUpdated(new Date()));
     } catch (loadError) {
       if (requestId !== latestEventsRequestId.current) return;
@@ -183,9 +281,11 @@ export function App() {
     const requestId = latestArticlesRequestId.current + 1;
     latestArticlesRequestId.current = requestId;
     try {
-      const nextArticles = await fetchArticles(filters);
+      const nextArticles = await fetchArticleList(filters);
       if (requestId !== latestArticlesRequestId.current) return;
-      setArticles(nextArticles);
+      setArticles(nextArticles.items);
+      setArticleTotalCount(nextArticles.total);
+      setArticleFacets(nextArticles.facets);
     } catch (loadError) {
       if (requestId !== latestArticlesRequestId.current) return;
       setError(loadError instanceof Error ? loadError.message : '文章加载失败');
@@ -228,13 +328,24 @@ export function App() {
   }, [sourceFilters]);
 
   useEffect(() => {
-    void loadEvents();
+    if (initialLoadStartedRef.current) return;
+    initialLoadStartedRef.current = true;
+    void loadEvents(eventFilters);
     void loadKeywords();
     void loadScanRuns();
     void loadActiveScanRun();
-    void loadArticles();
+    void loadArticles(articleFilters);
     void loadSources(true);
-  }, [loadActiveScanRun, loadArticles, loadEvents, loadKeywords, loadScanRuns, loadSources]);
+  }, [
+    articleFilters,
+    eventFilters,
+    loadActiveScanRun,
+    loadArticles,
+    loadEvents,
+    loadKeywords,
+    loadScanRuns,
+    loadSources,
+  ]);
 
   useEffect(() => {
     if (!scanning && activeScanRun?.status !== 'running') {
@@ -312,6 +423,7 @@ export function App() {
   async function handleApplyEventFilters(filters: EventQueryOptions) {
     setError(null);
     setEventFilters(filters);
+    writeDashboardUrl(activeTab, filters, articleFilters);
     await loadEvents(filters);
   }
 
@@ -319,6 +431,7 @@ export function App() {
     setError(null);
     setArticleQuery(filters.q ?? '');
     setArticleFilters(filters);
+    writeDashboardUrl('articles', eventFilters, filters);
     await loadArticles(filters);
   }
 
@@ -384,6 +497,11 @@ export function App() {
     await loadSourceRows(filters);
   }
 
+  function handleTabChange(tab: ActiveTab) {
+    setActiveTab(tab);
+    writeDashboardUrl(tab, eventFilters, articleFilters);
+  }
+
   function renderActivePanel() {
     if (activeTab === 'settings') {
       return (
@@ -412,22 +530,26 @@ export function App() {
       return (
         <ArticlesPanel
           articles={articles}
+          facets={articleFacets}
           filters={articleFilters}
           keywords={keywords}
           onSearch={handleSearchArticles}
           onSetAction={handleSetArticleAction}
           query={articleQuery}
+          totalCount={articleTotalCount}
         />
       );
     }
     return (
       <EventFeed
         events={events}
+        facets={eventFacets}
         filters={eventFilters}
         keywords={keywords}
         loading={loading}
         onApplyFilters={handleApplyEventFilters}
         onSetAction={handleSetEventAction}
+        totalCount={eventTotalCount}
       />
     );
   }
@@ -442,7 +564,7 @@ export function App() {
     {
       id: 'events',
       label: '活跃热点',
-      value: events.length,
+      value: eventTotalCount || events.length,
       detail: scanActive ? `扫描推进中 ${activeScanPercent}%` : '等待新信号',
       Icon: snapshotIcons.events,
     },
@@ -463,7 +585,7 @@ export function App() {
     {
       id: 'articles',
       label: '文章缓存',
-      value: articles.length,
+      value: articleTotalCount || articles.length,
       detail: articleQuery || '全量索引',
       Icon: snapshotIcons.articles,
     },
@@ -557,7 +679,7 @@ export function App() {
             aria-pressed={activeTab === id}
             className={`deck-tab${activeTab === id ? ' deck-tab--active' : ''}`}
             key={id}
-            onClick={() => setActiveTab(id)}
+            onClick={() => handleTabChange(id)}
             type="button"
           >
             <Icon aria-hidden="true" size={17} />

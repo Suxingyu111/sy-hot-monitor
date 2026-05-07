@@ -17,6 +17,7 @@ import {
   parseDirection,
   parseFiniteNumber,
   parseIntegerLimit,
+  parseIntegerOffset,
   parseIsoDateQuery,
   parseQueryText,
   parseSort,
@@ -41,6 +42,7 @@ const sourceGroups = sourcePlatformGroupIds satisfies readonly SourcePlatformGro
 const sourceTypes = ['official', 'community', 'search'] as const;
 const authorityLevels = ['official', 'trusted', 'community'] as const satisfies readonly SourceAuthorityLevel[];
 const freshnessStatuses = ['fresh', 'late', 'stale', 'unknown'] as const satisfies readonly FreshnessStatus[];
+const actionKinds = ['read', 'saved', 'ignored'] as const;
 const eventSorts = [
   'newest',
   'updated',
@@ -56,9 +58,10 @@ export function createEventsRoutes(db: AppDatabase) {
   const events = createEventsRepository(db);
 
   router.get('/', (req, res) => {
-    res.json({
-      items: events.list({
+    res.json(
+      events.listResult({
         limit: parseIntegerLimit(req.query.limit, { fallback: 50, max: 100 }),
+        offset: parseIntegerOffset(req.query.offset),
         query: parseQueryText(req.query.q),
         confidence: parseCsvEnum(req.query.confidence, confidences),
         spoofRisk: parseCsvEnum(req.query.spoofRisk, spoofRisks),
@@ -75,10 +78,11 @@ export function createEventsRoutes(db: AppDatabase) {
         freshnessStatus: parseCsvEnum(req.query.freshnessStatus, freshnessStatuses),
         seenAfter: parseIsoDateQuery(req.query.seenAfter),
         seenBefore: parseIsoDateQuery(req.query.seenBefore),
+        action: parseCsvEnum(req.query.action, actionKinds),
         sort: parseSort(req.query.sort, eventSorts, 'newest'),
         direction: parseDirection(req.query.direction),
       }),
-    });
+    );
   });
 
   router.get('/:id', (req, res) => {

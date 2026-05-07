@@ -4,7 +4,9 @@ import {
   createKeyword,
   createTopic,
   fetchArticleDetail,
+  fetchArticleList,
   fetchArticles,
+  fetchEventList,
   fetchEvents,
   fetchKeywords,
   fetchScanRuns,
@@ -154,6 +156,38 @@ describe('client api', () => {
     await expect(fetchEvents()).resolves.toBe(items);
   });
 
+  it('returns event list metadata and facets from a valid response', async () => {
+    const items = [event];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          items,
+          total: 12,
+          limit: 5,
+          offset: 10,
+          facets: {
+            confidence: [{ value: 'high', label: '高可信', count: 8 }],
+            sourceGroup: [{ value: 'openai', label: 'OpenAI', count: 3 }],
+          },
+        }),
+      }),
+    );
+
+    await expect(fetchEventList({ limit: 5, offset: 10 })).resolves.toEqual({
+      items,
+      total: 12,
+      limit: 5,
+      offset: 10,
+      facets: {
+        confidence: [{ value: 'high', label: '高可信', count: 8 }],
+        sourceGroup: [{ value: 'openai', label: 'OpenAI', count: 3 }],
+      },
+    });
+  });
+
   it('encodes event sorting and filters', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
@@ -172,6 +206,27 @@ describe('client api', () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/events?q=Gemini&confidence=high&platform=rss&minHeat=70&sort=heat&direction=desc',
+    );
+  });
+
+  it('encodes event pagination and action filters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({ items: [], total: 0, limit: 25, offset: 25 }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchEventList({
+      q: 'OpenAI',
+      action: 'saved',
+      limit: 25,
+      offset: 25,
+      sort: 'updated',
+      direction: 'desc',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/events?q=OpenAI&action=saved&sort=updated&direction=desc&limit=25&offset=25',
     );
   });
 
@@ -401,6 +456,36 @@ describe('client api', () => {
     await expect(fetchArticles()).resolves.toEqual([enrichedArticle]);
   });
 
+  it('returns article list metadata and facets from a valid response', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          items: [enrichedArticle],
+          total: 101,
+          limit: 50,
+          offset: 50,
+          facets: {
+            sourceGroup: [{ value: 'hacker-news', label: 'Hacker News', count: 12 }],
+            freshnessStatus: [{ value: 'fresh', label: '新鲜', count: 9 }],
+          },
+        }),
+      }),
+    );
+
+    await expect(fetchArticleList({ limit: 50, offset: 50 })).resolves.toEqual({
+      items: [enrichedArticle],
+      total: 101,
+      limit: 50,
+      offset: 50,
+      facets: {
+        sourceGroup: [{ value: 'hacker-news', label: 'Hacker News', count: 12 }],
+        freshnessStatus: [{ value: 'fresh', label: '新鲜', count: 9 }],
+      },
+    });
+  });
+
   it('encodes article search queries', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
@@ -431,6 +516,29 @@ describe('client api', () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/articles?q=Claude&platform=hacker_news&freshnessStatus=fresh&minScore=0.5&sort=score&direction=desc',
+    );
+  });
+
+  it('encodes article scope pagination action and content-status filters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({ items: [], total: 0, limit: 25, offset: 0 }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchArticleList({
+      q: 'agent',
+      scope: 'title',
+      action: ['saved', 'read'],
+      hasFullText: true,
+      limit: 25,
+      offset: 0,
+      sort: 'relevance',
+      direction: 'desc',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/articles?q=agent&action=saved%2Cread&hasFullText=true&sort=relevance&direction=desc&scope=title&limit=25&offset=0',
     );
   });
 

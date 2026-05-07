@@ -57,6 +57,22 @@ type SortDirection = 'asc' | 'desc';
 
 type QueryValue = string | number | boolean | string[] | undefined;
 
+export interface FacetCount {
+  value: string;
+  label: string;
+  count: number;
+}
+
+export type FacetResponse = Record<string, FacetCount[]>;
+
+export interface ListResponse<T> {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+  facets: FacetResponse;
+}
+
 export interface EventQueryOptions {
   q?: string;
   confidence?: HotEvent['confidence'] | HotEvent['confidence'][];
@@ -74,12 +90,16 @@ export interface EventQueryOptions {
   freshnessStatus?: SearchArticle['freshnessStatus'] | NonNullable<SearchArticle['freshnessStatus']>[];
   seenAfter?: string;
   seenBefore?: string;
+  action?: UserActionKind | UserActionKind[];
   sort?: 'newest' | 'updated' | 'heat' | 'confidence' | 'risk' | 'notification' | 'evidence';
   direction?: SortDirection;
+  limit?: number;
+  offset?: number;
 }
 
 export interface ArticleQueryOptions {
   q?: string;
+  scope?: 'all' | 'title';
   platform?: SourceConfig['platform'] | SourceConfig['platform'][];
   sourceGroup?: SourcePlatformGroup | SourcePlatformGroup[];
   keywordValue?: string;
@@ -94,8 +114,12 @@ export interface ArticleQueryOptions {
   publishedAfter?: string;
   publishedBefore?: string;
   hasPublishedAt?: boolean;
-  sort?: 'collected' | 'published' | 'score' | 'authority' | 'freshness' | 'platform';
+  hasFullText?: boolean;
+  action?: UserActionKind | UserActionKind[];
+  sort?: 'collected' | 'published' | 'score' | 'authority' | 'freshness' | 'platform' | 'relevance';
   direction?: SortDirection;
+  limit?: number;
+  offset?: number;
 }
 
 export interface ScanRunQueryOptions {
@@ -429,6 +453,64 @@ function withQuery(path: string, entries: Array<[string, QueryValue]>): string {
   return query ? `${path}?${query}` : path;
 }
 
+function isFacetCount(data: unknown): data is FacetCount {
+  return (
+    isRecord(data) &&
+    typeof data.value === 'string' &&
+    typeof data.label === 'string' &&
+    isFiniteNumber(data.count)
+  );
+}
+
+function isFacetResponse(data: unknown): data is FacetResponse {
+  return (
+    data === undefined ||
+    (isRecord(data) &&
+      Object.values(data).every((value) => (
+        Array.isArray(value) && value.every(isFacetCount)
+      )))
+  );
+}
+
+function isListResponse<T>(
+  data: unknown,
+  isItem: (item: unknown) => item is T,
+): data is {
+  items: T[];
+  total?: number;
+  limit?: number;
+  offset?: number;
+  facets?: FacetResponse;
+} {
+  return (
+    isRecord(data) &&
+    Array.isArray(data.items) &&
+    data.items.every(isItem) &&
+    isOptionalNumber(data.total) &&
+    isOptionalNumber(data.limit) &&
+    isOptionalNumber(data.offset) &&
+    isFacetResponse(data.facets)
+  );
+}
+
+function normalizeListResponse<T>(
+  data: {
+    items: T[];
+    total?: number;
+    limit?: number;
+    offset?: number;
+    facets?: FacetResponse;
+  },
+): ListResponse<T> {
+  return {
+    items: data.items,
+    total: data.total ?? data.items.length,
+    limit: data.limit ?? data.items.length,
+    offset: data.offset ?? 0,
+    facets: data.facets ?? {},
+  };
+}
+
 function isSearchArticle(data: unknown): data is SearchArticle {
   if (!isRecord(data)) return false;
 
@@ -471,8 +553,8 @@ function isSearchArticle(data: unknown): data is SearchArticle {
   );
 }
 
-function isArticlesResponse(data: unknown): data is { items: SearchArticle[] } {
-  return isRecord(data) && Array.isArray(data.items) && data.items.every(isSearchArticle);
+function isArticlesResponse(data: unknown): data is ListResponse<SearchArticle> {
+  return isListResponse(data, isSearchArticle);
 }
 
 function isSearchArticleDetail(data: unknown): data is SearchArticleDetail {
@@ -552,11 +634,13 @@ function isHotEvent(data: unknown): data is HotEvent {
   );
 }
 
-function isEventsResponse(data: unknown): data is { items: HotEvent[] } {
-  return isRecord(data) && Array.isArray(data.items) && data.items.every(isHotEvent);
+function isEventsResponse(data: unknown): data is ListResponse<HotEvent> {
+  return isListResponse(data, isHotEvent);
 }
 
-export async function fetchEvents(options: EventQueryOptions = {}): Promise<HotEvent[]> {
+export async function fetchEventList(
+  options: EventQueryOptions = {},
+): Promise<ListResponse<HotEvent>> {
   try {
     const response = await fetch(
       withQuery('/api/events', [
@@ -576,17 +660,25 @@ export async function fetchEvents(options: EventQueryOptions = {}): Promise<HotE
         ['maxHeat', options.maxHeat],
         ['seenAfter', options.seenAfter],
         ['seenBefore', options.seenBefore],
+        ['action', options.action],
         ['sort', options.sort],
         ['direction', options.direction],
+        ['limit', options.limit],
+        ['offset', options.offset],
       ]),
     );
     if (!response.ok) throw new Error('热点列表加载失败');
     const data = (await response.json()) as unknown;
     if (!isEventsResponse(data)) throw new Error('热点列表加载失败');
-    return data.items;
+    return normalizeListResponse(data);
   } catch {
     throw new Error('热点列表加载失败');
   }
+}
+
+export async function fetchEvents(options: EventQueryOptions = {}): Promise<HotEvent[]> {
+  const response = await fetchEventList(options);
+  return response.items;
 }
 
 export async function fetchTopics(): Promise<Topic[]> {
@@ -760,9 +852,9 @@ export async function fetchScanRuns(options: ScanRunQueryOptions = {}): Promise<
   }
 }
 
-export async function fetchArticles(
+export async function fetchArticleList(
   queryOrOptions: string | ArticleQueryOptions = '',
-): Promise<SearchArticle[]> {
+): Promise<ListResponse<SearchArticle>> {
   try {
     const options =
       typeof queryOrOptions === 'string'
@@ -784,17 +876,29 @@ export async function fetchArticles(
       ['publishedAfter', options.publishedAfter],
       ['publishedBefore', options.publishedBefore],
       ['hasPublishedAt', options.hasPublishedAt],
+      ['action', options.action],
+      ['hasFullText', options.hasFullText],
       ['sort', options.sort],
       ['direction', options.direction],
+      ['scope', options.scope],
+      ['limit', options.limit],
+      ['offset', options.offset],
     ]);
     const response = await fetch(path);
     if (!response.ok) throw new Error('文章加载失败');
     const data = (await response.json()) as unknown;
     if (!isArticlesResponse(data)) throw new Error('文章加载失败');
-    return data.items;
+    return normalizeListResponse(data);
   } catch {
     throw new Error('文章加载失败');
   }
+}
+
+export async function fetchArticles(
+  queryOrOptions: string | ArticleQueryOptions = '',
+): Promise<SearchArticle[]> {
+  const response = await fetchArticleList(queryOrOptions);
+  return response.items;
 }
 
 export async function fetchArticleDetail(id: string): Promise<SearchArticleDetail> {

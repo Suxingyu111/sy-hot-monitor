@@ -194,9 +194,35 @@ describe('EventFeed', () => {
     render(<EventFeed events={[event]} loading={false} />);
 
     expect(screen.getByText('OpenAI 发布新模型')).toBeInTheDocument();
-    expect(screen.getByText('可信度：high')).toBeInTheDocument();
+    expect(screen.getByText('可信度：高可信')).toBeInTheDocument();
     expect(screen.getByText('OpenAI News')).toBeInTheDocument();
     expect(screen.queryByText('官方来源')).not.toBeInTheDocument();
+  });
+
+  it('shows result summary active filter chips and clears event filters', () => {
+    const onApplyFilters = vi.fn();
+
+    render(
+      <EventFeed
+        events={[event]}
+        filters={{ q: 'Gemini', confidence: 'high', sourceGroup: 'google', sort: 'heat' }}
+        loading={false}
+        onApplyFilters={onApplyFilters}
+        totalCount={12}
+      />,
+    );
+
+    expect(screen.getByText('显示 1-1 / 12 个热点，搜索 “Gemini”，按热度最高排序')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除筛选：搜索 Gemini' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除筛选：可信度 高可信' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除筛选：平台 Google' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '清空热点筛选' }));
+
+    expect(onApplyFilters).toHaveBeenCalledWith({
+      sort: 'newest',
+      direction: 'desc',
+    });
   });
 
   it('shows evidence platform badges and applies platform group filters', () => {
@@ -555,6 +581,40 @@ describe('EventFeed', () => {
 });
 
 describe('ArticlesPanel', () => {
+  it('shows article result summary active filters and clears filters', () => {
+    const onSearch = vi.fn();
+
+    render(
+      <ArticlesPanel
+        articles={[article]}
+        filters={{
+          q: 'agent',
+          scope: 'title',
+          sourceGroup: 'google',
+          freshnessStatus: 'fresh',
+          action: 'saved',
+          sort: 'score',
+        }}
+        onSearch={onSearch}
+        query="agent"
+        totalCount={42}
+      />,
+    );
+
+    expect(screen.getByText('显示 1-1 / 42 篇文章，搜索 “agent”，仅标题，按分数最高排序')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除筛选：范围 仅标题' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除筛选：平台 Google' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除筛选：新鲜度 新鲜' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除筛选：状态 已收藏' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '清空文章筛选' }));
+
+    expect(onSearch).toHaveBeenCalledWith({
+      sort: 'collected',
+      direction: 'desc',
+    });
+  });
+
   it('renders compact article decision signals and expandable enrichment details', () => {
     render(
       <ArticlesPanel
@@ -589,6 +649,36 @@ describe('ArticlesPanel', () => {
     expect(screen.getByText('meta.published_time')).toBeInTheDocument();
     expect(screen.getByText('Full text preview for this article.')).toBeInTheDocument();
     expect(screen.getByText('已有足够数据，本次跳过补采')).toBeInTheDocument();
+  });
+
+  it('loads full article detail when an indexed article is expanded', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({
+        ...article,
+        enrichment: {
+          status: 'success',
+          fullText: 'Complete indexed article body loaded on demand.',
+          fullTextPreview: 'Preview before full text',
+          metadataJson: {},
+          missingReasons: [],
+        },
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <ArticlesPanel
+        articles={[article]}
+        onSearch={vi.fn()}
+        query=""
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '展开详情' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/articles/raw_1'));
+    expect(await screen.findByText('Complete indexed article body loaded on demand.')).toBeInTheDocument();
   });
 
   it('uses enriched canonical URLs for article title and original links', () => {

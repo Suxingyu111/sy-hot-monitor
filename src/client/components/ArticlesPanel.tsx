@@ -13,8 +13,8 @@ import {
   Tag,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { ArticleQueryOptions } from '../api';
-import type { Keyword, SearchArticle } from '../../shared/types';
+import { fetchArticleDetail, type ArticleQueryOptions, type FacetResponse } from '../api';
+import type { Keyword, SearchArticle, SearchArticleDetail } from '../../shared/types';
 import {
   copyArticleSummary,
   engagementLabel,
@@ -34,6 +34,8 @@ interface ArticlesPanelProps {
   articles: SearchArticle[];
   query: string;
   filters?: ArticleQueryOptions;
+  facets?: FacetResponse;
+  totalCount?: number;
   keywords?: Keyword[];
   onSearch: (filters: ArticleQueryOptions) => void | Promise<void>;
   onSetAction?: (input: {
@@ -59,9 +61,30 @@ const articleSortOptions: SignalSelectOption[] = [
   { value: 'collected', label: '最新采集', tone: 'cyan', hint: '最新进入缓存' },
   { value: 'published', label: '最新发布', tone: 'green', hint: '发布时间优先' },
   { value: 'score', label: '分数最高', tone: 'hot', hint: '传播分优先' },
+  { value: 'relevance', label: '相关性最高', tone: 'green', hint: '标题与正文命中优先' },
   { value: 'authority', label: '权威优先', tone: 'violet', hint: '来源权威度优先' },
   { value: 'freshness', label: '新鲜度优先', tone: 'amber', hint: '更适合抢先分享' },
   { value: 'platform', label: '平台名称', tone: 'cyan' },
+];
+
+const articleScopeOptions: SignalSelectOption[] = [
+  { value: 'all', label: '标题和正文', tone: 'muted' },
+  { value: 'title', label: '仅标题', tone: 'green', hint: '减少正文噪声' },
+];
+
+const freshnessOptions: SignalSelectOption[] = [
+  { value: '', label: '全部新鲜度', tone: 'muted' },
+  { value: 'fresh', label: '新鲜', tone: 'green' },
+  { value: 'late', label: '延迟', tone: 'amber' },
+  { value: 'stale', label: '过期', tone: 'red' },
+  { value: 'unknown', label: '未知', tone: 'muted' },
+];
+
+const actionOptions: SignalSelectOption[] = [
+  { value: '', label: '全部状态', tone: 'muted' },
+  { value: 'saved', label: '已收藏', tone: 'green' },
+  { value: 'read', label: '已读', tone: 'cyan' },
+  { value: 'ignored', label: '已忽略', tone: 'red' },
 ];
 
 const defaultArticleFilters: ArticleQueryOptions = {};
@@ -101,6 +124,49 @@ function articleDecisionSummary(article: SearchArticle): string {
   return article.enrichment?.fullTextPreview ?? article.summary;
 }
 
+function articleScopeLabel(scope: ArticleQueryOptions['scope']): string {
+  return scope === 'title' ? '仅标题' : '标题和正文';
+}
+
+function articleFreshnessLabel(value: string): string {
+  if (value === 'fresh') return '新鲜';
+  if (value === 'late') return '延迟';
+  if (value === 'stale') return '过期';
+  return '未知';
+}
+
+function articleActionLabel(value: string): string {
+  if (value === 'saved') return '已收藏';
+  if (value === 'read') return '已读';
+  return '已忽略';
+}
+
+function articleSortLabel(sortValue: ArticleQueryOptions['sort']): string {
+  const option = articleSortOptions.find((item) => item.value === (sortValue ?? 'collected'));
+  return option?.label ?? '最新采集';
+}
+
+function articleResultSummary(
+  articles: SearchArticle[],
+  filters: ArticleQueryOptions,
+  totalCount: number,
+): string {
+  const start = articles.length > 0 ? (filters.offset ?? 0) + 1 : 0;
+  const end = articles.length > 0 ? start + articles.length - 1 : 0;
+  const parts = [`显示 ${start}-${end} / ${totalCount} 篇文章`];
+
+  if (filters.q?.trim()) {
+    parts.push(`搜索 “${filters.q.trim()}”`);
+  }
+
+  if (filters.scope === 'title') {
+    parts.push('仅标题');
+  }
+
+  parts.push(`按${articleSortLabel(filters.sort)}排序`);
+  return parts.join('，');
+}
+
 export function ArticlesPanel({
   articles,
   filters = defaultArticleFilters,
@@ -108,19 +174,29 @@ export function ArticlesPanel({
   query,
   onSearch,
   onSetAction,
+  totalCount,
 }: ArticlesPanelProps) {
   const [searchValue, setSearchValue] = useState(filters.q ?? query);
+  const [scope, setScope] = useState(filters.scope ?? 'all');
   const [sourceGroup, setSourceGroup] = useState(filters.sourceGroup?.toString() ?? '');
   const [keywordValue, setKeywordValue] = useState(filters.keywordValue ?? '');
+  const [freshnessStatus, setFreshnessStatus] = useState(filters.freshnessStatus?.toString() ?? '');
+  const [action, setAction] = useState(filters.action?.toString() ?? '');
   const [sort, setSort] = useState(filters.sort ?? '');
   const [searching, setSearching] = useState(false);
   const [expandedArticleIds, setExpandedArticleIds] = useState<Set<string>>(() => new Set());
+  const [articleDetails, setArticleDetails] = useState<Record<string, SearchArticleDetail>>({});
+  const [detailLoadingIds, setDetailLoadingIds] = useState<Set<string>>(() => new Set());
+  const [detailErrors, setDetailErrors] = useState<Record<string, string | undefined>>({});
   const searchInFlightRef = useRef(false);
 
   useEffect(() => {
     setSearchValue(filters.q ?? query);
+    setScope(filters.scope ?? 'all');
     setSourceGroup(filters.sourceGroup?.toString() ?? '');
     setKeywordValue(filters.keywordValue ?? '');
+    setFreshnessStatus(filters.freshnessStatus?.toString() ?? '');
+    setAction(filters.action?.toString() ?? '');
     setSort(filters.sort ?? '');
   }, [filters, query]);
 
@@ -133,8 +209,11 @@ export function ArticlesPanel({
     try {
       await onSearch({
         q: searchValue.trim() || undefined,
+        scope: scope === 'title' ? 'title' : undefined,
         sourceGroup: sourceGroup ? sourceGroup as ArticleQueryOptions['sourceGroup'] : undefined,
         keywordValue: keywordValue || undefined,
+        freshnessStatus: freshnessStatus ? freshnessStatus as ArticleQueryOptions['freshnessStatus'] : undefined,
+        action: action ? action as ArticleQueryOptions['action'] : undefined,
         sort: sort ? sort as ArticleQueryOptions['sort'] : undefined,
         direction: sort ? 'desc' : undefined,
       });
@@ -144,16 +223,37 @@ export function ArticlesPanel({
     }
   }
 
-  function toggleExpandedArticle(id: string) {
+  async function toggleExpandedArticle(article: SearchArticle) {
+    const willExpand = !expandedArticleIds.has(article.id);
     setExpandedArticleIds((current) => {
       const next = new Set(current);
-      if (next.has(id)) {
-        next.delete(id);
+      if (next.has(article.id)) {
+        next.delete(article.id);
       } else {
-        next.add(id);
+        next.add(article.id);
       }
       return next;
     });
+
+    if (!willExpand || articleDetails[article.id]) {
+      return;
+    }
+
+    setDetailLoadingIds((current) => new Set(current).add(article.id));
+    setDetailErrors((current) => ({ ...current, [article.id]: undefined }));
+
+    try {
+      const detail = await fetchArticleDetail(article.id);
+      setArticleDetails((current) => ({ ...current, [article.id]: detail }));
+    } catch {
+      setDetailErrors((current) => ({ ...current, [article.id]: '正文加载失败' }));
+    } finally {
+      setDetailLoadingIds((current) => {
+        const next = new Set(current);
+        next.delete(article.id);
+        return next;
+      });
+    }
   }
 
   async function handleSetAction(
@@ -176,6 +276,62 @@ export function ArticlesPanel({
       // Clipboard access can be denied outside secure contexts or without permission.
     }
   }
+
+  function syncSearchControls(nextFilters: ArticleQueryOptions) {
+    setSearchValue(nextFilters.q ?? '');
+    setScope(nextFilters.scope ?? 'all');
+    setSourceGroup(nextFilters.sourceGroup?.toString() ?? '');
+    setKeywordValue(nextFilters.keywordValue ?? '');
+    setFreshnessStatus(nextFilters.freshnessStatus?.toString() ?? '');
+    setAction(nextFilters.action?.toString() ?? '');
+    setSort(nextFilters.sort ?? '');
+  }
+
+  function applyArticleFilterPatch(nextFilters: ArticleQueryOptions) {
+    syncSearchControls(nextFilters);
+    void onSearch(nextFilters);
+  }
+
+  function removeArticleFilter(key: keyof ArticleQueryOptions) {
+    const nextFilters: ArticleQueryOptions = { ...filters };
+    delete nextFilters[key];
+    applyArticleFilterPatch(nextFilters);
+  }
+
+  function clearArticleFilters() {
+    applyArticleFilterPatch({ sort: 'collected', direction: 'desc' });
+  }
+
+  const activeFilterChips: Array<{ key: keyof ArticleQueryOptions; label: string }> = [];
+  if (filters.q?.trim()) {
+    activeFilterChips.push({ key: 'q', label: `搜索 ${filters.q.trim()}` });
+  }
+  if (filters.scope === 'title') {
+    activeFilterChips.push({ key: 'scope', label: `范围 ${articleScopeLabel(filters.scope)}` });
+  }
+  if (typeof filters.sourceGroup === 'string') {
+    activeFilterChips.push({
+      key: 'sourceGroup',
+      label: `平台 ${sourcePlatformGroupDefinition(filters.sourceGroup).label}`,
+    });
+  }
+  if (filters.keywordValue?.trim()) {
+    activeFilterChips.push({ key: 'keywordValue', label: `关键字 ${filters.keywordValue.trim()}` });
+  }
+  if (typeof filters.freshnessStatus === 'string') {
+    activeFilterChips.push({
+      key: 'freshnessStatus',
+      label: `新鲜度 ${articleFreshnessLabel(filters.freshnessStatus)}`,
+    });
+  }
+  if (typeof filters.action === 'string') {
+    activeFilterChips.push({
+      key: 'action',
+      label: `状态 ${articleActionLabel(filters.action)}`,
+    });
+  }
+
+  const resolvedTotalCount = totalCount ?? articles.length;
 
   return (
     <section className="panel articles-panel" aria-label="文章索引">
@@ -207,6 +363,13 @@ export function ArticlesPanel({
         </div>
         <div className="filter-toolbar filter-toolbar--inline">
           <SignalSelect
+            id="article-filter-scope"
+            label="搜索范围"
+            onChange={(nextScope) => setScope(nextScope === 'title' ? 'title' : 'all')}
+            options={articleScopeOptions}
+            value={scope}
+          />
+          <SignalSelect
             id="article-filter-platform"
             label="文章平台"
             onChange={setSourceGroup}
@@ -219,6 +382,20 @@ export function ArticlesPanel({
             onChange={setKeywordValue}
             options={keywordOptions(keywords)}
             value={keywordValue}
+          />
+          <SignalSelect
+            id="article-filter-freshness"
+            label="文章新鲜度"
+            onChange={setFreshnessStatus}
+            options={freshnessOptions}
+            value={freshnessStatus}
+          />
+          <SignalSelect
+            id="article-filter-action"
+            label="文章状态"
+            onChange={setAction}
+            options={actionOptions}
+            value={action}
           />
           <SignalSelect
             id="article-filter-sort"
@@ -234,6 +411,29 @@ export function ArticlesPanel({
         </div>
       </form>
 
+      <div className="result-toolbar" aria-label="文章结果概览">
+        <p className="result-summary" role="status">
+          {articleResultSummary(articles, filters, resolvedTotalCount)}
+        </p>
+        {activeFilterChips.length > 0 ? (
+          <div className="active-filter-chips" aria-label="当前文章筛选">
+            {activeFilterChips.map((chip) => (
+              <button
+                className="filter-chip"
+                key={`${chip.key}-${chip.label}`}
+                onClick={() => removeArticleFilter(chip.key)}
+                type="button"
+              >
+                移除筛选：{chip.label}
+              </button>
+            ))}
+            <button className="filter-chip filter-chip--clear" onClick={clearArticleFilters} type="button">
+              清空文章筛选
+            </button>
+          </div>
+        ) : null}
+      </div>
+
       {articles.length === 0 ? (
         <div className="article-empty" role="status">
           {query ? '没有找到相关文章' : '暂无搜索文章'}
@@ -244,10 +444,17 @@ export function ArticlesPanel({
             const destinationUrl = articleDestinationUrl(article);
             const isSafeUrl = isSafeArticleUrl(destinationUrl);
             const expanded = expandedArticleIds.has(article.id);
+            const articleDetail = articleDetails[article.id];
+            const loadingDetail = detailLoadingIds.has(article.id);
+            const detailError = detailErrors[article.id];
             const engagementText = engagementLabel(article.engagementSummary);
             const missingText = enrichmentMissingLabel(article.enrichment);
             const enrichmentPublishedAt = article.enrichment?.publishedAt;
             const publishedAtSource = article.enrichment?.publishedAtSource;
+            const fullText =
+              articleDetail?.enrichment?.fullText ??
+              articleDetail?.enrichment?.fullTextPreview ??
+              article.enrichment?.fullTextPreview;
             const platformGroup = sourceDisplayGroupFor({
               name: article.sourceName,
               platform: article.platform,
@@ -361,7 +568,7 @@ export function ArticlesPanel({
                   <button
                     aria-expanded={expanded}
                     className="article-card__open"
-                    onClick={() => toggleExpandedArticle(article.id)}
+                    onClick={() => void toggleExpandedArticle(article)}
                     type="button"
                   >
                     {expanded ? (
@@ -386,6 +593,12 @@ export function ArticlesPanel({
 
                 {expanded ? (
                   <div className="article-card__details">
+                    {loadingDetail ? (
+                      <p className="article-card__missing">正在加载正文</p>
+                    ) : null}
+                    {detailError ? (
+                      <p className="article-card__missing">{detailError}</p>
+                    ) : null}
                     {article.enrichment?.author ? (
                       <span>
                         <strong>作者</strong>
@@ -416,9 +629,9 @@ export function ArticlesPanel({
                         <span>{article.enrichment.fetchedAt}</span>
                       </span>
                     ) : null}
-                    {article.enrichment?.fullTextPreview ? (
+                    {fullText ? (
                       <p className="article-card__fulltext">
-                        {article.enrichment.fullTextPreview}
+                        {fullText}
                       </p>
                     ) : null}
                     {missingText ? (

@@ -17,7 +17,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { fetchArticleDetail, type EventQueryOptions } from '../api';
+import { fetchArticleDetail, type EventQueryOptions, type FacetResponse } from '../api';
 import type {
   EventEvidence,
   HotEvent,
@@ -41,6 +41,8 @@ interface EventFeedProps {
   events: HotEvent[];
   loading: boolean;
   filters?: EventQueryOptions;
+  facets?: FacetResponse;
+  totalCount?: number;
   keywords?: Keyword[];
   onApplyFilters?: (filters: EventQueryOptions) => void | Promise<void>;
   onSetAction?: (input: {
@@ -138,6 +140,39 @@ function getRiskLabel(risk: HotEvent['spoofRisk']) {
   return '低风险';
 }
 
+function getConfidenceLabel(confidenceValue: HotEvent['confidence']) {
+  if (confidenceValue === 'high') return '高可信';
+  if (confidenceValue === 'medium') return '中可信';
+  return '低可信';
+}
+
+function eventSortLabel(sortValue: EventQueryOptions['sort']): string {
+  const option = eventSortOptions.find((item) => item.value === (sortValue ?? 'newest'));
+  return option?.label ?? '最新发现';
+}
+
+function eventSourceGroupLabel(group: EventQueryOptions['sourceGroup']): string {
+  if (typeof group !== 'string') return '';
+  return sourcePlatformGroupDefinition(group as SourcePlatformGroup).label;
+}
+
+function eventResultSummary(
+  events: HotEvent[],
+  filters: EventQueryOptions,
+  totalCount: number,
+): string {
+  const start = events.length > 0 ? (filters.offset ?? 0) + 1 : 0;
+  const end = events.length > 0 ? start + events.length - 1 : 0;
+  const parts = [`显示 ${start}-${end} / ${totalCount} 个热点`];
+
+  if (filters.q?.trim()) {
+    parts.push(`搜索 “${filters.q.trim()}”`);
+  }
+
+  parts.push(`按${eventSortLabel(filters.sort)}排序`);
+  return parts.join('，');
+}
+
 function getHeatBand(heatScore: number) {
   if (heatScore >= 85) return 'critical';
   if (heatScore >= 65) return 'hot';
@@ -180,6 +215,7 @@ export function EventFeed({
   loading,
   onApplyFilters = () => undefined,
   onSetAction,
+  totalCount,
 }: EventFeedProps) {
   const [query, setQuery] = useState(filters.q ?? '');
   const [confidence, setConfidence] = useState(filters.confidence?.toString() ?? '');
@@ -212,18 +248,36 @@ export function EventFeed({
     });
   }
 
+  function syncFilterControls(nextFilters: EventQueryOptions) {
+    setQuery(nextFilters.q ?? '');
+    setConfidence(nextFilters.confidence?.toString() ?? '');
+    setSourceGroup(nextFilters.sourceGroup?.toString() ?? '');
+    setKeywordValue(nextFilters.keywordValue ?? '');
+    setSort(nextFilters.sort ?? 'newest');
+  }
+
+  function applyEventFilterPatch(nextFilters: EventQueryOptions) {
+    syncFilterControls(nextFilters);
+    void onApplyFilters(nextFilters);
+  }
+
+  function removeEventFilter(key: keyof EventQueryOptions) {
+    const nextFilters: EventQueryOptions = { ...filters };
+    delete nextFilters[key];
+    applyEventFilterPatch(nextFilters);
+  }
+
+  function clearEventFilters() {
+    applyEventFilterPatch({ sort: 'newest', direction: 'desc' });
+  }
+
   function applyQuickFilter(nextFilters: EventQueryOptions) {
     const mergedFilters: EventQueryOptions = {
       sort,
       direction: 'desc',
       ...nextFilters,
     };
-    setQuery(mergedFilters.q ?? '');
-    setConfidence(mergedFilters.confidence?.toString() ?? '');
-    setSourceGroup(mergedFilters.sourceGroup?.toString() ?? '');
-    setKeywordValue(mergedFilters.keywordValue ?? '');
-    setSort(mergedFilters.sort ?? 'newest');
-    void onApplyFilters(mergedFilters);
+    applyEventFilterPatch(mergedFilters);
   }
 
   async function handleSetAction(event: HotEvent, action: UserActionKind) {
@@ -274,6 +328,56 @@ export function EventFeed({
       });
     }
   }
+
+  const activeFilterChips: Array<{ key: keyof EventQueryOptions; label: string }> = [];
+  if (filters.q?.trim()) {
+    activeFilterChips.push({ key: 'q', label: `搜索 ${filters.q.trim()}` });
+  }
+  if (typeof filters.confidence === 'string') {
+    activeFilterChips.push({
+      key: 'confidence',
+      label: `可信度 ${getConfidenceLabel(filters.confidence)}`,
+    });
+  }
+  if (typeof filters.sourceGroup === 'string') {
+    activeFilterChips.push({
+      key: 'sourceGroup',
+      label: `平台 ${eventSourceGroupLabel(filters.sourceGroup)}`,
+    });
+  }
+  if (filters.keywordValue?.trim()) {
+    activeFilterChips.push({ key: 'keywordValue', label: `关键字 ${filters.keywordValue.trim()}` });
+  }
+  if (typeof filters.action === 'string') {
+    const actionLabel = filters.action === 'saved' ? '已收藏' : filters.action === 'read' ? '已读' : '已忽略';
+    activeFilterChips.push({ key: 'action', label: `状态 ${actionLabel}` });
+  }
+
+  const resolvedTotalCount = totalCount ?? events.length;
+  const resultControls = (
+    <div className="result-toolbar" aria-label="热点结果概览">
+      <p className="result-summary" role="status">
+        {eventResultSummary(events, filters, resolvedTotalCount)}
+      </p>
+      {activeFilterChips.length > 0 ? (
+        <div className="active-filter-chips" aria-label="当前热点筛选">
+          {activeFilterChips.map((chip) => (
+            <button
+              className="filter-chip"
+              key={`${chip.key}-${chip.label}`}
+              onClick={() => removeEventFilter(chip.key)}
+              type="button"
+            >
+              移除筛选：{chip.label}
+            </button>
+          ))}
+          <button className="filter-chip filter-chip--clear" onClick={clearEventFilters} type="button">
+            清空热点筛选
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
 
   const filterControls = (
     <form className="filter-toolbar" onSubmit={handleFilterSubmit}>
@@ -341,6 +445,7 @@ export function EventFeed({
     return (
       <section className="feed-panel feed-panel--loading" aria-label="热点信息流">
         {filterControls}
+        {resultControls}
         <div className="radar-loader" role="status" aria-live="polite">
           <ScanLine aria-hidden="true" size={22} />
           <span>正在同步雷达信号</span>
@@ -353,6 +458,7 @@ export function EventFeed({
     return (
       <section className="feed-panel empty-state" aria-label="热点信息流">
         {filterControls}
+        {resultControls}
         <div className="empty-state__content">
           <div className="empty-state__marker" aria-hidden="true">
             <RadioTower size={28} />
@@ -369,6 +475,7 @@ export function EventFeed({
   return (
     <section className="feed-panel event-feed" aria-label="热点信息流">
       {filterControls}
+      {resultControls}
       <div className="reason-toolbar" aria-label="来源展示选项">
         <button type="button" onClick={() => setTrustedOnly((value) => !value)}>
           {trustedOnly ? '显示全部来源' : '只看官方/可信来源'}
@@ -462,7 +569,7 @@ export function EventFeed({
               <div className="signal-grid" aria-label="信任信号">
                 <span className="signal-pill signal-pill--verified">
                   <ShieldCheck aria-hidden="true" size={16} />
-                  可信度：{event.confidence}
+                  可信度：{getConfidenceLabel(event.confidence)}
                 </span>
                 <span className="signal-pill signal-pill--heat">
                   <Flame aria-hidden="true" size={16} />
