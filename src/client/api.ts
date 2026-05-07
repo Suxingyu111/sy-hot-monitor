@@ -836,16 +836,15 @@ export async function updateSource(
 export async function triggerScan(sourceId?: string): Promise<void> {
   try {
     const trimmedSourceId = sourceId?.trim();
-    const response = await fetch(
-      '/api/scans',
-      trimmedSourceId
-        ? {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sourceId: trimmedSourceId }),
-          }
-        : { method: 'POST' },
-    );
+    const response = await fetch('/api/scans', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(
+        trimmedSourceId
+          ? { sourceId: trimmedSourceId }
+          : { forceAllSources: true },
+      ),
+    });
     if (!response.ok) throw new Error('扫描触发失败');
   } catch {
     throw new Error('扫描触发失败');

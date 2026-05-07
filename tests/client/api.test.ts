@@ -377,6 +377,18 @@ describe('client api', () => {
     });
   });
 
+  it('posts force-all scan payload for default manual scans', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(triggerScan()).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith('/api/scans', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceAllSources: true }),
+    });
+  });
+
   it('returns scan runs from a valid response', async () => {
     const items = [
       {

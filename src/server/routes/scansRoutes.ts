@@ -57,13 +57,13 @@ export function createScansRoutes(
   router.post('/', async (req, res) => {
     const sourceId =
       typeof req.body?.sourceId === 'string' ? req.body.sourceId.trim() : undefined;
-    const forceAllSources = req.body?.forceAllSources === true;
+    const dueSourcesOnly = req.body?.forceAllSources === false;
     const result = await runScan(
       sourceId
         ? { sourceId }
-        : forceAllSources
-          ? { forceAllSources: true }
-          : {},
+        : dueSourcesOnly
+          ? {}
+          : { forceAllSources: true },
     );
     res.status(202).json(result);
   });
