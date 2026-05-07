@@ -12,6 +12,7 @@ import {
   type CreateEventInput,
 } from '../../../src/server/storage/eventsRepository';
 import { createNotificationsRepository } from '../../../src/server/storage/notificationsRepository';
+import { createRawItemEnrichmentsRepository } from '../../../src/server/storage/rawItemEnrichmentsRepository';
 import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRepository';
 
 function createEventInput(
@@ -182,6 +183,135 @@ describe('email notifier', () => {
       expect(message.html).toContain('官方');
       expect(message.html).toContain('打开原文');
       expect(message.html).not.toContain('查看事件详情');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('renders a rich intelligence briefing from collected signals, source metadata and extracted article body', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const [officialItem, xItem] = createRawItemsRepository(db).saveMany([
+        {
+          sourceType: 'official',
+          platform: 'rss',
+          authorityLevel: 'official',
+          url: 'https://openai.com/news/agent-brief',
+          title: 'OpenAI Agent Brief',
+          content: 'RSS 摘要片段，不是完整正文。',
+          publishedAt: '2026-05-05T02:00:00.000Z',
+          collectedAt: '2026-05-05T02:05:00.000Z',
+          score: 0.96,
+          rawJson: { keywordValue: 'Agent' },
+        },
+        {
+          sourceType: 'community',
+          platform: 'x',
+          authorityLevel: 'community',
+          url: 'https://x.com/example/status/1',
+          title: 'Agent discussion',
+          content: '社区帖子正文提到了 Agent 发布。',
+          publishedAt: '2026-05-05T02:03:00.000Z',
+          collectedAt: '2026-05-05T02:06:00.000Z',
+          score: 0.74,
+          engagementJson: {
+            likes: 1200,
+            reposts: 240,
+            replies: 88,
+            views: 56000,
+          },
+          rawJson: { keywordValue: 'Agent' },
+        },
+      ]);
+      createRawItemEnrichmentsRepository(db).upsert({
+        rawItemId: officialItem?.id ?? '',
+        canonicalUrl: 'https://openai.com/news/agent-brief',
+        resolvedUrl: 'https://openai.com/news/agent-brief',
+        extractedTitle: 'OpenAI Agent Brief',
+        excerpt: '官方完整摘要：OpenAI 介绍新的 Agent 能力和发布时间。',
+        fullText:
+          '这是 enrichment 抽取到的完整正文第一段。\n\n这是完整正文第二段，解释 Agent 能力、发布时间和影响范围。',
+        author: 'OpenAI',
+        siteName: 'OpenAI 官方博客',
+        language: 'zh-CN',
+        publishedAt: '2026-05-05T02:00:00.000Z',
+        publishedAtSource: 'metadata',
+        metadataJson: { contentType: 'article' },
+        status: 'success',
+        fetchedAt: '2026-05-05T02:07:00.000Z',
+      });
+      createEventsRepository(db).createEvent(
+        createEventInput({
+          title: 'OpenAI Agent Brief',
+          summary: '官方和社区同时出现 Agent 相关信号。',
+          heatScore: 88,
+          evidence: [
+            {
+              rawItemId: officialItem?.id,
+              url: 'https://openai.com/news/agent-brief',
+              title: 'OpenAI Agent Brief',
+              reason: '官方公告命中核心关键词',
+            },
+            {
+              rawItemId: xItem?.id,
+              url: 'https://x.com/example/status/1',
+              title: 'Agent discussion',
+              reason: 'X 社区互动快速增长',
+            },
+          ],
+          analysisJson: {
+            shouldNotify: true,
+            analysisMode: 'llm',
+            evidenceGrade: 'A',
+            preAnalysisHeatScore: 82,
+            signalScores: {
+              freshnessScore: 92,
+              relevanceScore: 89,
+              credibilityScore: 84,
+              momentumScore: 77,
+              coverageScore: 71,
+              noveltyScore: 66,
+              riskScore: 18,
+              evidenceStrengthScore: 90,
+            },
+            freshnessStatusCounts: { fresh: 2 },
+            sourcePlatforms: ['rss', 'x'],
+          },
+        }),
+      );
+      const sendMail = vi.fn().mockResolvedValue({ messageId: 'msg_1' });
+
+      const notifier = createEmailNotifier({
+        db,
+        transporter: { sendMail },
+        mailFrom: 'AI Hot Monitor <sender@example.com>',
+        mailTo: 'reader@example.com',
+        appBaseUrl: 'http://localhost:5173',
+      });
+
+      await expect(notifier.notifyImmediateEvents()).resolves.toBe(1);
+
+      const message = sendMail.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(message.subject).toContain('热度 88');
+      expect(message.html).toContain('信号强度');
+      expect(message.html).toContain('证据等级 A');
+      expect(message.html).toContain('新鲜度 92');
+      expect(message.html).toContain('覆盖度 71');
+      expect(message.html).toContain('来源覆盖');
+      expect(message.html).toContain('RSS 1');
+      expect(message.html).toContain('X 1');
+      expect(message.html).toContain('正文抽取：成功 1 / 待补采 1');
+      expect(message.html).toContain('摘要：官方完整摘要');
+      expect(message.html).toContain('采纳理由：官方公告命中核心关键词');
+      expect(message.html).toContain('OpenAI 官方博客');
+      expect(message.html).toContain('作者：OpenAI');
+      expect(message.html).toContain('互动：likes 1200');
+      expect(message.html).toContain('这是 enrichment 抽取到的完整正文第一段。');
+      expect(message.text).toContain('信号强度');
+      expect(message.text).toContain('采纳理由：官方公告命中核心关键词');
+      expect(message.text).toContain('这是 enrichment 抽取到的完整正文第一段。');
     } finally {
       db.close();
     }

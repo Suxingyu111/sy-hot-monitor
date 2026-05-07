@@ -1,6 +1,12 @@
 import nodemailer from 'nodemailer';
 import { createHash } from 'node:crypto';
-import type { HotEvent, RawCandidate } from '../../shared/types.js';
+import type {
+  ContentEnrichmentDetail,
+  EventEvidence,
+  HotEvent,
+  RawCandidate,
+  SearchArticleDetail,
+} from '../../shared/types.js';
 import {
   cleanReadableText,
   type ArticleContentFetcher,
@@ -143,13 +149,29 @@ function sourceContentUrls(candidate: RawCandidate): string[] {
   return urls;
 }
 
+interface ResolvedSourceContent {
+  content: string;
+  source: NonNullable<EmailSourceArticle['contentSource']>;
+}
+
 async function resolveSourceContent(
   candidate: RawCandidate,
   contentFetcher: ArticleContentFetcher | undefined,
-): Promise<string> {
+  enrichment: ContentEnrichmentDetail | undefined,
+): Promise<ResolvedSourceContent> {
   let bestContent = normalizeContent(cleanReadableText(candidate.content));
+  let source: ResolvedSourceContent['source'] = 'collected_content';
+
+  const enrichedContent = normalizeContent(
+    cleanReadableText(enrichment?.fullText ?? ''),
+  );
+  if (enrichedContent.length > bestContent.length) {
+    bestContent = enrichedContent;
+    source = 'enrichment_full_text';
+  }
+
   if (!contentFetcher) {
-    return bestContent;
+    return { content: bestContent, source };
   }
 
   for (const url of sourceContentUrls(candidate)) {
@@ -159,13 +181,14 @@ async function resolveSourceContent(
       );
       if (fetchedContent.length > bestContent.length) {
         bestContent = fetchedContent;
+        source = 'fetched_page';
       }
     } catch {
       // Keep the best content collected so far.
     }
   }
 
-  return bestContent;
+  return { content: bestContent, source };
 }
 
 function translationInputForCandidate(
@@ -187,31 +210,156 @@ function translationInputForCandidate(
   };
 }
 
+function primitiveMetrics(
+  value: Record<string, unknown> | undefined,
+): Record<string, number | string | boolean> | undefined {
+  if (!value) {
+    return undefined;
+  }
+
+  const metrics: Record<string, number | string | boolean> = {};
+
+  for (const [key, metric] of Object.entries(value)) {
+    if (
+      typeof metric === 'number' ||
+      typeof metric === 'string' ||
+      typeof metric === 'boolean'
+    ) {
+      metrics[key] = metric;
+    }
+  }
+
+  return Object.keys(metrics).length > 0 ? metrics : undefined;
+}
+
+function stringFromRecord(
+  value: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const item = value[key];
+  return typeof item === 'string' && item.trim() ? item.trim() : undefined;
+}
+
+function cleanedOptionalText(value: string | undefined): string | undefined {
+  const cleaned = normalizeContent(cleanReadableText(value ?? ''));
+  return cleaned ? cleaned : undefined;
+}
+
+function articleMetadata(
+  candidate: RawCandidate,
+  evidence: EventEvidence | undefined,
+  detail: SearchArticleDetail | undefined,
+  resolved: ResolvedSourceContent,
+): Pick<
+  EmailSourceArticle,
+  | 'rawItemId'
+  | 'url'
+  | 'originalTitle'
+  | 'originalContent'
+  | 'platform'
+  | 'sourceType'
+  | 'authorityLevel'
+  | 'publishedAt'
+  | 'collectedAt'
+  | 'sourceName'
+  | 'externalId'
+  | 'evidenceReason'
+  | 'score'
+  | 'keywordValue'
+  | 'engagementSummary'
+  | 'engagementMetrics'
+  | 'publishedAtPrecision'
+  | 'freshnessStatus'
+  | 'excerpt'
+  | 'author'
+  | 'siteName'
+  | 'language'
+  | 'canonicalUrl'
+  | 'resolvedUrl'
+  | 'enrichmentStatus'
+  | 'enrichmentErrorMessage'
+  | 'enrichmentMissingReasons'
+  | 'enrichmentFetchedAt'
+  | 'contentSource'
+> {
+  const enrichment = detail?.enrichment;
+  const excerpt =
+    cleanedOptionalText(enrichment?.excerpt) ??
+    cleanedOptionalText(stringFromRecord(candidate.rawJson, 'content')) ??
+    cleanedOptionalText(candidate.content) ??
+    cleanedOptionalText(detail?.summary);
+  const engagementSummary =
+    evidence?.engagementSummary ?? detail?.engagementSummary;
+  const engagementMetrics =
+    primitiveMetrics(evidence?.engagementJson) ??
+    primitiveMetrics(detail?.engagementJson) ??
+    primitiveMetrics(candidate.engagementJson);
+
+  return {
+    rawItemId: candidate.id ?? '',
+    url: candidate.url,
+    originalTitle: candidate.title,
+    originalContent: resolved.content,
+    platform: candidate.platform ?? 'unknown',
+    sourceType: candidate.sourceType,
+    authorityLevel: candidate.authorityLevel ?? 'community',
+    publishedAt: evidence?.publishedAt ?? detail?.publishedAt ?? candidate.publishedAt,
+    collectedAt: evidence?.collectedAt ?? detail?.collectedAt ?? candidate.collectedAt,
+    sourceName: evidence?.sourceName ?? detail?.sourceName,
+    externalId: candidate.externalId ?? detail?.externalId,
+    evidenceReason: evidence?.reason,
+    score: evidence?.score ?? detail?.score ?? candidate.score,
+    keywordValue:
+      evidence?.keywordValue ??
+      detail?.keywordValue ??
+      stringFromRecord(candidate.rawJson, 'keywordValue'),
+    engagementSummary,
+    engagementMetrics,
+    publishedAtPrecision:
+      evidence?.publishedAtPrecision ??
+      detail?.publishedAtPrecision ??
+      candidate.publishedAtPrecision,
+    freshnessStatus:
+      evidence?.freshnessStatus ?? detail?.freshnessStatus ?? candidate.freshnessStatus,
+    excerpt,
+    author: enrichment?.author,
+    siteName: enrichment?.siteName,
+    language: enrichment?.language,
+    canonicalUrl: enrichment?.canonicalUrl,
+    resolvedUrl: enrichment?.resolvedUrl,
+    enrichmentStatus: enrichment?.status,
+    enrichmentErrorMessage: enrichment?.errorMessage,
+    enrichmentMissingReasons: enrichment?.missingReasons,
+    enrichmentFetchedAt: enrichment?.fetchedAt,
+    contentSource: resolved.source,
+  };
+}
+
 async function articleForCandidate(
   candidate: RawCandidate,
   translator: EmailTranslator,
   contentFetcher: ArticleContentFetcher | undefined,
+  evidence: EventEvidence | undefined,
+  detail: SearchArticleDetail | undefined,
 ): Promise<EmailSourceArticle | undefined> {
   if (!candidate.id) {
     return undefined;
   }
 
-  const originalContent = await resolveSourceContent(candidate, contentFetcher);
+  const resolved = await resolveSourceContent(
+    candidate,
+    contentFetcher,
+    detail?.enrichment,
+  );
+  const originalContent = resolved.content;
   const input = translationInputForCandidate(candidate, originalContent);
+  const metadata = articleMetadata(candidate, evidence, detail, resolved);
 
   if (!input) {
     return {
-      rawItemId: candidate.id,
-      url: candidate.url,
-      originalTitle: candidate.title,
+      ...metadata,
       title: candidate.title,
-      originalContent,
       content: originalContent,
-      platform: candidate.platform ?? 'unknown',
-      sourceType: candidate.sourceType,
-      authorityLevel: candidate.authorityLevel ?? 'community',
-      publishedAt: candidate.publishedAt,
-      collectedAt: candidate.collectedAt,
       translationStatus: 'original',
     };
   }
@@ -221,32 +369,16 @@ async function articleForCandidate(
     const translatedContent = normalizeContent(cleanReadableText(translated.content));
 
     return {
-      rawItemId: candidate.id,
-      url: candidate.url,
-      originalTitle: candidate.title,
+      ...metadata,
       title: cleanReadableText(translated.title) || candidate.title,
-      originalContent,
       content: translatedContent || originalContent,
-      platform: candidate.platform ?? 'unknown',
-      sourceType: candidate.sourceType,
-      authorityLevel: candidate.authorityLevel ?? 'community',
-      publishedAt: candidate.publishedAt,
-      collectedAt: candidate.collectedAt,
       translationStatus: translated.model === 'passthrough' ? 'original' : 'translated',
     };
   } catch (error) {
     return {
-      rawItemId: candidate.id,
-      url: candidate.url,
-      originalTitle: candidate.title,
+      ...metadata,
       title: candidate.title,
-      originalContent,
       content: originalContent,
-      platform: candidate.platform ?? 'unknown',
-      sourceType: candidate.sourceType,
-      authorityLevel: candidate.authorityLevel ?? 'community',
-      publishedAt: candidate.publishedAt,
-      collectedAt: candidate.collectedAt,
       translationStatus: 'failed',
       translationErrorMessage: toErrorMessage(error),
     };
@@ -267,6 +399,13 @@ async function buildEmailArticles(
   const candidatesById = new Map(
     rawItems.findCandidatesByIds(rawItemIds).map((candidate) => [candidate.id, candidate]),
   );
+  const evidenceByRawItemId = new Map(
+    event.evidence
+      .filter((evidence): evidence is EventEvidence & { rawItemId: string } =>
+        Boolean(evidence.rawItemId),
+      )
+      .map((evidence) => [evidence.rawItemId, evidence]),
+  );
   const articles: EmailSourceArticle[] = [];
 
   for (const rawItemId of rawItemIds) {
@@ -275,7 +414,13 @@ async function buildEmailArticles(
       continue;
     }
 
-    const article = await articleForCandidate(candidate, translator, contentFetcher);
+    const article = await articleForCandidate(
+      candidate,
+      translator,
+      contentFetcher,
+      evidenceByRawItemId.get(rawItemId),
+      rawItems.getDetailById(rawItemId),
+    );
     if (article) {
       articles.push(article);
     }
