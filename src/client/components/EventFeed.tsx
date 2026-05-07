@@ -43,6 +43,8 @@ interface EventFeedProps {
   filters?: EventQueryOptions;
   facets?: FacetResponse;
   totalCount?: number;
+  allTotalCount?: number;
+  hiddenByKeywordCount?: number;
   keywords?: Keyword[];
   onApplyFilters?: (filters: EventQueryOptions) => void | Promise<void>;
   onSetAction?: (input: {
@@ -85,7 +87,14 @@ const platformOptions: SignalSelectOption[] = [
 const defaultEventFilters: EventQueryOptions = {};
 
 function keywordOptions(keywords: Keyword[]): SignalSelectOption[] {
-  const values = Array.from(new Set(keywords.map((item) => item.value.trim()).filter(Boolean)));
+  const values = Array.from(
+    new Set(
+      keywords
+        .filter((item) => item.enabled)
+        .map((item) => item.value.trim())
+        .filter(Boolean),
+    ),
+  );
 
   return [
     { value: '', label: '全部关键字', tone: 'muted' },
@@ -160,10 +169,19 @@ function eventResultSummary(
   events: HotEvent[],
   filters: EventQueryOptions,
   totalCount: number,
+  hiddenByKeywordCount = 0,
 ): string {
   const start = events.length > 0 ? (filters.offset ?? 0) + 1 : 0;
   const end = events.length > 0 ? start + events.length - 1 : 0;
   const parts = [`显示 ${start}-${end} / ${totalCount} 个热点`];
+
+  if (hiddenByKeywordCount > 0) {
+    parts.push(
+      filters.keywordVisibility === 'all'
+        ? `包含 ${hiddenByKeywordCount} 个已关闭关键词历史`
+        : `另有 ${hiddenByKeywordCount} 个已关闭关键词历史`,
+    );
+  }
 
   if (filters.q?.trim()) {
     parts.push(`搜索 “${filters.q.trim()}”`);
@@ -210,7 +228,9 @@ function sourceDisplayName(
 
 export function EventFeed({
   events,
+  allTotalCount,
   filters = defaultEventFilters,
+  hiddenByKeywordCount = 0,
   keywords = [],
   loading,
   onApplyFilters = () => undefined,
@@ -222,6 +242,9 @@ export function EventFeed({
   const [sourceGroup, setSourceGroup] = useState(filters.sourceGroup?.toString() ?? '');
   const [keywordValue, setKeywordValue] = useState(filters.keywordValue ?? '');
   const [sort, setSort] = useState<EventSort>(filters.sort ?? 'newest');
+  const [includeDisabledKeywords, setIncludeDisabledKeywords] = useState(
+    filters.keywordVisibility === 'all',
+  );
   const [trustedOnly, setTrustedOnly] = useState(false);
   const [expandedEvidenceIds, setExpandedEvidenceIds] = useState<Set<string>>(() => new Set());
   const [articleDetails, setArticleDetails] = useState<Record<string, SearchArticleDetail>>({});
@@ -234,6 +257,7 @@ export function EventFeed({
     setSourceGroup(filters.sourceGroup?.toString() ?? '');
     setKeywordValue(filters.keywordValue ?? '');
     setSort(filters.sort ?? 'newest');
+    setIncludeDisabledKeywords(filters.keywordVisibility === 'all');
   }, [filters]);
 
   function handleFilterSubmit(event: FormEvent<HTMLFormElement>) {
@@ -243,6 +267,7 @@ export function EventFeed({
       confidence: confidence ? confidence as EventQueryOptions['confidence'] : undefined,
       sourceGroup: sourceGroup ? sourceGroup as EventQueryOptions['sourceGroup'] : undefined,
       keywordValue: keywordValue || undefined,
+      keywordVisibility: includeDisabledKeywords ? 'all' : undefined,
       sort,
       direction: 'desc',
     });
@@ -254,6 +279,7 @@ export function EventFeed({
     setSourceGroup(nextFilters.sourceGroup?.toString() ?? '');
     setKeywordValue(nextFilters.keywordValue ?? '');
     setSort(nextFilters.sort ?? 'newest');
+    setIncludeDisabledKeywords(nextFilters.keywordVisibility === 'all');
   }
 
   function applyEventFilterPatch(nextFilters: EventQueryOptions) {
@@ -275,6 +301,7 @@ export function EventFeed({
     const mergedFilters: EventQueryOptions = {
       sort,
       direction: 'desc',
+      keywordVisibility: includeDisabledKeywords ? 'all' : undefined,
       ...nextFilters,
     };
     applyEventFilterPatch(mergedFilters);
@@ -348,16 +375,21 @@ export function EventFeed({
   if (filters.keywordValue?.trim()) {
     activeFilterChips.push({ key: 'keywordValue', label: `关键字 ${filters.keywordValue.trim()}` });
   }
+  if (filters.keywordVisibility === 'all') {
+    activeFilterChips.push({ key: 'keywordVisibility', label: '包含已关闭关键词' });
+  }
   if (typeof filters.action === 'string') {
     const actionLabel = filters.action === 'saved' ? '已收藏' : filters.action === 'read' ? '已读' : '已忽略';
     activeFilterChips.push({ key: 'action', label: `状态 ${actionLabel}` });
   }
 
   const resolvedTotalCount = totalCount ?? events.length;
+  const resolvedHiddenByKeywordCount =
+    hiddenByKeywordCount || Math.max(0, (allTotalCount ?? resolvedTotalCount) - resolvedTotalCount);
   const resultControls = (
     <div className="result-toolbar" aria-label="热点结果概览">
       <p className="result-summary" role="status">
-        {eventResultSummary(events, filters, resolvedTotalCount)}
+        {eventResultSummary(events, filters, resolvedTotalCount, resolvedHiddenByKeywordCount)}
       </p>
       {activeFilterChips.length > 0 ? (
         <div className="active-filter-chips" aria-label="当前热点筛选">
@@ -434,6 +466,14 @@ export function EventFeed({
         options={keywordOptions(keywords)}
         value={keywordValue}
       />
+      <label className="filter-toggle">
+        <input
+          checked={includeDisabledKeywords}
+          onChange={(event) => setIncludeDisabledKeywords(event.target.checked)}
+          type="checkbox"
+        />
+        <span>包含已关闭关键词热点</span>
+      </label>
       <button className="console-button filter-toolbar__button" type="submit">
         <SlidersHorizontal aria-hidden="true" size={16} />
         应用热点筛选

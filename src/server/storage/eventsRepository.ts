@@ -103,6 +103,7 @@ export interface EventListOptions {
   platform?: SourcePlatform[];
   sourceGroup?: SourcePlatformGroup[];
   keywordValue?: string;
+  enabledKeywordValues?: string[];
   sourceType?: Array<'official' | 'community' | 'search'>;
   authorityLevel?: SourceAuthorityLevel[];
   freshnessStatus?: FreshnessStatus[];
@@ -296,6 +297,49 @@ function sourceGroupFilterExpression(group: SourcePlatformGroup): string {
 function addSourceGroupFilter(filters: string[], groups: SourcePlatformGroup[] | undefined): void {
   if (!groups?.length) return;
   filters.push(`(${groups.map(sourceGroupFilterExpression).join(' OR ')})`);
+}
+
+function normalizedKeywordValues(values: string[] | undefined): string[] | undefined {
+  if (values === undefined) {
+    return undefined;
+  }
+
+  return Array.from(
+    new Set(
+      values
+        .map((value) => value.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  );
+}
+
+function enabledKeywordEvidenceFilter(
+  params: Record<string, unknown>,
+  enabledKeywordValues: string[] | undefined,
+): string | undefined {
+  const values = normalizedKeywordValues(enabledKeywordValues);
+  if (values === undefined) {
+    return undefined;
+  }
+
+  const keywordExpression =
+    "trim(COALESCE(json_extract(raw_items.raw_json, '$.keywordValue'), ''))";
+  const keywordCondition = values.length === 0
+    ? `${keywordExpression} = ''`
+    : `(${keywordExpression} = '' OR lower(${keywordExpression}) IN (${
+        values.map((value, index) => {
+          const key = `enabledKeyword${index}`;
+          params[key] = value;
+          return `@${key}`;
+        }).join(', ')
+      }))`;
+
+  return `EXISTS (
+    SELECT 1 FROM event_evidence
+    LEFT JOIN raw_items ON raw_items.id = event_evidence.raw_item_id
+    WHERE event_evidence.event_id = events.id
+      AND ${keywordCondition}
+  )`;
 }
 
 function confidenceFacetLabel(value: Confidence): string {
@@ -738,6 +782,14 @@ export function createEventsRepository(db: AppDatabase) {
     }
 
     const evidenceFilters: string[] = [];
+    const enabledKeywordFilter = enabledKeywordEvidenceFilter(
+      params,
+      options.enabledKeywordValues,
+    );
+    if (enabledKeywordFilter) {
+      where.push(enabledKeywordFilter);
+    }
+
     addInFilter(evidenceFilters, params, 'raw_items.platform', options.platform, 'platform');
     addSourceGroupFilter(evidenceFilters, options.sourceGroup);
 
@@ -825,6 +877,21 @@ export function createEventsRepository(db: AppDatabase) {
     };
   }
 
+  function count(options: EventListOptions): number {
+    const { whereSql, params } = buildEventListWhere(options);
+    const filterParams = { ...params };
+    delete filterParams.limit;
+    delete filterParams.offset;
+    const countRow = db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM events
+        ${whereSql}`,
+      )
+      .get(filterParams) as { count: number } | undefined;
+
+    return countRow?.count ?? 0;
+  }
+
   return {
     createEvent(input: CreateEventInput): HotEvent {
       const id = createEventInTransaction(input);
@@ -838,6 +905,7 @@ export function createEventsRepository(db: AppDatabase) {
     },
 
     listResult,
+    count,
 
     list(options: EventListOptions): HotEvent[] {
       return listResult(options).items;

@@ -41,7 +41,7 @@ describe('OpenRouter analyzer', () => {
     expect(openAIConstructor).toHaveBeenCalledWith({
       baseURL: 'https://openrouter.ai/api/v1',
       apiKey: 'openrouter-key',
-      timeout: 60_000,
+      timeout: 25_000,
       maxRetries: 0,
       defaultHeaders: {
         'HTTP-Referer': 'https://hot.example.com',
@@ -57,7 +57,7 @@ describe('OpenRouter analyzer', () => {
     expect(openAIConstructor).toHaveBeenCalledWith({
       baseURL: 'https://openrouter.ai/api/v1',
       apiKey: 'openrouter-key',
-      timeout: 60_000,
+      timeout: 25_000,
       maxRetries: 0,
       defaultHeaders: {},
     });
@@ -72,7 +72,7 @@ describe('OpenRouter analyzer', () => {
     expect(openAIConstructor).toHaveBeenCalledWith({
       baseURL: 'https://api.deepseek.com',
       apiKey: 'deepseek-key',
-      timeout: 60_000,
+      timeout: 25_000,
       maxRetries: 0,
       defaultHeaders: {},
     });
@@ -197,7 +197,7 @@ describe('OpenRouter analyzer', () => {
     expect(payload.max_tokens).toBeUndefined();
     expect(payload.temperature).toBe(0);
     expect(payload.provider).toBeUndefined();
-    expect(create.mock.calls[0][1]).toEqual({ timeout: 60_000, maxRetries: 0 });
+    expect(create.mock.calls[0][1]).toEqual({ timeout: 25_000, maxRetries: 0 });
     expect(responseFormat).toMatchObject({
       type: 'json_schema',
       json_schema: {
@@ -815,7 +815,7 @@ describe('OpenRouter analyzer', () => {
     });
     const expectation = expect(promise).rejects.toThrow('OpenRouter 请求超时');
 
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(25_000);
     await expectation;
   });
 

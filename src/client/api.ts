@@ -68,10 +68,15 @@ export type FacetResponse = Record<string, FacetCount[]>;
 export interface ListResponse<T> {
   items: T[];
   total: number;
+  allTotal?: number;
+  hiddenByKeywordTotal?: number;
+  keywordVisibility?: KeywordVisibility;
   limit: number;
   offset: number;
   facets: FacetResponse;
 }
+
+export type KeywordVisibility = 'enabled' | 'all';
 
 export interface EventQueryOptions {
   q?: string;
@@ -91,6 +96,7 @@ export interface EventQueryOptions {
   seenAfter?: string;
   seenBefore?: string;
   action?: UserActionKind | UserActionKind[];
+  keywordVisibility?: KeywordVisibility;
   sort?: 'newest' | 'updated' | 'heat' | 'confidence' | 'risk' | 'notification' | 'evidence';
   direction?: SortDirection;
   limit?: number;
@@ -116,6 +122,7 @@ export interface ArticleQueryOptions {
   hasPublishedAt?: boolean;
   hasFullText?: boolean;
   action?: UserActionKind | UserActionKind[];
+  keywordVisibility?: KeywordVisibility;
   sort?: 'collected' | 'published' | 'score' | 'authority' | 'freshness' | 'platform' | 'relevance';
   direction?: SortDirection;
   limit?: number;
@@ -219,6 +226,10 @@ function isOptionalString(data: unknown): data is string | undefined {
 
 function isOptionalNumber(data: unknown): data is number | undefined {
   return data === undefined || isFiniteNumber(data);
+}
+
+function isOptionalKeywordVisibility(data: unknown): data is KeywordVisibility | undefined {
+  return data === undefined || data === 'enabled' || data === 'all';
 }
 
 function isSourceType(value: unknown): value is SourceConfig['type'] {
@@ -478,6 +489,9 @@ function isListResponse<T>(
 ): data is {
   items: T[];
   total?: number;
+  allTotal?: number;
+  hiddenByKeywordTotal?: number;
+  keywordVisibility?: KeywordVisibility;
   limit?: number;
   offset?: number;
   facets?: FacetResponse;
@@ -487,6 +501,9 @@ function isListResponse<T>(
     Array.isArray(data.items) &&
     data.items.every(isItem) &&
     isOptionalNumber(data.total) &&
+    isOptionalNumber(data.allTotal) &&
+    isOptionalNumber(data.hiddenByKeywordTotal) &&
+    isOptionalKeywordVisibility(data.keywordVisibility) &&
     isOptionalNumber(data.limit) &&
     isOptionalNumber(data.offset) &&
     isFacetResponse(data.facets)
@@ -497,6 +514,9 @@ function normalizeListResponse<T>(
   data: {
     items: T[];
     total?: number;
+    allTotal?: number;
+    hiddenByKeywordTotal?: number;
+    keywordVisibility?: KeywordVisibility;
     limit?: number;
     offset?: number;
     facets?: FacetResponse;
@@ -505,6 +525,9 @@ function normalizeListResponse<T>(
   return {
     items: data.items,
     total: data.total ?? data.items.length,
+    allTotal: data.allTotal,
+    hiddenByKeywordTotal: data.hiddenByKeywordTotal,
+    keywordVisibility: data.keywordVisibility,
     limit: data.limit ?? data.items.length,
     offset: data.offset ?? 0,
     facets: data.facets ?? {},
@@ -661,6 +684,7 @@ export async function fetchEventList(
         ['seenAfter', options.seenAfter],
         ['seenBefore', options.seenBefore],
         ['action', options.action],
+        ['keywordVisibility', options.keywordVisibility],
         ['sort', options.sort],
         ['direction', options.direction],
         ['limit', options.limit],
@@ -877,6 +901,7 @@ export async function fetchArticleList(
       ['publishedBefore', options.publishedBefore],
       ['hasPublishedAt', options.hasPublishedAt],
       ['action', options.action],
+      ['keywordVisibility', options.keywordVisibility],
       ['hasFullText', options.hasFullText],
       ['sort', options.sort],
       ['direction', options.direction],

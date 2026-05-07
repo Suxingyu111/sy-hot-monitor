@@ -28,15 +28,19 @@ export interface EmailTranslator {
 
 export interface OpenRouterEmailTranslatorOptions {
   models?: string[];
+  fallbackModels?: string[];
+  providerLabel?: string;
+  maxTokensParam?: 'max_completion_tokens' | 'max_tokens';
+  useResponseHealing?: boolean;
 }
 
 const targetLanguage = 'zh-CN';
 const maxRoutingModels = 5;
-const maxTranslationChunkCharacters = 360;
-const maxTranslationOutputTokens = 180;
-const minTranslationOutputTokens = 96;
-const translationTimeoutMs = 90_000;
-const jsonObjectResponseFormat = { type: 'json_object' } as const;
+const maxTranslationChunkCharacters = 1200;
+const maxTranslationOutputTokens = 600;
+const minTranslationOutputTokens = 128;
+const translationTimeoutMs = 45_000;
+const responseHealingPlugin = [{ id: 'response-healing' }] as const;
 const fallbackEmailTranslationModels = [
   'minimax/minimax-m2.5:free',
   'inclusionai/ling-2.6-1t:free',
@@ -46,6 +50,32 @@ const fallbackEmailTranslationModels = [
 ];
 
 type TranslationRequestMode = 'structured' | 'plain';
+
+const translationTitleKeys = [
+  'title',
+  'translatedTitle',
+  'translated_title',
+  'title_zh',
+  'zhTitle',
+  'headline',
+  'translatedHeadline',
+  '标题',
+];
+const translationContentKeys = [
+  'content',
+  'translatedContent',
+  'translated_content',
+  'translatedText',
+  'translated_text',
+  'content_zh',
+  'zhContent',
+  'body',
+  'text',
+  'translation',
+  'translated',
+  '正文',
+  '内容',
+];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -67,29 +97,163 @@ function extractJsonContent(content: string): string {
   return trimmed;
 }
 
+function translationResponseFormat(includeTitle: boolean) {
+  const properties = includeTitle
+    ? {
+        title: { type: 'string' },
+        content: { type: 'string' },
+      }
+    : {
+        content: { type: 'string' },
+      };
+  const required = includeTitle ? ['title', 'content'] : ['content'];
+
+  return {
+    type: 'json_schema',
+    json_schema: {
+      name: 'email_translation',
+      strict: true,
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties,
+        required,
+      },
+    },
+  } as const;
+}
+
+function stringValueByKeys(
+  value: Record<string, unknown>,
+  keys: string[],
+): string | undefined {
+  for (const key of keys) {
+    const item = value[key];
+    if (typeof item === 'string' && item.trim()) {
+      return item.trim();
+    }
+  }
+
+  return undefined;
+}
+
+function normalizeParsedTranslation(
+  parsed: unknown,
+): { title?: string; content?: string } | undefined {
+  if (typeof parsed === 'string') {
+    return { content: parsed.trim() };
+  }
+
+  if (Array.isArray(parsed)) {
+    const normalizedItems = parsed
+      .map((item) => normalizeParsedTranslation(item))
+      .filter((item): item is { title?: string; content?: string } => Boolean(item));
+    const content = normalizedItems
+      .map((item) => item.content)
+      .filter((item): item is string => Boolean(item))
+      .join('\n\n')
+      .trim();
+    const title = normalizedItems.find((item) => item.title)?.title;
+
+    return content ? { title, content } : undefined;
+  }
+
+  if (!isRecord(parsed)) {
+    return undefined;
+  }
+
+  const title = stringValueByKeys(parsed, translationTitleKeys);
+  const content = stringValueByKeys(parsed, translationContentKeys);
+
+  return content ? { title, content } : undefined;
+}
+
+function parsePlainTranslatedText(content: string): { title?: string; content?: string } {
+  const cleaned = content
+    .trim()
+    .replace(/^```(?:text|markdown)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .replace(/^\s*(?:以下是(?:翻译|中文翻译)|翻译结果)\s*[:：]\s*/i, '')
+    .trim();
+  if (!cleaned) {
+    return {};
+  }
+
+  const lines = cleaned.split(/\n+/);
+  const titleParts: string[] = [];
+  const contentParts: string[] = [];
+  let current: 'title' | 'content' | undefined;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      continue;
+    }
+
+    const titleMatch = line.match(/^(?:标题|title)\s*[:：]\s*(.*)$/i);
+    if (titleMatch) {
+      current = 'title';
+      if (titleMatch[1]?.trim()) {
+        titleParts.push(titleMatch[1].trim());
+      }
+      continue;
+    }
+
+    const contentMatch = line.match(/^(?:正文|内容|content|body|translation|翻译)\s*[:：]\s*(.*)$/i);
+    if (contentMatch) {
+      current = 'content';
+      if (contentMatch[1]?.trim()) {
+        contentParts.push(contentMatch[1].trim());
+      }
+      continue;
+    }
+
+    if (current === 'title' && contentParts.length === 0) {
+      titleParts.push(line);
+      continue;
+    }
+
+    current = 'content';
+    contentParts.push(line);
+  }
+
+  const title = titleParts.join(' ').trim() || undefined;
+  const body = contentParts.join('\n').trim();
+  const fallbackBody = body || (containsChineseText(cleaned) ? cleaned : undefined);
+
+  return { title, content: fallbackBody };
+}
+
 function parseTranslatedJson(
   content: string,
-  options: { requireTitle: boolean },
+  options: { requireTitle: boolean; providerLabel: string },
 ): { title?: string; content: string } {
   let parsed: unknown;
 
   try {
     parsed = JSON.parse(extractJsonContent(content));
   } catch {
-    throw new Error('OpenRouter 翻译返回结构不合法');
+    const plain = parsePlainTranslatedText(content);
+    if (plain.content) {
+      return plain as { title?: string; content: string };
+    }
+
+    throw new Error(`${options.providerLabel} 翻译返回结构不合法`);
   }
 
-  if (!isRecord(parsed) || typeof parsed.content !== 'string') {
-    throw new Error('OpenRouter 翻译返回结构不合法');
-  }
+  const normalized = normalizeParsedTranslation(parsed);
+  if (!normalized?.content) {
+    const plain = parsePlainTranslatedText(content);
+    if (plain.content) {
+      return plain as { title?: string; content: string };
+    }
 
-  if (options.requireTitle && typeof parsed.title !== 'string') {
-    throw new Error('OpenRouter 翻译返回结构不合法');
+    throw new Error(`${options.providerLabel} 翻译返回结构不合法`);
   }
 
   return {
-    title: typeof parsed.title === 'string' ? parsed.title : undefined,
-    content: parsed.content,
+    title: normalized.title,
+    content: normalized.content,
   };
 }
 
@@ -131,11 +295,14 @@ function chunkTextByParagraph(value: string, maxCharacters: number): string[] {
   return chunks;
 }
 
-async function withTranslationTimeout<T>(operation: Promise<T>): Promise<T> {
+async function withTranslationTimeout<T>(
+  operation: Promise<T>,
+  providerLabel: string,
+): Promise<T> {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     timeout = setTimeout(
-      () => reject(new Error('OpenRouter 翻译请求超时')),
+      () => reject(new Error(`${providerLabel} 翻译请求超时`)),
       translationTimeoutMs,
     );
   });
@@ -149,16 +316,20 @@ async function withTranslationTimeout<T>(operation: Promise<T>): Promise<T> {
   }
 }
 
-function stableTranslationError(error: unknown): Error {
+function stableTranslationError(error: unknown, providerLabel: string): Error {
   if (error instanceof Error && error.message.trim()) {
     if (error.message.includes('超时')) {
-      return new Error('OpenRouter 翻译请求超时');
+      return new Error(`${providerLabel} 翻译请求超时`);
     }
 
-    return new Error(`OpenRouter 翻译失败：${error.message}`);
+    if (error.message.startsWith(`${providerLabel} 翻译`)) {
+      return new Error(error.message);
+    }
+
+    return new Error(`${providerLabel} 翻译失败：${error.message}`);
   }
 
-  return new Error(`OpenRouter 翻译失败：${String(error)}`);
+  return new Error(`${providerLabel} 翻译失败：${String(error)}`);
 }
 
 function textLikelyNeedsTranslation(value: string): boolean {
@@ -173,9 +344,10 @@ function assertTranslatedText(
   original: string,
   translated: string | undefined,
   label: string,
+  providerLabel: string,
 ): void {
   if (textLikelyNeedsTranslation(original) && !containsChineseText(translated)) {
-    throw new Error(`OpenRouter 翻译返回未翻译${label}`);
+    throw new Error(`${providerLabel} 翻译返回未翻译${label}`);
   }
 }
 
@@ -197,8 +369,8 @@ function isStructuredModeRetryableError(error: unknown): boolean {
   const normalizedMessage = message.toLowerCase();
 
   return (
-    message.includes('OpenRouter 翻译返回空内容') ||
-    message.includes('OpenRouter 翻译返回结构不合法') ||
+    message.includes('翻译返回空内容') ||
+    message.includes('翻译返回结构不合法') ||
     normalizedMessage.includes('response_format') ||
     normalizedMessage.includes('json_object') ||
     normalizedMessage.includes('structured output')
@@ -238,16 +410,27 @@ function translationModels(options: OpenRouterEmailTranslatorOptions): string[] 
     options.models && options.models.length > 0
       ? options.models
       : ['openai/gpt-5-mini'];
+  const fallbackModels = options.fallbackModels ?? fallbackEmailTranslationModels;
 
   return uniqueModels([
     ...configuredModels,
-    ...fallbackEmailTranslationModels,
+    ...fallbackModels,
   ]).slice(0, maxRoutingModels);
+}
+
+function tokenLimitPayload(
+  maxTokensParam: NonNullable<OpenRouterEmailTranslatorOptions['maxTokensParam']>,
+  tokens: number,
+): Record<string, number> {
+  return maxTokensParam === 'max_tokens'
+    ? { max_tokens: tokens }
+    : { max_completion_tokens: tokens };
 }
 
 async function requestTranslationChunk(
   client: OpenRouterChatClient,
   model: string,
+  options: Required<Pick<OpenRouterEmailTranslatorOptions, 'providerLabel' | 'maxTokensParam' | 'useResponseHealing'>>,
   input: EmailTranslationInput,
   chunk: string,
   includeTitle: boolean,
@@ -257,16 +440,22 @@ async function requestTranslationChunk(
     client.chat.completions.create(
       {
         model,
-        max_completion_tokens: outputTokensForChunk(chunk, includeTitle),
+        ...tokenLimitPayload(
+          options.maxTokensParam,
+          outputTokensForChunk(chunk, includeTitle),
+        ),
         temperature: 0,
         ...(mode === 'structured'
-          ? { response_format: jsonObjectResponseFormat }
+          ? {
+              response_format: translationResponseFormat(includeTitle),
+              ...(options.useResponseHealing ? { plugins: responseHealingPlugin } : {}),
+            }
           : {}),
         messages: [
           {
             role: 'system',
             content:
-              '你是 AI 热点监控邮件的翻译器。把输入翻译成简体中文，只返回一个可被 JSON.parse 解析的 JSON 对象。保留代码、命令、API 名称、模型名、版本号、URL、用户名和专有名词；不要扩写，不要加入原文没有的信息，尽量保留段落结构。',
+              '你是 AI 热点监控邮件的翻译器。把输入翻译成简体中文，只返回符合 schema 的 JSON 对象。保留代码、命令、API 名称、模型名、版本号、URL、用户名和专有名词；不要扩写，不要加入原文没有的信息，尽量保留段落结构。',
           },
           {
             role: 'user',
@@ -285,25 +474,31 @@ async function requestTranslationChunk(
       },
       { timeout: translationTimeoutMs, maxRetries: 0 },
     ),
+    options.providerLabel,
   ).catch((error: unknown) => {
-    throw stableTranslationError(error);
+    throw stableTranslationError(error, options.providerLabel);
   });
 
   const errorMessage = getOpenRouterErrorMessage(completion);
   if (errorMessage) {
-    throw new Error(`OpenRouter 翻译失败：${errorMessage}`);
+    throw new Error(`${options.providerLabel} 翻译失败：${errorMessage}`);
   }
 
   const translated = completion.choices?.[0]?.message.content;
   if (!translated) {
-    throw new Error('OpenRouter 翻译返回空内容');
+    throw new Error(`${options.providerLabel} 翻译返回空内容`);
   }
 
-  const parsed = parseTranslatedJson(translated, { requireTitle: includeTitle });
+  const parsed = parseTranslatedJson(translated, {
+    requireTitle: includeTitle,
+    providerLabel: options.providerLabel,
+  });
   if (includeTitle) {
-    assertTranslatedText(input.title, parsed.title, '标题');
+    if (parsed.title) {
+      assertTranslatedText(input.title, parsed.title, '标题', options.providerLabel);
+    }
   }
-  assertTranslatedText(chunk, parsed.content, '正文');
+  assertTranslatedText(chunk, parsed.content, '正文', options.providerLabel);
 
   return parsed;
 }
@@ -311,6 +506,7 @@ async function requestTranslationChunk(
 async function requestTranslationChunkWithModeFallback(
   client: OpenRouterChatClient,
   model: string,
+  options: Required<Pick<OpenRouterEmailTranslatorOptions, 'providerLabel' | 'maxTokensParam' | 'useResponseHealing'>>,
   input: EmailTranslationInput,
   chunk: string,
   includeTitle: boolean,
@@ -324,6 +520,7 @@ async function requestTranslationChunkWithModeFallback(
       translated: await requestTranslationChunk(
         client,
         model,
+        options,
         input,
         chunk,
         includeTitle,
@@ -338,6 +535,7 @@ async function requestTranslationChunkWithModeFallback(
       translated: await requestTranslationChunk(
         client,
         model,
+        options,
         input,
         chunk,
         includeTitle,
@@ -354,6 +552,7 @@ async function requestTranslationChunkWithModeFallback(
       translated: await requestTranslationChunk(
         client,
         model,
+        options,
         input,
         chunk,
         includeTitle,
@@ -418,6 +617,12 @@ export function createOpenRouterEmailTranslator(
   options: OpenRouterEmailTranslatorOptions = {},
 ): EmailTranslator {
   const models = translationModels(options);
+  const requestOptions = {
+    providerLabel: options.providerLabel ?? 'OpenRouter',
+    maxTokensParam: options.maxTokensParam ?? 'max_completion_tokens',
+    useResponseHealing:
+      options.useResponseHealing ?? (options.providerLabel ?? 'OpenRouter') === 'OpenRouter',
+  } satisfies Required<Pick<OpenRouterEmailTranslatorOptions, 'providerLabel' | 'maxTokensParam' | 'useResponseHealing'>>;
 
   return {
     async translate(input: EmailTranslationInput): Promise<EmailTranslationResult> {
@@ -437,6 +642,7 @@ export function createOpenRouterEmailTranslator(
             const result = await requestTranslationChunkWithModeFallback(
               client,
               model,
+              requestOptions,
               input,
               chunk,
               index === 0,

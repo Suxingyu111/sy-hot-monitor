@@ -28,7 +28,7 @@ const MAX_ITEMS = 100;
 const MAX_SEEN_IDS = 500;
 const ITEM_CONCURRENCY = 5;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
-const DEFAULT_MAX_ATTEMPTS = 3;
+const DEFAULT_MAX_ATTEMPTS = 1;
 const DEFAULT_RETRY_DELAY_MS = 500;
 
 interface HackerNewsCollectorDeps {

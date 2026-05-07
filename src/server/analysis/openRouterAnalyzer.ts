@@ -73,7 +73,7 @@ type StructuredAnalysis = Omit<AnalysisResult, 'notificationLevel'>;
 const maxProviderModels = 3;
 const maxAnalysisOutputTokens = 500;
 const maxAnalysisContentCharacters = 1200;
-const analysisRequestTimeoutMs = 60_000;
+const analysisRequestTimeoutMs = 25_000;
 
 function invalidAnalysisErrorMessage(providerLabel: string): string {
   return `${providerLabel} 返回结构不合法`;

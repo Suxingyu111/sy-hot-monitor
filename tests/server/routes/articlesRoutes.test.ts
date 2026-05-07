@@ -7,6 +7,7 @@ import {
 } from '../../../src/server/storage/database';
 import { createRawItemEnrichmentsRepository } from '../../../src/server/storage/rawItemEnrichmentsRepository';
 import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRepository';
+import { createKeywordsRepository } from '../../../src/server/storage/keywordsRepository';
 import { createSourcesRepository } from '../../../src/server/storage/sourcesRepository';
 import { createUserActionsRepository } from '../../../src/server/storage/userActionsRepository';
 import type { RawCandidate } from '../../../src/shared/types';
@@ -138,6 +139,77 @@ describe('articles API', () => {
       expect(response.body.facets.keywordValue).toEqual([
         expect.objectContaining({ value: 'OpenAI', count: 2 }),
       ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('hides indexed articles for disabled keywords by default', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const keywords = createKeywordsRepository(db);
+      keywords.create({
+        value: 'GLM',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+      keywords.create({
+        value: 'DeepSeek',
+        matchMode: 'semantic',
+        enabled: false,
+      });
+      const rawItems = createRawItemsRepository(db);
+      const enabledItem = rawItems.saveMany([
+        candidate({
+          url: 'https://example.com/glm',
+          title: 'GLM enabled article',
+          rawJson: { keywordValue: 'GLM' },
+        }),
+      ])[0];
+      rawItems.saveMany([
+        candidate({
+          url: 'https://example.com/deepseek',
+          title: 'DeepSeek disabled article',
+          collectedAt: '2026-05-03T09:00:00.000Z',
+          rawJson: { keywordValue: 'DeepSeek' },
+        }),
+      ]);
+
+      const response = await request(createApp({ db })).get('/api/articles');
+
+      expect(response.status).toBe(200);
+      expect(response.body.total).toBe(1);
+      expect(response.body.allTotal).toBe(2);
+      expect(response.body.hiddenByKeywordTotal).toBe(1);
+      expect(response.body.keywordVisibility).toBe('enabled');
+      expect(response.body.items).toEqual([
+        expect.objectContaining({
+          id: enabledItem?.id,
+          title: 'GLM enabled article',
+          keywordValue: 'GLM',
+        }),
+      ]);
+      expect(response.body.facets.keywordValue).toEqual([
+        expect.objectContaining({ value: 'GLM', count: 1 }),
+      ]);
+
+      const allResponse = await request(createApp({ db }))
+        .get('/api/articles')
+        .query({ keywordVisibility: 'all' });
+
+      expect(allResponse.status).toBe(200);
+      expect(allResponse.body.total).toBe(2);
+      expect(allResponse.body.allTotal).toBe(2);
+      expect(allResponse.body.hiddenByKeywordTotal).toBe(1);
+      expect(allResponse.body.keywordVisibility).toBe('all');
+      expect(allResponse.body.items.map((item: { title: string }) => item.title)).toEqual(
+        expect.arrayContaining([
+          'DeepSeek disabled article',
+          'GLM enabled article',
+        ]),
+      );
     } finally {
       db.close();
     }

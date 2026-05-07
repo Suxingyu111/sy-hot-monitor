@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { groupCandidates } from '../../../src/server/analysis/dedupe';
 import type { SourceCollectInput } from '../../../src/server/collector/sourceCollector';
 import type { Collector } from '../../../src/server/collector/types';
 import { createScanService } from '../../../src/server/scanner/scanService';
@@ -2740,6 +2741,72 @@ describe('scan service', () => {
     }
   });
 
+  it('reuses local fallback for the rest of the scan after a provider timeout', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createDueSearchSource(db);
+      const topic = createTopicsRepository(db).create({
+        name: 'OpenAI',
+        description: 'OpenAI updates',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue(
+          Array.from({ length: 3 }, (_, index) => ({
+            topicId: topic.id,
+            sourceType: 'search',
+            platform: 'search_rss',
+            authorityLevel: 'trusted',
+            url: `https://example.com/openai-timeout-${index}`,
+            title: `OpenAI timeout item${index}`,
+            content: `OpenAI update ${index}.`,
+            publishedAt: freshPublishedAt(),
+            collectedAt: '2026-05-03T00:00:00.000Z',
+            score: 0.9,
+            rawJson: { keywordValue: 'OpenAI' },
+          })),
+        ),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockRejectedValue(new Error('OpenRouter 请求超时')),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(0),
+      };
+
+      const service = createScanService({
+        db,
+        collectorRegistry: createLegacyCollectorRegistry(collector),
+        analyzer,
+        notifier,
+      });
+      const result = await service.runOnce();
+      const events = createEventsRepository(db).list({ limit: 10 });
+
+      expect(result.status).toBe('success');
+      expect(result.eventCount).toBe(3);
+      expect(analyzer.analyze).toHaveBeenCalledOnce();
+      expect(events.map((event) => event.analysisJson.analysisMode)).toEqual([
+        'local_fallback',
+        'local_fallback',
+        'local_fallback',
+      ]);
+      expect(events[0]?.analysisJson.fallbackReason).toBe('OpenRouter 请求超时');
+    } finally {
+      db.close();
+    }
+  });
+
   it('keeps trying the analyzer after an OpenRouter billing fallback for one group', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);
@@ -2891,17 +2958,218 @@ describe('scan service', () => {
 
       expect(firstResult.status).toBe('success');
       expect(firstResult.candidateCount).toBe(20);
-      expect(firstResult.eventCount).toBe(15);
-      expect(pendingAfterFirstScan).toHaveLength(5);
+      expect(firstResult.eventCount).toBe(12);
+      expect(pendingAfterFirstScan).toHaveLength(8);
       expect(secondResult.status).toBe('success');
       expect(secondResult.candidateCount).toBe(0);
-      expect(secondResult.eventCount).toBe(5);
+      expect(secondResult.eventCount).toBe(8);
       expect(analyzer.analyze).toHaveBeenCalledTimes(20);
       expect(new Set(analyzer.analyze.mock.calls.map(([input]) => input.groupTitle)).size).toBe(20);
       expect(analyzer.analyze.mock.calls.map(([input]) => input.groupTitle)).toContain(
         'Cursor 热点事件 item19',
       );
       expect(createEventsRepository(db).list({ limit: 25 })).toHaveLength(20);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('prioritizes current scan groups and drains only a small historical backlog', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createDueSearchSource(db);
+      const topic = createTopicsRepository(db).create({
+        name: 'AI 服务',
+        description: 'AI services',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const oldItems = createRawItemsRepository(db).saveMany(
+        Array.from({ length: 10 }, (_, index) => ({
+          topicId: topic.id,
+          sourceType: 'search' as const,
+          platform: 'search_rss' as const,
+          authorityLevel: 'trusted' as const,
+          url: `https://example.com/old-${index}`,
+          title: `历史 pending item${index}`,
+          content: `Old backlog item ${index}`,
+          publishedAt: freshPublishedAt(),
+          collectedAt: '2026-05-03T00:00:00.000Z',
+          score: 0.8,
+          rawJson: { keywordValue: 'OpenAI' },
+        })),
+      );
+      createCandidateGroupsRepository(db).upsertPendingGroups(
+        groupCandidates(oldItems),
+        new Date(),
+      );
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue([
+          {
+            topicId: topic.id,
+            sourceType: 'search',
+            platform: 'search_rss',
+            authorityLevel: 'trusted',
+            url: 'https://example.com/new-1',
+            title: '本次新候选 item1',
+            content: 'Fresh item 1',
+            publishedAt: freshPublishedAt(),
+            collectedAt: '2026-05-04T01:00:00.000Z',
+            score: 0.9,
+            rawJson: { keywordValue: 'OpenAI' },
+          },
+          {
+            topicId: topic.id,
+            sourceType: 'search',
+            platform: 'search_rss',
+            authorityLevel: 'trusted',
+            url: 'https://example.com/new-2',
+            title: '本次新候选 item2',
+            content: 'Fresh item 2',
+            publishedAt: freshPublishedAt(),
+            collectedAt: '2026-05-04T01:00:00.000Z',
+            score: 0.91,
+            rawJson: { keywordValue: 'OpenAI' },
+          },
+        ]),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'high',
+          heatScore: 90,
+          spoofRisk: 'low',
+          shouldNotify: true,
+          notificationLevel: 'digest',
+          summary: '候选通过分析。',
+          evidence: ['来源确认'],
+        }),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(0),
+      };
+
+      const service = createScanService({
+        db,
+        collectorRegistry: createLegacyCollectorRegistry(collector),
+        analyzer,
+        notifier,
+      });
+      const result = await service.runOnce();
+      const analyzedTitles = analyzer.analyze.mock.calls.map(([input]) => input.groupTitle);
+
+      expect(result.status).toBe('success');
+      expect(result.candidateCount).toBe(2);
+      expect(result.eventCount).toBe(4);
+      expect(analyzer.analyze).toHaveBeenCalledTimes(4);
+      expect(analyzedTitles).toEqual(
+        expect.arrayContaining(['本次新候选 item1', '本次新候选 item2']),
+      );
+      expect(analyzedTitles.filter((title) => title.startsWith('历史 pending'))).toHaveLength(2);
+      expect(
+        createCandidateGroupsRepository(db).listPending({
+          now: new Date(),
+          limit: 20,
+        }),
+      ).toHaveLength(8);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('does not analyze historical pending groups whose keywords are now disabled', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createDueSearchSource(db);
+      const topic = createTopicsRepository(db).create({
+        name: 'AI 模型',
+        description: 'AI model updates',
+        scanIntervalMinutes: 120,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'DeepSeek',
+        matchMode: 'semantic',
+        enabled: false,
+      });
+      createKeywordsRepository(db).create({
+        topicId: topic.id,
+        value: 'GLM',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const [disabledItem] = createRawItemsRepository(db).saveMany([
+        {
+          topicId: topic.id,
+          sourceType: 'search',
+          platform: 'search_rss',
+          authorityLevel: 'trusted',
+          url: 'https://example.com/deepseek-disabled',
+          title: 'DeepSeek disabled keyword backlog',
+          content: 'This old backlog item should not be analyzed.',
+          publishedAt: freshPublishedAt(),
+          collectedAt: '2026-05-03T00:00:00.000Z',
+          score: 0.95,
+          rawJson: { keywordValue: 'DeepSeek' },
+        },
+      ]);
+      createCandidateGroupsRepository(db).upsertPendingGroups(
+        groupCandidates([disabledItem as RawCandidate]),
+        new Date(),
+      );
+
+      const collector = {
+        collect: vi.fn().mockResolvedValue([]),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'product_update',
+          confidence: 'high',
+          heatScore: 90,
+          spoofRisk: 'low',
+          shouldNotify: true,
+          notificationLevel: 'digest',
+          summary: '候选通过分析。',
+          evidence: ['来源确认'],
+        }),
+      };
+      const notifier = {
+        notifyImmediateEvents: vi.fn().mockResolvedValue(0),
+      };
+
+      const service = createScanService({
+        db,
+        collectorRegistry: createLegacyCollectorRegistry(collector),
+        analyzer,
+        notifier,
+      });
+      const result = await service.runOnce();
+
+      expect(result.status).toBe('success');
+      expect(result.eventCount).toBe(0);
+      expect(analyzer.analyze).not.toHaveBeenCalled();
+      expect(
+        createCandidateGroupsRepository(db).listPending({
+          now: new Date(),
+          limit: 10,
+        }),
+      ).toHaveLength(1);
     } finally {
       db.close();
     }
@@ -2970,9 +3238,9 @@ describe('scan service', () => {
 
       expect(result.status).toBe('success');
       expect(result.candidateCount).toBe(40);
-      expect(result.eventCount).toBe(30);
-      expect(analyzer.analyze).toHaveBeenCalledTimes(30);
-      expect(pendingAfterScan).toHaveLength(10);
+      expect(result.eventCount).toBe(12);
+      expect(analyzer.analyze).toHaveBeenCalledTimes(12);
+      expect(pendingAfterScan).toHaveLength(28);
     } finally {
       db.close();
     }
@@ -3073,13 +3341,13 @@ describe('scan service', () => {
 
       expect(result.status).toBe('success');
       expect(result.candidateCount).toBe(28);
-      expect(result.eventCount).toBe(15);
+      expect(result.eventCount).toBe(12);
       expect(analyzedTitles.filter((title) => title.startsWith('X AI official signal')))
-        .toHaveLength(6);
+        .toHaveLength(4);
       expect(createCandidateGroupsRepository(db).listPending({
         now: new Date(),
         limit: 30,
-      })).toHaveLength(13);
+      })).toHaveLength(16);
     } finally {
       db.close();
     }

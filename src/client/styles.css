@@ -723,6 +723,35 @@ p {
   color: var(--color-muted-strong);
 }
 
+.filter-toggle {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  min-height: 44px;
+  gap: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: var(--radius-panel);
+  background: rgba(15, 23, 42, 0.56);
+  color: var(--color-muted-strong);
+  cursor: pointer;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.filter-toggle input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--color-accent-green);
+  flex: 0 0 auto;
+}
+
+.filter-toggle span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .deck-input,
 .deck-select {
   width: 100%;

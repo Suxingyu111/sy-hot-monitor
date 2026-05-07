@@ -774,6 +774,62 @@ describe('email notifier', () => {
     }
   });
 
+  it('limits translated source articles per event so one notification cannot stall the scan', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItems = createRawItemsRepository(db).saveMany(
+        Array.from({ length: 5 }, (_, index) => ({
+          sourceType: 'search' as const,
+          platform: 'search_rss' as const,
+          authorityLevel: 'trusted' as const,
+          url: `https://example.com/article-${index}`,
+          title: `AI services acquisition ${index}`,
+          content: `Original article body ${index}.`,
+          collectedAt: '2026-05-05T02:05:00.000Z',
+          score: 0.7,
+          rawJson: { keywordValue: 'OpenAI' },
+        })),
+      );
+      createEventsRepository(db).createEvent(
+        createEventInput({
+          title: 'OpenAI 收购服务公司',
+          summary: '多个来源确认交易进展。',
+          evidence: rawItems.map((item, index) => ({
+            rawItemId: item.id,
+            url: item.url,
+            title: item.title,
+            reason: `来源 ${index}`,
+          })),
+        }),
+      );
+      const sendMail = vi.fn().mockResolvedValue({ messageId: 'msg_1' });
+      const translate = vi.fn(async (input: { title: string; content: string }) => ({
+        title: `${input.title} 中文`,
+        content: `${input.content} 中文`,
+        model: 'test-translator',
+      }));
+
+      const notifier = createEmailNotifier({
+        db,
+        transporter: { sendMail },
+        mailFrom: 'AI Hot Monitor <sender@example.com>',
+        mailTo: 'reader@example.com',
+        appBaseUrl: 'http://localhost:5173',
+        translator: { translate },
+      });
+
+      await expect(notifier.notifyImmediateEvents()).resolves.toBe(1);
+
+      expect(translate).toHaveBeenCalledTimes(3);
+      const message = sendMail.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(message.html).toContain('文章/帖子 3 篇');
+    } finally {
+      db.close();
+    }
+  });
+
   it('records failed sends without incrementing sent count and continues with later events', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

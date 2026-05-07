@@ -79,6 +79,13 @@ describe('default sources seeding', () => {
 
       expect(sources.every((source) => source.scanIntervalMinutes >= 60)).toBe(true);
 
+      const hackerNewsSource = sources.find((source) => source.name === 'Hacker News AI');
+      expect(hackerNewsSource?.configJson).toMatchObject({
+        includeUpdates: true,
+        lists: ['newstories', 'topstories'],
+        maxItems: 30,
+      });
+
       const xSource = sources.find((source) => source.name === 'X/Twitter Early Signals');
       expect(xSource).toMatchObject({
         enabled: true,
@@ -89,8 +96,11 @@ describe('default sources seeding', () => {
       expect(xSource?.configJson).toMatchObject({
         mode: 'trusted_accounts',
         windowHours: 24,
-        maxResults: 100,
-        pages: 3,
+        maxResults: 50,
+        pages: 1,
+        timeSlicedSearch: false,
+        maxApiRequestsPerScan: 12,
+        maxQueriesPerCollect: 1,
         requireLinks: false,
         excludeReplies: true,
         minStoreReliabilityScore: 35,
@@ -162,10 +172,11 @@ describe('default sources seeding', () => {
         sourceOnly: true,
         mode: 'watchlist_accounts',
         windowHours: 24,
-        maxResults: 80,
-        pages: 3,
-        timeSlicedSearch: true,
-        timeSliceMinutes: 15,
+        maxResults: 50,
+        pages: 1,
+        timeSlicedSearch: false,
+        maxApiRequestsPerScan: 5,
+        maxQueriesPerCollect: 1,
         requireLinks: false,
         excludeReplies: true,
         minStoreReliabilityScore: 20,
@@ -197,8 +208,11 @@ describe('default sources seeding', () => {
       expect(xDiscoverySource?.configJson).toMatchObject({
         mode: 'discovery_search',
         windowHours: 24,
-        maxResults: 100,
-        pages: 3,
+        maxResults: 30,
+        pages: 1,
+        timeSlicedSearch: false,
+        maxApiRequestsPerScan: 10,
+        maxQueriesPerCollect: 1,
         requireVerified: true,
         requireLinks: true,
         excludeReplies: true,
@@ -227,8 +241,11 @@ describe('default sources seeding', () => {
       expect(xGlobalSource?.configJson).toMatchObject({
         mode: 'recent_search',
         windowHours: 24,
-        maxResults: 100,
-        pages: 3,
+        maxResults: 30,
+        pages: 1,
+        timeSlicedSearch: false,
+        maxApiRequestsPerScan: 10,
+        maxQueriesPerCollect: 1,
         requireVerified: false,
         requireLinks: false,
         excludeReplies: true,
@@ -256,8 +273,11 @@ describe('default sources seeding', () => {
       expect(xDomainSource?.configJson).toMatchObject({
         mode: 'recent_search',
         windowHours: 24,
-        maxResults: 100,
-        pages: 3,
+        maxResults: 30,
+        pages: 1,
+        timeSlicedSearch: false,
+        maxApiRequestsPerScan: 10,
+        maxQueriesPerCollect: 1,
         requireLinks: true,
         excludeReplies: true,
       });
@@ -270,11 +290,9 @@ describe('default sources seeding', () => {
         requireOriginalPost: true,
         officialBypass: true,
       });
-      expect(xDomainSource?.configJson.queryTemplates).toEqual(expect.arrayContaining([
-        'url:openai.com "{keyword}"',
-        'url:anthropic.com "{keyword}"',
-        'url:deepseek.com "{keyword}"',
-      ]));
+      expect(xDomainSource?.configJson.queryTemplates).toEqual([
+        '(url:openai.com OR url:developers.openai.com OR url:anthropic.com OR url:deepmind.google OR url:huggingface.co OR url:mistral.ai OR url:deepseek.com OR url:meta.ai OR url:x.ai) "{keyword}"',
+      ]);
       expect(xDomainSource?.configJson.contentKeywords).toBeUndefined();
 
       const bingSource = sources.find((source) => source.name === 'Bing News RSS Search');
@@ -285,6 +303,7 @@ describe('default sources seeding', () => {
       });
       expect(bingSource?.configJson).toMatchObject({
         provider: 'bing_news',
+        maxQueriesPerCollect: 3,
         urlTemplate: 'https://www.bing.com/news/search?q={query}&format=rss',
       });
       expect(bingSource?.configJson.queryTemplates).toEqual(expect.arrayContaining([
@@ -296,6 +315,7 @@ describe('default sources seeding', () => {
       const googleSource = sources.find((source) => source.name === 'Google News RSS Search');
       expect(googleSource?.configJson).toMatchObject({
         provider: 'google_news',
+        maxQueriesPerCollect: 3,
         urlTemplate: 'https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en',
       });
 
@@ -307,6 +327,7 @@ describe('default sources seeding', () => {
         authorityLevel: 'trusted',
         enabled: true,
       });
+      expect(officialDomainSearch?.configJson.maxQueriesPerCollect).toBe(3);
       expect(officialDomainSearch?.configJson.queryTemplates).toEqual(expect.arrayContaining([
         'site:anthropic.com/news "{keyword}"',
         'site:mistral.ai/news "{keyword}"',
@@ -318,6 +339,7 @@ describe('default sources seeding', () => {
       expect(arxivSource?.configJson).toMatchObject({
         provider: 'arxiv',
         windowHours: 24,
+        maxQueriesPerCollect: 2,
         urlTemplate:
           'https://export.arxiv.org/api/query?search_query={query}&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending',
       });
@@ -332,6 +354,7 @@ describe('default sources seeding', () => {
         scanIntervalMinutes: 60,
         enabled: false,
       });
+      expect(duckDuckGoSource?.configJson.maxQueriesPerCollect).toBe(2);
 
       const sogouSource = sources.find((source) => source.name === 'Sogou Weixin Articles');
       expect(sogouSource).toMatchObject({
@@ -339,6 +362,7 @@ describe('default sources seeding', () => {
         scanIntervalMinutes: 60,
         enabled: false,
       });
+      expect(sogouSource?.configJson.maxQueriesPerCollect).toBe(2);
 
       const bilibiliSource = sources.find((source) => source.name === 'Bilibili AI Videos');
       expect(bilibiliSource).toMatchObject({
@@ -346,6 +370,7 @@ describe('default sources seeding', () => {
         scanIntervalMinutes: 60,
         enabled: false,
       });
+      expect(bilibiliSource?.configJson.maxQueriesPerCollect).toBe(2);
       expect(bilibiliSource?.configJson.queryTemplates).toEqual(expect.arrayContaining([
         '"{keyword}" 发布',
         '"{keyword}" 大模型',
@@ -360,6 +385,7 @@ describe('default sources seeding', () => {
         mode: 'search_with_hot_seeds',
         windowHours: 24,
         sourceOnly: false,
+        maxQueriesPerCollect: 2,
       });
       expect(weiboSource?.configJson.queryTemplates).toEqual(expect.arrayContaining([
         '"{keyword}" 发布',
@@ -476,8 +502,11 @@ describe('default sources seeding', () => {
       expect(upgraded?.configJson).toMatchObject({
         mode: 'trusted_accounts',
         windowHours: 24,
-        maxResults: 100,
-        pages: 3,
+        maxResults: 50,
+        pages: 1,
+        timeSlicedSearch: false,
+        maxApiRequestsPerScan: 12,
+        maxQueriesPerCollect: 1,
         requireLinks: false,
         excludeReplies: true,
         minStoreReliabilityScore: 35,

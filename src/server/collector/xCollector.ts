@@ -14,8 +14,9 @@ const ADVANCED_SEARCH_PATH = '/twitter/tweet/advanced_search';
 const MAX_RESULTS_DEFAULT = 10;
 const MAX_RESULTS_LIMIT = 100;
 const MAX_PAGES_LIMIT = 5;
+const defaultMaxApiRequestsPerScan = 30;
 const defaultTwitterApiTimeoutMs = 20_000;
-const defaultTwitterApiMaxAttempts = 3;
+const defaultTwitterApiMaxAttempts = 1;
 const twitterApiRetryBaseDelayMs = 750;
 
 interface XCollectorDeps {
@@ -66,6 +67,17 @@ interface TwitterApiSearchResponse {
   msg?: unknown;
   message?: unknown;
   error?: unknown;
+}
+
+class XApiRequestBudgetExhaustedError extends Error {
+  constructor(limit: number) {
+    super(`X/Twitter API 请求预算已用完，本来源本次扫描最多允许 ${limit} 次请求`);
+  }
+}
+
+interface XApiRequestBudget {
+  requestJson(params: Record<string, string>): Promise<unknown>;
+  cursorJson(): Record<string, unknown>;
 }
 
 type XCollectorMode =
@@ -142,6 +154,20 @@ function maxResultsConfig(value: unknown): number {
 
 function pagesConfig(value: unknown): number {
   return Math.min(MAX_PAGES_LIMIT, positiveInteger(value, 1));
+}
+
+function maxApiRequestsPerScanConfig(value: unknown): number {
+  return boundedPositiveIntegerConfig(value, defaultMaxApiRequestsPerScan, {
+    min: 1,
+    max: 500,
+  });
+}
+
+function maxQueriesPerCollectConfig(value: unknown, fallback: number): number {
+  return boundedPositiveIntegerConfig(value, fallback, {
+    min: 1,
+    max: 50,
+  });
 }
 
 function queryTypeConfig(value: unknown): 'Latest' | 'Top' {
@@ -343,6 +369,50 @@ function hasTimeFilter(query: string): boolean {
 
 function useTimeSlicedSearch(config: Record<string, unknown>): boolean {
   return booleanConfig(config.timeSlicedSearch, false);
+}
+
+function createApiRequestBudget(
+  input: SourceCollectInput,
+  requestJson: (params: Record<string, string>) => Promise<unknown>,
+): XApiRequestBudget {
+  const scanStartedAt = input.now.toISOString();
+  const limit = maxApiRequestsPerScanConfig(input.source.configJson.maxApiRequestsPerScan);
+  const existingBudget = isRecord(input.source.cursorJson.xApiRequestBudget)
+    ? input.source.cursorJson.xApiRequestBudget
+    : undefined;
+  const canReuseBudget =
+    existingBudget?.scanStartedAt === scanStartedAt &&
+    numberValue(existingBudget.limit) === limit;
+  let remaining = canReuseBudget
+    ? Math.min(limit, Math.max(0, Math.floor(numberValue(existingBudget?.remaining) ?? limit)))
+    : limit;
+  let used = canReuseBudget
+    ? Math.min(limit, Math.max(0, Math.floor(numberValue(existingBudget?.used) ?? 0)))
+    : 0;
+  let exhausted =
+    canReuseBudget && (remaining <= 0 || booleanValue(existingBudget?.exhausted) === true);
+
+  return {
+    async requestJson(params) {
+      if (remaining <= 0) {
+        exhausted = true;
+        throw new XApiRequestBudgetExhaustedError(limit);
+      }
+
+      remaining -= 1;
+      used += 1;
+      return requestJson(params);
+    },
+    cursorJson() {
+      return {
+        scanStartedAt,
+        limit,
+        remaining,
+        used,
+        exhausted,
+      };
+    },
+  };
 }
 
 function timeSliceMinutes(config: Record<string, unknown>): number {
@@ -1501,6 +1571,7 @@ export function createXCollector(deps: XCollectorDeps = {}): SourceCollector {
   return {
     platform: 'x',
     async collect(input): Promise<SourceCollectResult> {
+      const requestBudget = createApiRequestBudget(input, requestJson);
       const recentHours = positiveInteger(input.source.configJson.windowHours, input.recentHours);
       const mode = modeConfig(input.source.configJson.mode);
       const queries = mode === 'watchlist_accounts'
@@ -1510,9 +1581,14 @@ export function createXCollector(deps: XCollectorDeps = {}): SourceCollector {
           : mode === 'discovery_search'
             ? discoverySearchQueries(input, recentHours)
             : recentSearchQueries(input, recentHours);
+      const maxQueries = maxQueriesPerCollectConfig(
+        input.source.configJson.maxQueriesPerCollect,
+        queries.length,
+      );
+      const queriesToCollect = queries.slice(0, maxQueries);
       const items: RawCandidate[] = [];
 
-      if (queries.length === 0) {
+      if (queriesToCollect.length === 0) {
         return {
           items,
           nextCursor: input.source.cursorJson,
@@ -1521,11 +1597,17 @@ export function createXCollector(deps: XCollectorDeps = {}): SourceCollector {
 
       const queryErrors: string[] = [];
       let successfulQueries = 0;
-      for (const query of queries) {
+      let budgetExhausted = false;
+      for (const query of queriesToCollect) {
         try {
-          items.push(...await collectQuery(input, query, requestJson));
+          items.push(...await collectQuery(input, query, requestBudget.requestJson));
           successfulQueries += 1;
         } catch (error) {
+          if (error instanceof XApiRequestBudgetExhaustedError) {
+            budgetExhausted = true;
+            break;
+          }
+
           queryErrors.push(errorMessage(error));
         }
       }
@@ -1538,9 +1620,17 @@ export function createXCollector(deps: XCollectorDeps = {}): SourceCollector {
         throw new Error(`TwitterAPI.io 所有查询失败: ${queryErrors.slice(0, 3).join('；')}`);
       }
 
+      const budgetCursor = requestBudget.cursorJson();
       return {
         items,
-        nextCursor: { lastQueryAt: input.now.toISOString() },
+        nextCursor: {
+          ...input.source.cursorJson,
+          lastQueryAt: input.now.toISOString(),
+          xApiRequestBudget: {
+            ...budgetCursor,
+            exhausted: budgetExhausted || budgetCursor.exhausted === true,
+          },
+        },
       };
     },
   };

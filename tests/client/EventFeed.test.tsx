@@ -225,6 +225,35 @@ describe('EventFeed', () => {
     });
   });
 
+  it('explains hidden disabled-keyword events and can include them explicitly', () => {
+    const onApplyFilters = vi.fn();
+
+    render(
+      <EventFeed
+        events={[event]}
+        filters={{ sort: 'newest', direction: 'desc' }}
+        hiddenByKeywordCount={6}
+        loading={false}
+        onApplyFilters={onApplyFilters}
+        totalCount={3}
+        allTotalCount={9}
+      />,
+    );
+
+    expect(
+      screen.getByText('显示 1-1 / 3 个热点，另有 6 个已关闭关键词历史，按最新发现排序'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('包含已关闭关键词热点'));
+    fireEvent.click(screen.getByRole('button', { name: '应用热点筛选' }));
+
+    expect(onApplyFilters).toHaveBeenCalledWith(expect.objectContaining({
+      keywordVisibility: 'all',
+      sort: 'newest',
+      direction: 'desc',
+    }));
+  });
+
   it('shows evidence platform badges and applies platform group filters', () => {
     const onApplyFilters = vi.fn();
     const platformEvent: HotEvent = {
@@ -301,6 +330,31 @@ describe('EventFeed', () => {
     expect(onApplyFilters).toHaveBeenCalledWith(expect.objectContaining({
       keywordValue: 'Claude Code',
     }));
+  });
+
+  it('does not offer disabled keywords in the event keyword filter', () => {
+    render(
+      <EventFeed
+        events={[event]}
+        keywords={[
+          keyword,
+          {
+            ...keyword,
+            id: 'keyword_disabled',
+            value: 'DeepSeek',
+            enabled: false,
+          },
+        ]}
+        loading={false}
+      />,
+    );
+
+    const options = Array.from(
+      screen.getByLabelText('热点关键字').querySelectorAll('option'),
+    ).map((option) => option.textContent);
+
+    expect(options).toContain('Claude Code');
+    expect(options).not.toContain('DeepSeek');
   });
 
   it('renders unsafe evidence URLs without clickable hrefs', () => {
@@ -615,6 +669,34 @@ describe('ArticlesPanel', () => {
     });
   });
 
+  it('explains hidden disabled-keyword articles and can include them explicitly', async () => {
+    const onSearch = vi.fn();
+
+    render(
+      <ArticlesPanel
+        articles={[article]}
+        hiddenByKeywordCount={23}
+        onSearch={onSearch}
+        query=""
+        totalCount={6}
+        allTotalCount={29}
+      />,
+    );
+
+    expect(
+      screen.getByText('显示 1-1 / 6 篇文章，另有 23 篇已关闭关键词历史，按最新采集排序'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('包含已关闭关键词文章'));
+    fireEvent.click(screen.getByRole('button', { name: '应用文章筛选' }));
+
+    await waitFor(() =>
+      expect(onSearch).toHaveBeenCalledWith(expect.objectContaining({
+        keywordVisibility: 'all',
+      })),
+    );
+  });
+
   it('renders compact article decision signals and expandable enrichment details', () => {
     render(
       <ArticlesPanel
@@ -914,6 +996,32 @@ describe('ArticlesPanel', () => {
         keywordValue: 'Claude Code',
       })),
     );
+  });
+
+  it('does not offer disabled keywords in the article keyword filter', () => {
+    render(
+      <ArticlesPanel
+        articles={[article]}
+        keywords={[
+          keyword,
+          {
+            ...keyword,
+            id: 'keyword_disabled',
+            value: 'DeepSeek',
+            enabled: false,
+          },
+        ]}
+        onSearch={vi.fn()}
+        query=""
+      />,
+    );
+
+    const options = Array.from(
+      screen.getByLabelText('文章关键字').querySelectorAll('option'),
+    ).map((option) => option.textContent);
+
+    expect(options).toContain('Claude Code');
+    expect(options).not.toContain('DeepSeek');
   });
 });
 
@@ -1217,6 +1325,45 @@ describe('App', () => {
         body: JSON.stringify({ enabled: true }),
       }),
     );
+  });
+
+  it('refreshes feed and article lists after keyword switches change', async () => {
+    const disabledKeyword = { ...keyword, enabled: false };
+    let keywordsResponse = [keyword];
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === '/api/events') return Promise.resolve(eventResponse([]));
+      if (url === '/api/articles') return Promise.resolve(articlesResponse([]));
+      if (url === '/api/keywords') return Promise.resolve(keywordResponse(keywordsResponse));
+      if (url === '/api/keywords/keyword_1' && init?.method === 'PATCH') {
+        keywordsResponse = [disabledKeyword];
+        return Promise.resolve({
+          ok: true,
+          json: vi.fn().mockResolvedValue(disabledKeyword),
+        });
+      }
+      if (url === '/api/sources') return Promise.resolve(sourcesResponse([]));
+      if (url.startsWith('/api/scans')) return Promise.resolve(scanRunsResponse([]));
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    await screen.findByText('等待第一次扫描');
+
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+    fireEvent.click(screen.getByRole('switch', { name: '关闭 Claude Code 搜索' }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('/api/keywords/keyword_1', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: false }),
+      }),
+    );
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([url]) => url === '/api/events')).toHaveLength(2);
+      expect(fetchMock.mock.calls.filter(([url]) => url === '/api/articles')).toHaveLength(2);
+    });
   });
 
   it('keeps the newest event request when scans finish before initial loading', async () => {

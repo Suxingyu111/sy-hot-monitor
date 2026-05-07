@@ -1,6 +1,8 @@
 import { canonicalizeUrl } from '../analysis/dedupe.js';
 import { positiveInteger, stringArray } from './sourceConfig.js';
 
+const maxQueryTemplatesPerCollect = 20;
+
 export interface QueryFailure {
   query: string;
   reason: string;
@@ -36,7 +38,10 @@ export function configuredPages(config: Record<string, unknown>, fallback = 1): 
 
 export function queryTemplates(config: Record<string, unknown>, fallback = ['{keyword}']): string[] {
   const templates = stringArray(config.queryTemplates);
-  return templates.length > 0 ? templates : fallback;
+  const selectedTemplates = templates.length > 0 ? templates : fallback;
+  const maxQueries = positiveInteger(config.maxQueriesPerCollect, selectedTemplates.length);
+
+  return selectedTemplates.slice(0, Math.min(maxQueryTemplatesPerCollect, maxQueries));
 }
 
 export function renderQuery(template: string, keyword: string, recentHours: number): string {

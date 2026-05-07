@@ -56,6 +56,7 @@ export interface EmailNotifierDependencies {
 }
 
 const defaultSendMailTimeoutMs = 30_000;
+const maxTranslatedSourceArticlesPerEvent = 3;
 
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -391,7 +392,7 @@ async function buildEmailArticles(
   translator: EmailTranslator,
   contentFetcher: ArticleContentFetcher | undefined,
 ): Promise<EmailSourceArticle[]> {
-  const rawItemIds = uniqueRawItemIds(event);
+  const rawItemIds = uniqueRawItemIds(event).slice(0, maxTranslatedSourceArticlesPerEvent);
   if (rawItemIds.length === 0) {
     return [];
   }

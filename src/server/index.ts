@@ -149,12 +149,20 @@ for (const providerId of config.analyzer.providerChain) {
 }
 
 const analyzer = createProviderChainAnalyzer(analysisProviders);
-const translatorProvider = analysisProviders[0];
+const translatorProvider =
+  analysisProviders.find((provider) => provider.id === 'openrouter') ??
+  analysisProviders.find((provider) => provider.id === 'deepseek');
 const emailTranslator = translatorProvider
   ? createCachedEmailTranslator(
       db,
       createOpenRouterEmailTranslator(translatorProvider.client, {
         models: translatorProvider.models,
+        providerLabel: translatorProvider.label,
+        maxTokensParam: translatorProvider.maxTokensParam,
+        fallbackModels:
+          translatorProvider.id === 'openrouter'
+            ? undefined
+            : [],
       }),
     )
   : createPassthroughEmailTranslator();

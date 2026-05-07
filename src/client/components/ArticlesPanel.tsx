@@ -36,6 +36,8 @@ interface ArticlesPanelProps {
   filters?: ArticleQueryOptions;
   facets?: FacetResponse;
   totalCount?: number;
+  allTotalCount?: number;
+  hiddenByKeywordCount?: number;
   keywords?: Keyword[];
   onSearch: (filters: ArticleQueryOptions) => void | Promise<void>;
   onSetAction?: (input: {
@@ -90,7 +92,14 @@ const actionOptions: SignalSelectOption[] = [
 const defaultArticleFilters: ArticleQueryOptions = {};
 
 function keywordOptions(keywords: Keyword[]): SignalSelectOption[] {
-  const values = Array.from(new Set(keywords.map((item) => item.value.trim()).filter(Boolean)));
+  const values = Array.from(
+    new Set(
+      keywords
+        .filter((item) => item.enabled)
+        .map((item) => item.value.trim())
+        .filter(Boolean),
+    ),
+  );
 
   return [
     { value: '', label: '全部关键字', tone: 'muted' },
@@ -150,10 +159,19 @@ function articleResultSummary(
   articles: SearchArticle[],
   filters: ArticleQueryOptions,
   totalCount: number,
+  hiddenByKeywordCount = 0,
 ): string {
   const start = articles.length > 0 ? (filters.offset ?? 0) + 1 : 0;
   const end = articles.length > 0 ? start + articles.length - 1 : 0;
   const parts = [`显示 ${start}-${end} / ${totalCount} 篇文章`];
+
+  if (hiddenByKeywordCount > 0) {
+    parts.push(
+      filters.keywordVisibility === 'all'
+        ? `包含 ${hiddenByKeywordCount} 篇已关闭关键词历史`
+        : `另有 ${hiddenByKeywordCount} 篇已关闭关键词历史`,
+    );
+  }
 
   if (filters.q?.trim()) {
     parts.push(`搜索 “${filters.q.trim()}”`);
@@ -169,7 +187,9 @@ function articleResultSummary(
 
 export function ArticlesPanel({
   articles,
+  allTotalCount,
   filters = defaultArticleFilters,
+  hiddenByKeywordCount = 0,
   keywords = [],
   query,
   onSearch,
@@ -183,6 +203,9 @@ export function ArticlesPanel({
   const [freshnessStatus, setFreshnessStatus] = useState(filters.freshnessStatus?.toString() ?? '');
   const [action, setAction] = useState(filters.action?.toString() ?? '');
   const [sort, setSort] = useState(filters.sort ?? '');
+  const [includeDisabledKeywords, setIncludeDisabledKeywords] = useState(
+    filters.keywordVisibility === 'all',
+  );
   const [searching, setSearching] = useState(false);
   const [expandedArticleIds, setExpandedArticleIds] = useState<Set<string>>(() => new Set());
   const [articleDetails, setArticleDetails] = useState<Record<string, SearchArticleDetail>>({});
@@ -198,6 +221,7 @@ export function ArticlesPanel({
     setFreshnessStatus(filters.freshnessStatus?.toString() ?? '');
     setAction(filters.action?.toString() ?? '');
     setSort(filters.sort ?? '');
+    setIncludeDisabledKeywords(filters.keywordVisibility === 'all');
   }, [filters, query]);
 
   async function handleSearch(event: FormEvent<HTMLFormElement>) {
@@ -214,6 +238,7 @@ export function ArticlesPanel({
         keywordValue: keywordValue || undefined,
         freshnessStatus: freshnessStatus ? freshnessStatus as ArticleQueryOptions['freshnessStatus'] : undefined,
         action: action ? action as ArticleQueryOptions['action'] : undefined,
+        keywordVisibility: includeDisabledKeywords ? 'all' : undefined,
         sort: sort ? sort as ArticleQueryOptions['sort'] : undefined,
         direction: sort ? 'desc' : undefined,
       });
@@ -285,6 +310,7 @@ export function ArticlesPanel({
     setFreshnessStatus(nextFilters.freshnessStatus?.toString() ?? '');
     setAction(nextFilters.action?.toString() ?? '');
     setSort(nextFilters.sort ?? '');
+    setIncludeDisabledKeywords(nextFilters.keywordVisibility === 'all');
   }
 
   function applyArticleFilterPatch(nextFilters: ArticleQueryOptions) {
@@ -330,8 +356,13 @@ export function ArticlesPanel({
       label: `状态 ${articleActionLabel(filters.action)}`,
     });
   }
+  if (filters.keywordVisibility === 'all') {
+    activeFilterChips.push({ key: 'keywordVisibility', label: '包含已关闭关键词' });
+  }
 
   const resolvedTotalCount = totalCount ?? articles.length;
+  const resolvedHiddenByKeywordCount =
+    hiddenByKeywordCount || Math.max(0, (allTotalCount ?? resolvedTotalCount) - resolvedTotalCount);
 
   return (
     <section className="panel articles-panel" aria-label="文章索引">
@@ -404,6 +435,14 @@ export function ArticlesPanel({
             options={articleSortOptions}
             value={sort}
           />
+          <label className="filter-toggle">
+            <input
+              checked={includeDisabledKeywords}
+              onChange={(event) => setIncludeDisabledKeywords(event.target.checked)}
+              type="checkbox"
+            />
+            <span>包含已关闭关键词文章</span>
+          </label>
           <button className="console-button" disabled={searching} type="submit">
             <Search aria-hidden="true" size={17} />
             应用文章筛选
@@ -413,7 +452,7 @@ export function ArticlesPanel({
 
       <div className="result-toolbar" aria-label="文章结果概览">
         <p className="result-summary" role="status">
-          {articleResultSummary(articles, filters, resolvedTotalCount)}
+          {articleResultSummary(articles, filters, resolvedTotalCount, resolvedHiddenByKeywordCount)}
         </p>
         {activeFilterChips.length > 0 ? (
           <div className="active-filter-chips" aria-label="当前文章筛选">

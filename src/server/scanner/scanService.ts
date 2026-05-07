@@ -63,9 +63,10 @@ export interface ScanServiceDependencies {
   contentEnricher?: ContentEnricher;
 }
 
-const baseAnalyzedGroupsPerScan = 15;
-const maxAnalyzedGroupsPerScan = 30;
-const p0ExtraAnalyzedGroupsPerScan = 10;
+const baseAnalyzedGroupsPerScan = 8;
+const maxAnalyzedGroupsPerScan = 12;
+const p0ExtraAnalyzedGroupsPerScan = 4;
+const historicalBacklogGroupsPerScan = 2;
 const xReservedGroupsPerScan = Math.ceil(baseAnalyzedGroupsPerScan * 0.4);
 const candidateGroupLookaheadLimit = 100;
 const recentNewsWindowHours = realtimeWindowHours;
@@ -194,6 +195,12 @@ function isAnalysisFallbackError(error: unknown): boolean {
   const message = toErrorMessage(error).toLowerCase();
 
   return (
+    message.includes('请求超时') ||
+    message.includes('timeout') ||
+    message.includes('aborted') ||
+    message.includes('supported api model names') ||
+    message.includes('model not found') ||
+    message.includes('invalid model') ||
     message.includes('402') ||
     message.includes('payment required') ||
     message.includes('insufficient credits') ||
@@ -208,6 +215,17 @@ function shouldReuseAnalysisFallbackForScan(error: unknown): boolean {
 
   return (
     message === '模型分析供应商未配置' ||
+    (
+      (message.startsWith('openrouter ') || message.startsWith('deepseek ')) &&
+      (
+        message.includes('请求超时') ||
+        message.includes('timeout') ||
+        message.includes('aborted') ||
+        message.includes('supported api model names') ||
+        message.includes('model not found') ||
+        message.includes('invalid model')
+      )
+    ) ||
     (
       message.startsWith('deepseek ') &&
       (
@@ -375,9 +393,57 @@ function isXGroup(group: CandidateGroupRecord): boolean {
   return group.sourcePlatforms.includes('x');
 }
 
-function selectCandidateGroupsForAnalysis(groups: CandidateGroupRecord[]): CandidateGroupRecord[] {
-  const p0Groups = groups.filter(isPriorityZeroGroup);
-  const volumeBudget = groups.length >= maxAnalyzedGroupsPerScan
+function normalizedKeywordValue(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function groupMatchesEnabledKeywords(
+  group: CandidateGroupRecord,
+  enabledKeywordValues: Set<string> | undefined,
+): boolean {
+  if (!enabledKeywordValues) {
+    return true;
+  }
+
+  const groupKeywordValues = group.keywordValues
+    .map(normalizedKeywordValue)
+    .filter(Boolean);
+  if (groupKeywordValues.length === 0) {
+    return true;
+  }
+
+  return groupKeywordValues.some((value) => enabledKeywordValues.has(value));
+}
+
+function prioritizeCurrentScanGroups(
+  groups: CandidateGroupRecord[],
+  currentScanGroupKeys: Set<string>,
+): CandidateGroupRecord[] {
+  if (currentScanGroupKeys.size === 0) {
+    return groups;
+  }
+
+  const currentGroups: CandidateGroupRecord[] = [];
+  const backlogGroups: CandidateGroupRecord[] = [];
+
+  for (const group of groups) {
+    if (currentScanGroupKeys.has(group.groupKey)) {
+      currentGroups.push(group);
+    } else if (backlogGroups.length < historicalBacklogGroupsPerScan) {
+      backlogGroups.push(group);
+    }
+  }
+
+  return [...currentGroups, ...backlogGroups];
+}
+
+function selectCandidateGroupsForAnalysis(
+  groups: CandidateGroupRecord[],
+  currentScanGroupKeys = new Set<string>(),
+): CandidateGroupRecord[] {
+  const prioritizedGroups = prioritizeCurrentScanGroups(groups, currentScanGroupKeys);
+  const p0Groups = prioritizedGroups.filter(isPriorityZeroGroup);
+  const volumeBudget = prioritizedGroups.length >= maxAnalyzedGroupsPerScan
     ? maxAnalyzedGroupsPerScan
     : baseAnalyzedGroupsPerScan;
   const budget = Math.min(
@@ -414,7 +480,7 @@ function selectCandidateGroupsForAnalysis(groups: CandidateGroupRecord[]): Candi
     add(group);
   }
 
-  for (const group of groups) {
+  for (const group of prioritizedGroups) {
     if (selected.length >= budget) {
       break;
     }
@@ -428,7 +494,7 @@ function selectCandidateGroupsForAnalysis(groups: CandidateGroupRecord[]): Candi
     }
   }
 
-  for (const group of groups) {
+  for (const group of prioritizedGroups) {
     if (selected.length >= budget) {
       break;
     }
@@ -744,7 +810,11 @@ export function createScanService({
       try {
         const now = new Date();
         const scannedAt = now.toISOString();
-        const enabledKeywords = keywords.listEnabled();
+        const configuredKeywords = keywords.list();
+        const enabledKeywords = configuredKeywords.filter((keyword) => keyword.enabled);
+        const enabledKeywordValues = configuredKeywords.length > 0
+          ? new Set(enabledKeywords.map((keyword) => normalizedKeywordValue(keyword.value)))
+          : undefined;
         const dueSources = sources.listDue(scannedAt, {
           forceSourceId: options.sourceId,
           forceAllSources: options.forceAllSources,
@@ -926,9 +996,14 @@ export function createScanService({
           (result) => result.analysisCandidates,
         );
 
-        if (analysisCandidates.length > 0) {
-          candidateGroups.upsertPendingGroups(groupCandidates(analysisCandidates), now);
+        const currentScanCandidateGroups =
+          analysisCandidates.length > 0 ? groupCandidates(analysisCandidates) : [];
+        if (currentScanCandidateGroups.length > 0) {
+          candidateGroups.upsertPendingGroups(currentScanCandidateGroups, now);
         }
+        const currentScanGroupKeys = new Set(
+          currentScanCandidateGroups.map((group) => group.key),
+        );
 
         const eventInputs: Array<{ groupKey: string; input: CreateEventInput }> = [];
         const analyzedGroupKeys: string[] = [];
@@ -936,8 +1011,11 @@ export function createScanService({
         const pendingGroups = candidateGroups.listPending({
           now,
           limit: candidateGroupLookaheadLimit,
-        });
-        const groupsToAnalyze = selectCandidateGroupsForAnalysis(pendingGroups);
+        }).filter((group) => groupMatchesEnabledKeywords(group, enabledKeywordValues));
+        const groupsToAnalyze = selectCandidateGroupsForAnalysis(
+          pendingGroups,
+          currentScanGroupKeys,
+        );
         scanRuns.updateProgress(scanRun.id, {
           phase: 'analyzing',
           currentSourceName: '',

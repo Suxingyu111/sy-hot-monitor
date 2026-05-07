@@ -12,6 +12,7 @@ import type {
 import { sourcePlatformGroupIds } from '../../shared/sourceDisplay.js';
 import type { AppDatabase } from '../storage/database.js';
 import { createEventsRepository, type EventListSort } from '../storage/eventsRepository.js';
+import { createKeywordsRepository } from '../storage/keywordsRepository.js';
 import {
   parseCsvEnum,
   parseDirection,
@@ -43,6 +44,7 @@ const sourceTypes = ['official', 'community', 'search'] as const;
 const authorityLevels = ['official', 'trusted', 'community'] as const satisfies readonly SourceAuthorityLevel[];
 const freshnessStatuses = ['fresh', 'late', 'stale', 'unknown'] as const satisfies readonly FreshnessStatus[];
 const actionKinds = ['read', 'saved', 'ignored'] as const;
+const keywordVisibilities = ['enabled', 'all'] as const;
 const eventSorts = [
   'newest',
   'updated',
@@ -56,33 +58,73 @@ const eventSorts = [
 export function createEventsRoutes(db: AppDatabase) {
   const router = Router();
   const events = createEventsRepository(db);
+  const keywords = createKeywordsRepository(db);
+
+  function enabledKeywordValuesForDefaultVisibility(): string[] | undefined {
+    const configuredKeywords = keywords.list();
+    if (configuredKeywords.length === 0) {
+      return undefined;
+    }
+
+    return configuredKeywords
+      .filter((keyword) => keyword.enabled)
+      .map((keyword) => keyword.value);
+  }
 
   router.get('/', (req, res) => {
-    res.json(
-      events.listResult({
-        limit: parseIntegerLimit(req.query.limit, { fallback: 50, max: 100 }),
-        offset: parseIntegerOffset(req.query.offset),
-        query: parseQueryText(req.query.q),
-        confidence: parseCsvEnum(req.query.confidence, confidences),
-        spoofRisk: parseCsvEnum(req.query.spoofRisk, spoofRisks),
-        notificationLevel: parseCsvEnum(req.query.notificationLevel, notificationLevels),
-        status: parseCsvEnum(req.query.status, eventStatuses),
-        eventType: parseQueryText(req.query.eventType),
-        minHeat: parseFiniteNumber(req.query.minHeat),
-        maxHeat: parseFiniteNumber(req.query.maxHeat),
-        platform: parseCsvEnum(req.query.platform, sourcePlatforms),
-        sourceGroup: parseCsvEnum(req.query.sourceGroup, sourceGroups),
-        keywordValue: parseQueryText(req.query.keywordValue),
-        sourceType: parseCsvEnum(req.query.sourceType, sourceTypes),
-        authorityLevel: parseCsvEnum(req.query.authorityLevel, authorityLevels),
-        freshnessStatus: parseCsvEnum(req.query.freshnessStatus, freshnessStatuses),
-        seenAfter: parseIsoDateQuery(req.query.seenAfter),
-        seenBefore: parseIsoDateQuery(req.query.seenBefore),
-        action: parseCsvEnum(req.query.action, actionKinds),
-        sort: parseSort(req.query.sort, eventSorts, 'newest'),
-        direction: parseDirection(req.query.direction),
-      }),
+    const keywordVisibility = parseSort(
+      req.query.keywordVisibility,
+      keywordVisibilities,
+      'enabled',
     );
+    const defaultEnabledKeywordValues = enabledKeywordValuesForDefaultVisibility();
+    const baseOptions = {
+      limit: parseIntegerLimit(req.query.limit, { fallback: 50, max: 100 }),
+      offset: parseIntegerOffset(req.query.offset),
+      query: parseQueryText(req.query.q),
+      confidence: parseCsvEnum(req.query.confidence, confidences),
+      spoofRisk: parseCsvEnum(req.query.spoofRisk, spoofRisks),
+      notificationLevel: parseCsvEnum(req.query.notificationLevel, notificationLevels),
+      status: parseCsvEnum(req.query.status, eventStatuses),
+      eventType: parseQueryText(req.query.eventType),
+      minHeat: parseFiniteNumber(req.query.minHeat),
+      maxHeat: parseFiniteNumber(req.query.maxHeat),
+      platform: parseCsvEnum(req.query.platform, sourcePlatforms),
+      sourceGroup: parseCsvEnum(req.query.sourceGroup, sourceGroups),
+      keywordValue: parseQueryText(req.query.keywordValue),
+      sourceType: parseCsvEnum(req.query.sourceType, sourceTypes),
+      authorityLevel: parseCsvEnum(req.query.authorityLevel, authorityLevels),
+      freshnessStatus: parseCsvEnum(req.query.freshnessStatus, freshnessStatuses),
+      seenAfter: parseIsoDateQuery(req.query.seenAfter),
+      seenBefore: parseIsoDateQuery(req.query.seenBefore),
+      action: parseCsvEnum(req.query.action, actionKinds),
+      sort: parseSort(req.query.sort, eventSorts, 'newest'),
+      direction: parseDirection(req.query.direction),
+    };
+    const visibleOptions = {
+      ...baseOptions,
+      enabledKeywordValues: defaultEnabledKeywordValues,
+    };
+    const allOptions = {
+      ...baseOptions,
+      enabledKeywordValues: undefined,
+    };
+    const result = keywordVisibility === 'all'
+      ? events.listResult(allOptions)
+      : events.listResult(visibleOptions);
+    const visibleTotal = keywordVisibility === 'enabled'
+      ? result.total
+      : events.count(visibleOptions);
+    const allTotal = keywordVisibility === 'all'
+      ? result.total
+      : events.count(allOptions);
+
+    res.json({
+      ...result,
+      allTotal,
+      hiddenByKeywordTotal: Math.max(0, allTotal - visibleTotal),
+      keywordVisibility,
+    });
   });
 
   router.get('/:id', (req, res) => {

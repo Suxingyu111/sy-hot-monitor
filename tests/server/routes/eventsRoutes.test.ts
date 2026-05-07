@@ -9,6 +9,7 @@ import {
   createEventsRepository,
   type CreateEventInput,
 } from '../../../src/server/storage/eventsRepository';
+import { createKeywordsRepository } from '../../../src/server/storage/keywordsRepository';
 import { createRawItemEnrichmentsRepository } from '../../../src/server/storage/rawItemEnrichmentsRepository';
 import { createRawItemsRepository } from '../../../src/server/storage/rawItemsRepository';
 import { createUserActionsRepository } from '../../../src/server/storage/userActionsRepository';
@@ -312,6 +313,91 @@ describe('events routes', () => {
         '高热度官方更新',
         '低热度官方更新',
       ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('hides events whose only evidence belongs to disabled keywords by default', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const keywords = createKeywordsRepository(db);
+      keywords.create({
+        value: 'GLM',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+      keywords.create({
+        value: 'DeepSeek',
+        matchMode: 'semantic',
+        enabled: false,
+      });
+      const rawItems = createRawItemsRepository(db);
+      const enabledItem = rawItems.saveMany([
+        rawCandidate({
+          url: 'https://example.com/glm',
+          title: 'GLM enabled keyword source',
+          rawJson: { keywordValue: 'GLM' },
+        }),
+      ])[0];
+      const disabledItem = rawItems.saveMany([
+        rawCandidate({
+          url: 'https://example.com/deepseek',
+          title: 'DeepSeek disabled keyword source',
+          rawJson: { keywordValue: 'DeepSeek' },
+        }),
+      ])[0];
+      const events = createEventsRepository(db);
+      events.createEvent(createEventInput({
+        title: 'GLM enabled event',
+        evidence: [{
+          rawItemId: enabledItem?.id,
+          url: enabledItem?.url ?? '',
+          title: enabledItem?.title ?? '',
+          reason: '开启关键词',
+        }],
+      }));
+      events.createEvent(createEventInput({
+        title: 'DeepSeek disabled event',
+        evidence: [{
+          rawItemId: disabledItem?.id,
+          url: disabledItem?.url ?? '',
+          title: disabledItem?.title ?? '',
+          reason: '关闭关键词',
+        }],
+      }));
+
+      const response = await request(createApp({ db })).get('/api/events');
+
+      expect(response.status).toBe(200);
+      expect(response.body.total).toBe(1);
+      expect(response.body.allTotal).toBe(2);
+      expect(response.body.hiddenByKeywordTotal).toBe(1);
+      expect(response.body.keywordVisibility).toBe('enabled');
+      expect(response.body.items.map((item: { title: string }) => item.title)).toEqual([
+        'GLM enabled event',
+      ]);
+      expect(response.body.facets.keywordValue).toEqual([
+        expect.objectContaining({ value: 'GLM', count: 1 }),
+      ]);
+
+      const allResponse = await request(createApp({ db }))
+        .get('/api/events')
+        .query({ keywordVisibility: 'all' });
+
+      expect(allResponse.status).toBe(200);
+      expect(allResponse.body.total).toBe(2);
+      expect(allResponse.body.allTotal).toBe(2);
+      expect(allResponse.body.hiddenByKeywordTotal).toBe(1);
+      expect(allResponse.body.keywordVisibility).toBe('all');
+      expect(allResponse.body.items.map((item: { title: string }) => item.title)).toEqual(
+        expect.arrayContaining([
+          'GLM enabled event',
+          'DeepSeek disabled event',
+        ]),
+      );
     } finally {
       db.close();
     }

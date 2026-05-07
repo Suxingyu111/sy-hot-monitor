@@ -190,6 +190,108 @@ describe('X collector', () => {
     expect(result.items.map((item) => item.externalId)).toEqual(['152']);
   });
 
+  it('caps twitterapi.io requests per source scan even when time slicing would continue', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['"{keyword}"'],
+          timeSlicedSearch: true,
+          timeSliceMinutes: 15,
+          windowHours: 2,
+          maxApiRequestsPerScan: 3,
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledTimes(3);
+    expect(result.items).toEqual([]);
+    expect(result.nextCursor).toMatchObject({
+      lastQueryAt: '2026-05-04T00:05:00.000Z',
+      xApiRequestBudget: {
+        scanStartedAt: '2026-05-04T00:05:00.000Z',
+        limit: 3,
+        remaining: 0,
+        used: 3,
+        exhausted: true,
+      },
+    });
+  });
+
+  it('carries the X API request budget across keyword collections for one source scan', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const firstResult = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['"{keyword}" launch'],
+          maxApiRequestsPerScan: 2,
+        },
+      }),
+    );
+    const secondResult = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['"{keyword}" release', '"{keyword}" benchmark'],
+          maxApiRequestsPerScan: 2,
+        },
+        cursorJson: firstResult.nextCursor ?? {},
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledTimes(2);
+    expect(secondResult.nextCursor).toMatchObject({
+      xApiRequestBudget: {
+        scanStartedAt: '2026-05-04T00:05:00.000Z',
+        limit: 2,
+        remaining: 0,
+        used: 2,
+        exhausted: true,
+      },
+    });
+  });
+
+  it('limits the number of rendered X queries per collection when configured', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['"{keyword}" launch', '"{keyword}" release'],
+          maxQueriesPerCollect: 1,
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledTimes(1);
+    expect(requestJson).toHaveBeenCalledWith(expect.objectContaining({
+      query: '"OpenAI" launch -filter:retweets since_time:1777845900',
+    }));
+  });
+
   it('collects source-only official account posts without requiring a configured keyword match', async () => {
     const requestJson = vi.fn().mockResolvedValue({
       status: 'success',
@@ -676,8 +778,15 @@ describe('X collector', () => {
       }),
     });
     expect(result.items[0]?.score).toBeGreaterThan(1);
-    expect(result.nextCursor).toEqual({
+    expect(result.nextCursor).toMatchObject({
       lastQueryAt: '2026-05-04T00:05:00.000Z',
+      xApiRequestBudget: {
+        scanStartedAt: '2026-05-04T00:05:00.000Z',
+        limit: 30,
+        remaining: 29,
+        used: 1,
+        exhausted: false,
+      },
     });
   });
 
@@ -1025,10 +1134,17 @@ describe('X collector', () => {
       queryType: 'Latest',
       cursor: '',
     }));
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       items: [],
       nextCursor: {
         lastQueryAt: '2026-05-04T00:05:00.000Z',
+        xApiRequestBudget: {
+          scanStartedAt: '2026-05-04T00:05:00.000Z',
+          limit: 30,
+          remaining: 29,
+          used: 1,
+          exhausted: false,
+        },
       },
     });
   });
@@ -1398,9 +1514,18 @@ describe('configured X collector', () => {
 
     const result = await collector.collect(collectInput());
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       items: [],
-      nextCursor: { lastQueryAt: '2026-05-04T00:05:00.000Z' },
+      nextCursor: {
+        lastQueryAt: '2026-05-04T00:05:00.000Z',
+        xApiRequestBudget: {
+          scanStartedAt: '2026-05-04T00:05:00.000Z',
+          limit: 30,
+          remaining: 29,
+          used: 1,
+          exhausted: false,
+        },
+      },
     });
     expect(requestJson).toHaveBeenCalled();
   });

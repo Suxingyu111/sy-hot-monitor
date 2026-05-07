@@ -188,6 +188,10 @@ const trustedXQualityGate = {
   earlyMinViews: 200,
 };
 
+const xDefaultMaxApiRequestsPerScan = 12;
+const xOfficialMaxApiRequestsPerScan = 5;
+const xBackfillMaxApiRequestsPerScan = 10;
+
 const officialXQualityGate = {
   enabled: true,
   minLikes: 10,
@@ -214,10 +218,11 @@ const xSources: CreateSourceInput[] = [
     configJson: {
       mode: 'trusted_accounts',
       windowHours: realtimeWindowHours,
-      maxResults: 100,
-      pages: 3,
-      timeSlicedSearch: true,
-      timeSliceMinutes: 15,
+      maxResults: 50,
+      pages: 1,
+      timeSlicedSearch: false,
+      maxApiRequestsPerScan: xDefaultMaxApiRequestsPerScan,
+      maxQueriesPerCollect: 1,
       requireLinks: false,
       excludeReplies: true,
       minStoreReliabilityScore: 35,
@@ -241,10 +246,11 @@ const xSources: CreateSourceInput[] = [
       sourceOnly: true,
       mode: 'watchlist_accounts',
       windowHours: realtimeWindowHours,
-      maxResults: 80,
-      pages: 3,
-      timeSlicedSearch: true,
-      timeSliceMinutes: 15,
+      maxResults: 50,
+      pages: 1,
+      timeSlicedSearch: false,
+      maxApiRequestsPerScan: xOfficialMaxApiRequestsPerScan,
+      maxQueriesPerCollect: 1,
       requireLinks: false,
       excludeReplies: true,
       minStoreReliabilityScore: 20,
@@ -267,10 +273,11 @@ const xSources: CreateSourceInput[] = [
     configJson: {
       mode: 'recent_search',
       windowHours: realtimeWindowHours,
-      maxResults: 100,
-      pages: 3,
-      timeSlicedSearch: true,
-      timeSliceMinutes: 15,
+      maxResults: 30,
+      pages: 1,
+      timeSlicedSearch: false,
+      maxApiRequestsPerScan: xBackfillMaxApiRequestsPerScan,
+      maxQueriesPerCollect: 1,
       requireVerified: false,
       requireLinks: false,
       excludeReplies: true,
@@ -281,8 +288,7 @@ const xSources: CreateSourceInput[] = [
       minPriorityAnalysisScore: 50,
       xQualityGate: strictXQualityGate,
       queryTemplates: [
-        '"{keyword}"',
-        '"{keyword}" (announce OR announces OR announced OR release OR released OR launch OR launched OR benchmark OR paper OR model OR agent)',
+        '"{keyword}" (announce OR announces OR announced OR release OR released OR launch OR launched OR benchmark OR paper OR model OR agent OR API)',
       ],
     },
     enabled: true,
@@ -297,10 +303,11 @@ const xSources: CreateSourceInput[] = [
     configJson: {
       mode: 'discovery_search',
       windowHours: realtimeWindowHours,
-      maxResults: 100,
-      pages: 3,
-      timeSlicedSearch: true,
-      timeSliceMinutes: 15,
+      maxResults: 30,
+      pages: 1,
+      timeSlicedSearch: false,
+      maxApiRequestsPerScan: xBackfillMaxApiRequestsPerScan,
+      maxQueriesPerCollect: 1,
       requireVerified: true,
       requireLinks: true,
       excludeReplies: true,
@@ -311,8 +318,7 @@ const xSources: CreateSourceInput[] = [
       minPriorityAnalysisScore: 50,
       xQualityGate: strictXQualityGate,
       queryTemplates: [
-        '"{keyword}" (announce OR announces OR announced OR release OR released OR launch OR launched OR benchmark OR paper)',
-        '"{keyword}" ("new model" OR "model release" OR API OR agent OR coding)',
+        '"{keyword}" (announce OR announces OR announced OR release OR released OR launch OR launched OR benchmark OR paper OR "new model" OR "model release" OR API OR agent OR coding)',
       ],
     },
     enabled: true,
@@ -327,10 +333,11 @@ const xSources: CreateSourceInput[] = [
     configJson: {
       mode: 'recent_search',
       windowHours: realtimeWindowHours,
-      maxResults: 100,
-      pages: 3,
-      timeSlicedSearch: true,
-      timeSliceMinutes: 15,
+      maxResults: 30,
+      pages: 1,
+      timeSlicedSearch: false,
+      maxApiRequestsPerScan: xBackfillMaxApiRequestsPerScan,
+      maxQueriesPerCollect: 1,
       requireLinks: true,
       excludeReplies: true,
       minStoreReliabilityScore: 35,
@@ -339,17 +346,7 @@ const xSources: CreateSourceInput[] = [
       minPriorityAnalysisScore: 45,
       xQualityGate: trustedXQualityGate,
       queryTemplates: [
-        'url:openai.com "{keyword}"',
-        'url:openai.com (launch OR release OR model OR API)',
-        'url:developers.openai.com "{keyword}"',
-        'url:developers.openai.com (launch OR release OR model OR API)',
-        'url:anthropic.com "{keyword}"',
-        'url:deepmind.google "{keyword}"',
-        'url:huggingface.co "{keyword}"',
-        'url:mistral.ai "{keyword}"',
-        'url:deepseek.com "{keyword}"',
-        'url:meta.ai "{keyword}"',
-        'url:x.ai "{keyword}"',
+        '(url:openai.com OR url:developers.openai.com OR url:anthropic.com OR url:deepmind.google OR url:huggingface.co OR url:mistral.ai OR url:deepseek.com OR url:meta.ai OR url:x.ai) "{keyword}"',
       ],
     },
     enabled: true,
@@ -368,8 +365,8 @@ const defaultSources: CreateSourceInput[] = [
     configJson: {
       windowHours: realtimeWindowHours,
       includeUpdates: true,
-      lists: ['newstories', 'topstories', 'beststories', 'showstories', 'askstories'],
-      maxItems: 50,
+      lists: ['newstories', 'topstories'],
+      maxItems: 30,
     },
     enabled: true,
   },
@@ -385,6 +382,7 @@ const defaultSources: CreateSourceInput[] = [
       provider: 'bing_news',
       windowHours: realtimeWindowHours,
       maxResults: 10,
+      maxQueriesPerCollect: 3,
       urlTemplate: 'https://www.bing.com/news/search?q={query}&format=rss',
       queryTemplates: [
         '"{keyword}" AI announcement',
@@ -411,6 +409,7 @@ const defaultSources: CreateSourceInput[] = [
       provider: 'google_news',
       windowHours: realtimeWindowHours,
       maxResults: 10,
+      maxQueriesPerCollect: 3,
       urlTemplate: 'https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en',
       queryTemplates: [
         '"{keyword}" AI when:1d',
@@ -437,6 +436,7 @@ const defaultSources: CreateSourceInput[] = [
       provider: 'official_domain_news',
       windowHours: realtimeWindowHours,
       maxResults: 20,
+      maxQueriesPerCollect: 3,
       urlTemplate: 'https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en',
       queryTemplates: [
         'site:openai.com "{keyword}"',
@@ -465,6 +465,7 @@ const defaultSources: CreateSourceInput[] = [
       provider: 'arxiv',
       windowHours: realtimeWindowHours,
       maxResults: 10,
+      maxQueriesPerCollect: 2,
       urlTemplate:
         'https://export.arxiv.org/api/query?search_query={query}&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending',
       queryTemplates: [
@@ -485,6 +486,7 @@ const defaultSources: CreateSourceInput[] = [
     configJson: {
       windowHours: realtimeWindowHours,
       maxResults: 10,
+      maxQueriesPerCollect: 2,
       queryTemplates: [
         '"{keyword}" AI',
         '"{keyword}" release',
@@ -507,6 +509,7 @@ const defaultSources: CreateSourceInput[] = [
       pages: 1,
       maxResults: 10,
       windowHours: realtimeWindowHours,
+      maxQueriesPerCollect: 2,
       queryTemplates: [
         '"{keyword}" 发布',
         '"{keyword}" 大模型',
@@ -529,6 +532,7 @@ const defaultSources: CreateSourceInput[] = [
       pages: 1,
       maxResults: 10,
       windowHours: realtimeWindowHours,
+      maxQueriesPerCollect: 2,
       duration: 0,
       tids: 0,
       queryTemplates: [
@@ -552,6 +556,7 @@ const defaultSources: CreateSourceInput[] = [
       mode: 'search_with_hot_seeds',
       sourceOnly: false,
       windowHours: realtimeWindowHours,
+      maxQueriesPerCollect: 2,
       queryTemplates: [
         '"{keyword}"',
         '"{keyword}" AI',
@@ -608,6 +613,8 @@ function shouldUpgradeExistingDefaultSource(
     existing.configJson.pages !== source.configJson?.pages ||
     existing.configJson.timeSlicedSearch !== source.configJson?.timeSlicedSearch ||
     existing.configJson.timeSliceMinutes !== source.configJson?.timeSliceMinutes ||
+    existing.configJson.maxQueriesPerCollect !== source.configJson?.maxQueriesPerCollect ||
+    existing.configJson.maxApiRequestsPerScan !== source.configJson?.maxApiRequestsPerScan ||
     existing.configJson.requireLinks !== source.configJson?.requireLinks ||
     existing.configJson.excludeReplies !== source.configJson?.excludeReplies ||
     existing.configJson.queryType !== source.configJson?.queryType ||
@@ -617,6 +624,15 @@ function shouldUpgradeExistingDefaultSource(
     existing.configJson.keywordAliases !== undefined ||
     JSON.stringify(existing.configJson) !== JSON.stringify(source.configJson ?? {})
   );
+}
+
+function shouldUseDefaultEnabledOnUpgrade(
+  existing: {
+    platform: string;
+  },
+  source: CreateSourceInput,
+): boolean {
+  return existing.platform === 'x' && source.platform === 'x';
 }
 
 function hasRetiredGitHubDomain(value: unknown): boolean {
@@ -644,6 +660,9 @@ export function seedDefaultSources(db: AppDatabase): void {
 
     if (existing) {
       if (shouldUpgradeExistingDefaultSource(existing, source)) {
+        const useDefaultEnabled =
+          shouldUseDefaultEnabledOnUpgrade(existing, source) ||
+          source.name === 'X/Twitter Early Signals';
         const updated = sources.update(existing.id, {
           type: source.type,
           platform: source.platform,
@@ -651,9 +670,7 @@ export function seedDefaultSources(db: AppDatabase): void {
           authorityLevel: source.authorityLevel,
           scanIntervalMinutes: source.scanIntervalMinutes,
           configJson: source.configJson,
-          enabled: source.name === 'X/Twitter Early Signals'
-            ? source.enabled
-            : existing.enabled,
+          enabled: useDefaultEnabled ? source.enabled : existing.enabled,
         });
         if (updated) {
           existingByName.set(updated.name, updated);

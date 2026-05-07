@@ -99,6 +99,7 @@ export interface ArticleListOptions {
   platform?: SourcePlatform[];
   sourceGroup?: SourcePlatformGroup[];
   keywordValue?: string;
+  enabledKeywordValues?: string[];
   sourceType?: Array<'official' | 'community' | 'search'>;
   authorityLevel?: SourceAuthorityLevel[];
   freshnessStatus?: FreshnessStatus[];
@@ -193,6 +194,47 @@ function sourceGroupFilterExpression(group: SourcePlatformGroup): string {
 function addSourceGroupFilter(where: string[], groups: SourcePlatformGroup[] | undefined): void {
   if (!groups?.length) return;
   where.push(`(${groups.map(sourceGroupFilterExpression).join(' OR ')})`);
+}
+
+function normalizedKeywordValues(values: string[] | undefined): string[] | undefined {
+  if (values === undefined) {
+    return undefined;
+  }
+
+  return Array.from(
+    new Set(
+      values
+        .map((value) => value.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  );
+}
+
+function addEnabledKeywordFilter(
+  where: string[],
+  params: Record<string, unknown>,
+  enabledKeywordValues: string[] | undefined,
+): void {
+  const values = normalizedKeywordValues(enabledKeywordValues);
+  if (values === undefined) {
+    return;
+  }
+
+  const keywordExpression =
+    "trim(COALESCE(json_extract(raw_items.raw_json, '$.keywordValue'), ''))";
+  if (values.length === 0) {
+    where.push(`${keywordExpression} = ''`);
+    return;
+  }
+
+  const placeholders = values.map((value, index) => {
+    const key = `enabledKeyword${index}`;
+    params[key] = value;
+    return `@${key}`;
+  });
+  where.push(
+    `(${keywordExpression} = '' OR lower(${keywordExpression}) IN (${placeholders.join(', ')}))`,
+  );
 }
 
 function articleSortExpression(sort: ArticleListSort | undefined, hasQuery = false): string {
@@ -745,6 +787,7 @@ export function createRawItemsRepository(db: AppDatabase) {
 
     addInFilter(where, params, 'raw_items.platform', options.platform, 'platform');
     addSourceGroupFilter(where, options.sourceGroup);
+    addEnabledKeywordFilter(where, params, options.enabledKeywordValues);
 
     if (options.keywordValue?.trim()) {
       params.keywordValue = options.keywordValue.trim();
@@ -863,6 +906,19 @@ export function createRawItemsRepository(db: AppDatabase) {
     };
   }
 
+  function count(options: ArticleListOptions = {}): number {
+    const { whereSql, params } = buildArticleListWhere(options);
+    const filterParams = { ...params };
+    delete filterParams.limit;
+    delete filterParams.offset;
+    const countRow = db.prepare(
+      `SELECT COUNT(*) AS count
+      FROM (${rawItemListSelect} ${whereSql}) filtered_raw_items`,
+    ).get(filterParams) as { count: number } | undefined;
+
+    return countRow?.count ?? 0;
+  }
+
   return {
     saveMany(candidates: RawCandidate[]): RawCandidate[] {
       if (candidates.length === 0) {
@@ -873,6 +929,7 @@ export function createRawItemsRepository(db: AppDatabase) {
     },
 
     listResult,
+    count,
 
     list(options: ArticleListOptions = {}): SearchArticle[] {
       return listResult(options).items;

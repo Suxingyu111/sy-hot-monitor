@@ -118,6 +118,7 @@ function readEventFiltersFromUrl(): EventQueryOptions {
     sourceGroup: queryParam(params, 'eventSourceGroup') as EventQueryOptions['sourceGroup'],
     keywordValue: queryParam(params, 'eventKeyword'),
     action: queryParam(params, 'eventAction') as EventQueryOptions['action'],
+    keywordVisibility: queryParam(params, 'eventKeywordVisibility') as EventQueryOptions['keywordVisibility'],
   };
   if (sort) {
     filters.sort = sort;
@@ -136,6 +137,7 @@ function readArticleFiltersFromUrl(): ArticleQueryOptions {
     keywordValue: queryParam(params, 'articleKeyword'),
     freshnessStatus: queryParam(params, 'articleFreshness') as ArticleQueryOptions['freshnessStatus'],
     action: queryParam(params, 'articleAction') as ArticleQueryOptions['action'],
+    keywordVisibility: queryParam(params, 'articleKeywordVisibility') as ArticleQueryOptions['keywordVisibility'],
   };
   if (sort) {
     filters.sort = sort;
@@ -159,6 +161,7 @@ function writeDashboardUrl(
     ['eventSourceGroup', eventFilters.sourceGroup as string | string[] | undefined],
     ['eventKeyword', eventFilters.keywordValue],
     ['eventAction', eventFilters.action as string | string[] | undefined],
+    ['eventKeywordVisibility', eventFilters.keywordVisibility],
     ['eventSort', eventFilters.sort],
     ['articleQ', articleFilters.q],
     ['articleScope', articleFilters.scope],
@@ -166,6 +169,7 @@ function writeDashboardUrl(
     ['articleKeyword', articleFilters.keywordValue],
     ['articleFreshness', articleFilters.freshnessStatus as string | string[] | undefined],
     ['articleAction', articleFilters.action as string | string[] | undefined],
+    ['articleKeywordVisibility', articleFilters.keywordVisibility],
     ['articleSort', articleFilters.sort],
   ];
 
@@ -185,6 +189,10 @@ export function App() {
   const [articles, setArticles] = useState<SearchArticle[]>([]);
   const [eventTotalCount, setEventTotalCount] = useState(0);
   const [articleTotalCount, setArticleTotalCount] = useState(0);
+  const [eventAllTotalCount, setEventAllTotalCount] = useState(0);
+  const [articleAllTotalCount, setArticleAllTotalCount] = useState(0);
+  const [eventHiddenByKeywordCount, setEventHiddenByKeywordCount] = useState(0);
+  const [articleHiddenByKeywordCount, setArticleHiddenByKeywordCount] = useState(0);
   const [eventFacets, setEventFacets] = useState<FacetResponse>({});
   const [articleFacets, setArticleFacets] = useState<FacetResponse>({});
   const [sources, setSources] = useState<SourceConfig[]>([]);
@@ -220,6 +228,8 @@ export function App() {
       if (requestId !== latestEventsRequestId.current) return;
       setEvents(nextEvents.items);
       setEventTotalCount(nextEvents.total);
+      setEventAllTotalCount(nextEvents.allTotal ?? nextEvents.total);
+      setEventHiddenByKeywordCount(nextEvents.hiddenByKeywordTotal ?? 0);
       setEventFacets(nextEvents.facets);
       setLastUpdatedLabel(formatLastUpdated(new Date()));
     } catch (loadError) {
@@ -285,6 +295,8 @@ export function App() {
       if (requestId !== latestArticlesRequestId.current) return;
       setArticles(nextArticles.items);
       setArticleTotalCount(nextArticles.total);
+      setArticleAllTotalCount(nextArticles.allTotal ?? nextArticles.total);
+      setArticleHiddenByKeywordCount(nextArticles.hiddenByKeywordTotal ?? 0);
       setArticleFacets(nextArticles.facets);
     } catch (loadError) {
       if (requestId !== latestArticlesRequestId.current) return;
@@ -402,7 +414,11 @@ export function App() {
     setError(null);
     try {
       await updateKeywordEnabled(id, enabled);
-      await loadKeywords();
+      await Promise.all([
+        loadKeywords(),
+        loadEvents(eventFilters),
+        loadArticles(articleFilters),
+      ]);
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : '关键词更新失败');
     }
@@ -413,7 +429,11 @@ export function App() {
     setError(null);
     try {
       await Promise.all(ids.map((id) => updateKeywordEnabled(id, enabled)));
-      await loadKeywords();
+      await Promise.all([
+        loadKeywords(),
+        loadEvents(eventFilters),
+        loadArticles(articleFilters),
+      ]);
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : '关键词更新失败');
     }
@@ -556,8 +576,10 @@ export function App() {
       return (
         <ArticlesPanel
           articles={articles}
+          allTotalCount={articleAllTotalCount}
           facets={articleFacets}
           filters={articleFilters}
+          hiddenByKeywordCount={articleHiddenByKeywordCount}
           keywords={keywords}
           onSearch={handleSearchArticles}
           onSetAction={handleSetArticleAction}
@@ -569,8 +591,10 @@ export function App() {
     return (
       <EventFeed
         events={events}
+        allTotalCount={eventAllTotalCount}
         facets={eventFacets}
         filters={eventFilters}
+        hiddenByKeywordCount={eventHiddenByKeywordCount}
         keywords={keywords}
         loading={loading}
         onApplyFilters={handleApplyEventFilters}
@@ -591,7 +615,13 @@ export function App() {
       id: 'events',
       label: '活跃热点',
       value: eventTotalCount || events.length,
-      detail: scanActive ? `扫描推进中 ${activeScanPercent}%` : '等待新信号',
+      detail: scanActive
+        ? `扫描推进中 ${activeScanPercent}%`
+        : eventAllTotalCount > eventTotalCount
+          ? `当前可见 / 共 ${eventAllTotalCount}`
+          : eventTotalCount === 0
+            ? '等待新信号'
+          : '当前可见',
       Icon: snapshotIcons.events,
     },
     {
@@ -612,7 +642,13 @@ export function App() {
       id: 'articles',
       label: '文章缓存',
       value: articleTotalCount || articles.length,
-      detail: articleQuery || '全量索引',
+      detail: articleQuery
+        ? `搜索：${articleQuery}`
+        : articleAllTotalCount > articleTotalCount
+          ? `当前可见 / 共 ${articleAllTotalCount}`
+          : articleTotalCount === 0
+            ? '暂无缓存'
+          : '当前可见',
       Icon: snapshotIcons.articles,
     },
   ] as const;
