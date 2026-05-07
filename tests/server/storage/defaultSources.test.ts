@@ -147,11 +147,13 @@ describe('default sources seeding', () => {
         scanIntervalMinutes: 60,
       });
       expect(xOfficialSource?.configJson).toMatchObject({
-        sourceOnly: false,
+        sourceOnly: true,
         mode: 'watchlist_accounts',
         windowHours: 24,
         maxResults: 80,
         pages: 3,
+        timeSlicedSearch: true,
+        timeSliceMinutes: 15,
         requireLinks: false,
         excludeReplies: true,
         minStoreReliabilityScore: 20,

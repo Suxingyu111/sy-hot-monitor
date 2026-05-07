@@ -83,4 +83,31 @@ describe('dedupe', () => {
     expect(groups).toHaveLength(1);
     expect(groups[0].items).toHaveLength(2);
   });
+
+  it('groups candidates by explicit event claim keys before title similarity', () => {
+    const groups = groupCandidates([
+      {
+        ...baseCandidate,
+        url: 'https://x.com/OpenAI/status/9001',
+        title: '@OpenAI: Introducing a faster realtime model',
+        platform: 'x',
+        rawJson: {
+          claimKey: 'openai:released:realtime-model',
+        },
+      },
+      {
+        ...baseCandidate,
+        url: 'https://news.example.com/ai-lab-update',
+        title: 'AI lab ships developer latency improvements',
+        platform: 'search_rss',
+        rawJson: {
+          claimKey: 'openai:released:realtime-model',
+        },
+      },
+    ]);
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].key).toBe('topic_1:claim:openai:released:realtime-model');
+    expect(groups[0].items).toHaveLength(2);
+  });
 });

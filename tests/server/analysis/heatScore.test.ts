@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   scoreCandidateHeat,
+  scoreCandidateSignals,
+  scoreGroupSignals,
   scoreGroupHeat,
 } from '../../../src/server/analysis/heatScore';
 import type { RawCandidate } from '../../../src/shared/types';
@@ -55,5 +57,88 @@ describe('heat scoring', () => {
     ], now);
 
     expect(crossSource).toBeGreaterThan(singleSource);
+  });
+
+  it('grades official linked X evidence above viral text-only rumor signals', () => {
+    const officialSignals = scoreCandidateSignals(candidate({
+      platform: 'x',
+      sourceType: 'community',
+      authorityLevel: 'community',
+      engagementJson: {
+        likes: 120,
+        retweets: 12,
+        quotes: 4,
+        views: 50000,
+        reliabilityScore: 96,
+        sourceTrustTier: 'official',
+        momentumScore: 78,
+        velocityScore: 82,
+        priorityScore: 90,
+      },
+      rawJson: {
+        keywordValue: 'OpenAI',
+        reliability: {
+          evidenceLevel: 'official_link',
+          sourceTrustTier: 'official',
+          score: 96,
+        },
+      },
+    }), now);
+    const rumorSignals = scoreCandidateSignals(candidate({
+      platform: 'x',
+      title: 'OpenAI GPT-6 leak is free on a mirror',
+      content: 'Unconfirmed OpenAI GPT-6 leak free mirror access',
+      engagementJson: {
+        likes: 12000,
+        retweets: 3000,
+        replies: 2000,
+        quotes: 500,
+        views: 2_000_000,
+        reliabilityScore: 35,
+        sourceTrustTier: 'verified',
+        momentumScore: 95,
+        velocityScore: 96,
+        priorityScore: 56,
+      },
+      rawJson: {
+        keywordValue: 'OpenAI',
+        reliability: {
+          evidenceLevel: 'text_only',
+          sourceTrustTier: 'verified',
+          score: 35,
+        },
+      },
+    }), now);
+
+    expect(officialSignals.evidenceGrade).toBe('A');
+    expect(officialSignals.credibilityScore).toBeGreaterThan(rumorSignals.credibilityScore);
+    expect(rumorSignals.evidenceGrade).toBe('D');
+    expect(rumorSignals.riskScore).toBeGreaterThanOrEqual(70);
+    expect(officialSignals.preAnalysisScore).toBeGreaterThan(rumorSignals.preAnalysisScore);
+  });
+
+  it('summarizes group signal coverage and strongest evidence grade', () => {
+    const signals = scoreGroupSignals([
+      candidate({
+        platform: 'x',
+        rawJson: {
+          keywordValue: 'OpenAI',
+          reliability: {
+            evidenceLevel: 'official_link',
+            sourceTrustTier: 'official',
+            score: 95,
+          },
+        },
+      }),
+      candidate({
+        platform: 'search_rss',
+        authorityLevel: 'trusted',
+        url: 'https://news.example.com/openai-model',
+      }),
+    ], now);
+
+    expect(signals.evidenceGrade).toBe('A');
+    expect(signals.coverageScore).toBeGreaterThanOrEqual(60);
+    expect(signals.platforms).toEqual(['x', 'search_rss']);
   });
 });

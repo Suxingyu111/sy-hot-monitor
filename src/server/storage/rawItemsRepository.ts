@@ -455,6 +455,7 @@ export function createRawItemsRepository(db: AppDatabase) {
         json_extract(raw_items.raw_json, '$.keywordValue') IS NOT NULL
         AND instr(lower(raw_items.content), lower(json_extract(raw_items.raw_json, '$.keywordValue'))) > 0
       )
+      OR json_extract(raw_items.raw_json, '$.contentFilter.mode') = 'source_only'
     )`;
   const getRawItemById = db.prepare(
     `SELECT

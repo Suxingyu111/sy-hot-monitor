@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import type { Confidence, NotificationLevel, RawCandidate, SpoofRisk } from '../../shared/types.js';
 import { decideNotificationLevel } from './notificationPolicy.js';
+import { scoreCandidateSignals } from './heatScore.js';
 
 export interface AnalysisInput {
   topicName: string;
@@ -266,6 +267,7 @@ function simplifyItem(item: RawCandidate): Record<string, unknown> {
     engagement: engagementForItem(item),
     reliability: reliabilityForItem(item),
     momentum: momentumForItem(item),
+    signalScores: scoreCandidateSignals(item),
   };
 }
 

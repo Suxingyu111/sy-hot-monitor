@@ -58,6 +58,197 @@ function sourceOnlyCollectInput(
 }
 
 describe('X collector', () => {
+  it('uses twitterapi.io time slices instead of cursor pagination when configured', async () => {
+    const requestJson = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 'success',
+        tweets: [],
+        has_next_page: false,
+        next_cursor: '',
+      })
+      .mockResolvedValueOnce({
+        status: 'success',
+        tweets: [
+          {
+            id: '151',
+            url: 'https://x.com/OpenAI/status/151',
+            text: 'OpenAI launches a new agent runtime',
+            createdAt: 'Sun May 03 22:22:00 +0000 2026',
+            retweetCount: 3,
+            replyCount: 1,
+            likeCount: 30,
+            quoteCount: 1,
+            viewCount: 3000,
+            author: {
+              id: 'u_openai',
+              name: 'OpenAI',
+              userName: 'OpenAI',
+              isBlueVerified: true,
+              followers: 10_000_000,
+            },
+          },
+        ],
+        has_next_page: true,
+        next_cursor: 'unstable-twitter-cursor',
+      });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['"{keyword}" (launch OR release)'],
+          maxResults: 1,
+          timeSlicedSearch: true,
+          timeSliceMinutes: 15,
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      query: '"OpenAI" (launch OR release) -filter:retweets since_time:1777845900 until_time:1777846800',
+      queryType: 'Latest',
+      cursor: '',
+    }));
+    expect(requestJson).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      query: '"OpenAI" (launch OR release) -filter:retweets since_time:1777846800 until_time:1777847700',
+      queryType: 'Latest',
+      cursor: '',
+    }));
+    expect(requestJson).toHaveBeenCalledTimes(2);
+    expect(result.items.map((item) => item.externalId)).toEqual(['151']);
+  });
+
+  it('bisects crowded twitterapi.io time slices before accepting potentially truncated results', async () => {
+    const crowdedTweets = Array.from({ length: 20 }, (_, index) => ({
+      id: `crowded_${index}`,
+      url: `https://x.com/noise/status/${index}`,
+      text: 'OpenAI crowded slice placeholder',
+      createdAt: 'Sun May 03 22:06:00 +0000 2026',
+      author: {
+        id: `u_noise_${index}`,
+        name: 'Noise',
+        userName: `noise_${index}`,
+      },
+    }));
+    const requestJson = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 'success',
+        tweets: crowdedTweets,
+        has_next_page: false,
+        next_cursor: '',
+      })
+      .mockResolvedValueOnce({
+        status: 'success',
+        tweets: [
+          {
+            id: '152',
+            url: 'https://x.com/OpenAI/status/152',
+            text: 'OpenAI releases a realtime coding update',
+            createdAt: 'Sun May 03 22:06:30 +0000 2026',
+            retweetCount: 5,
+            replyCount: 2,
+            likeCount: 50,
+            quoteCount: 1,
+            viewCount: 8000,
+            author: {
+              id: 'u_openai',
+              name: 'OpenAI',
+              userName: 'OpenAI',
+              isBlueVerified: true,
+              followers: 10_000_000,
+            },
+          },
+        ],
+        has_next_page: false,
+        next_cursor: '',
+      });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['"{keyword}" (launch OR release)'],
+          maxResults: 1,
+          timeSlicedSearch: true,
+          timeSliceMinutes: 15,
+          minTimeSliceMinutes: 1,
+          timeSlicePageLimit: 20,
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      query: '"OpenAI" (launch OR release) -filter:retweets since_time:1777845900 until_time:1777846800',
+    }));
+    expect(requestJson).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      query: '"OpenAI" (launch OR release) -filter:retweets since_time:1777845900 until_time:1777846350',
+    }));
+    expect(result.items.map((item) => item.externalId)).toEqual(['152']);
+  });
+
+  it('collects source-only official account posts without requiring a configured keyword match', async () => {
+    const requestJson = vi.fn().mockResolvedValue({
+      status: 'success',
+      tweets: [
+        {
+          id: '181',
+          url: 'https://x.com/OpenAI/status/181',
+          text: 'Introducing a faster realtime model for developers',
+          createdAt: 'Mon May 04 00:00:00 +0000 2026',
+          retweetCount: 8,
+          replyCount: 4,
+          likeCount: 120,
+          quoteCount: 2,
+          viewCount: 24000,
+          author: {
+            id: 'u_openai',
+            name: 'OpenAI',
+            userName: 'OpenAI',
+            isBlueVerified: true,
+            followers: 10_000_000,
+          },
+        },
+      ],
+      has_next_page: false,
+      next_cursor: '',
+    });
+    const collector = createXCollector({ requestJson });
+
+    const result = await collector.collect(
+      sourceOnlyCollectInput({
+        configJson: {
+          sourceOnly: true,
+          mode: 'watchlist_accounts',
+          accounts: [
+            { handle: 'OpenAI', tier: 'official', domains: ['openai.com'] },
+          ],
+          requireLinks: false,
+          excludeReplies: true,
+          maxResults: 10,
+          xQualityGate: {
+            enabled: true,
+            requireOriginalPost: true,
+            officialBypass: true,
+          },
+        },
+      }),
+    );
+
+    expect(requestJson).toHaveBeenCalledWith(expect.objectContaining({
+      query: '(from:OpenAI) -filter:retweets -is:reply since_time:1777845900',
+    }));
+    expect(result.items.map((item) => item.externalId)).toEqual(['181']);
+    expect(result.items[0]?.rawJson.contentFilter).toEqual(expect.objectContaining({
+      matched: true,
+      mode: 'source_only',
+      matchedTerms: [],
+    }));
+  });
+
   it('builds trusted account queries and attaches high reliability metadata for official linked posts', async () => {
     const requestJson = vi.fn().mockResolvedValue({
       status: 'success',

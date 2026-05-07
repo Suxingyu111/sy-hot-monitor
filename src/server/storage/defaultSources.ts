@@ -190,6 +190,8 @@ const xSources: CreateSourceInput[] = [
       windowHours: realtimeWindowHours,
       maxResults: 100,
       pages: 3,
+      timeSlicedSearch: true,
+      timeSliceMinutes: 15,
       requireLinks: false,
       excludeReplies: true,
       minStoreReliabilityScore: 35,
@@ -210,11 +212,13 @@ const xSources: CreateSourceInput[] = [
     authorityLevel: 'community',
     scanIntervalMinutes: 60,
     configJson: {
-      sourceOnly: false,
+      sourceOnly: true,
       mode: 'watchlist_accounts',
       windowHours: realtimeWindowHours,
       maxResults: 80,
       pages: 3,
+      timeSlicedSearch: true,
+      timeSliceMinutes: 15,
       requireLinks: false,
       excludeReplies: true,
       minStoreReliabilityScore: 20,
@@ -239,6 +243,8 @@ const xSources: CreateSourceInput[] = [
       windowHours: realtimeWindowHours,
       maxResults: 100,
       pages: 3,
+      timeSlicedSearch: true,
+      timeSliceMinutes: 15,
       requireVerified: false,
       requireLinks: false,
       excludeReplies: true,
@@ -267,6 +273,8 @@ const xSources: CreateSourceInput[] = [
       windowHours: realtimeWindowHours,
       maxResults: 100,
       pages: 3,
+      timeSlicedSearch: true,
+      timeSliceMinutes: 15,
       requireVerified: true,
       requireLinks: true,
       excludeReplies: true,
@@ -295,6 +303,8 @@ const xSources: CreateSourceInput[] = [
       windowHours: realtimeWindowHours,
       maxResults: 100,
       pages: 3,
+      timeSlicedSearch: true,
+      timeSliceMinutes: 15,
       requireLinks: true,
       excludeReplies: true,
       minStoreReliabilityScore: 35,
@@ -304,7 +314,9 @@ const xSources: CreateSourceInput[] = [
       xQualityGate: trustedXQualityGate,
       queryTemplates: [
         'url:openai.com "{keyword}"',
+        'url:openai.com (launch OR release OR model OR API)',
         'url:developers.openai.com "{keyword}"',
+        'url:developers.openai.com (launch OR release OR model OR API)',
         'url:anthropic.com "{keyword}"',
         'url:deepmind.google "{keyword}"',
         'url:huggingface.co "{keyword}"',
@@ -488,6 +500,8 @@ function shouldUpgradeExistingDefaultSource(
       existing.configJson.windowHours !== realtimeWindowHours ||
       existing.configJson.maxResults !== source.configJson?.maxResults ||
       existing.configJson.pages !== source.configJson?.pages ||
+      existing.configJson.timeSlicedSearch !== source.configJson?.timeSlicedSearch ||
+      existing.configJson.timeSliceMinutes !== source.configJson?.timeSliceMinutes ||
       existing.configJson.requireLinks !== source.configJson?.requireLinks ||
       existing.configJson.excludeReplies !== source.configJson?.excludeReplies ||
       existing.configJson.queryType !== source.configJson?.queryType ||

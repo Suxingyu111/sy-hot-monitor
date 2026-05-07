@@ -2181,6 +2181,14 @@ describe('scan service', () => {
 
       const event = createEventsRepository(db).list({ limit: 10 })[0];
       expect(event.evidence[0]?.rawItemId).toMatch(/^raw_/);
+      expect(event.analysisJson).toMatchObject({
+        evidenceGrade: expect.any(String),
+        signalScores: expect.objectContaining({
+          preAnalysisScore: expect.any(Number),
+          evidenceGrade: expect.any(String),
+          candidateCount: 1,
+        }),
+      });
     } finally {
       db.close();
     }

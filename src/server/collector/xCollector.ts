@@ -126,6 +126,15 @@ function nonNegativeIntegerConfig(value: unknown, fallback: number): number {
     : fallback;
 }
 
+function boundedPositiveIntegerConfig(
+  value: unknown,
+  fallback: number,
+  options: { min: number; max: number },
+): number {
+  const configured = positiveInteger(value, fallback);
+  return Math.min(options.max, Math.max(options.min, configured));
+}
+
 function maxResultsConfig(value: unknown): number {
   const configured = positiveInteger(value, MAX_RESULTS_DEFAULT);
   return Math.min(MAX_RESULTS_LIMIT, Math.max(1, configured));
@@ -241,6 +250,14 @@ function contentFilterMetadata(
   content: string,
 ): Record<string, unknown> {
   const keyword = input.keyword?.value.trim();
+  if (!keyword && booleanConfig(input.source.configJson.sourceOnly, false)) {
+    return {
+      matched: true,
+      mode: 'source_only',
+      matchedTerms: [],
+    };
+  }
+
   const mode = keyword ? 'keyword' : 'missing_keyword';
   const terms = keyword ? [keyword] : [];
   const matchedTerms = terms.filter((term) => textContainsTerm(content, term));
@@ -324,6 +341,58 @@ function hasTimeFilter(query: string): boolean {
   return /\b(since_time|until_time|since|until):/i.test(query);
 }
 
+function useTimeSlicedSearch(config: Record<string, unknown>): boolean {
+  return booleanConfig(config.timeSlicedSearch, false);
+}
+
+function timeSliceMinutes(config: Record<string, unknown>): number {
+  return boundedPositiveIntegerConfig(config.timeSliceMinutes, 15, {
+    min: 1,
+    max: 120,
+  });
+}
+
+function minTimeSliceSeconds(config: Record<string, unknown>): number {
+  return boundedPositiveIntegerConfig(config.minTimeSliceMinutes, 1, {
+    min: 1,
+    max: 120,
+  }) * 60;
+}
+
+function timeSlicePageLimit(config: Record<string, unknown>): number {
+  return boundedPositiveIntegerConfig(config.timeSlicePageLimit, 20, {
+    min: 1,
+    max: 100,
+  });
+}
+
+function timeSliceWindows(
+  now: Date,
+  recentHours: number,
+  sliceMinutes: number,
+): Array<{ sinceTime: number; untilTime: number }> {
+  const start = recentSinceTime(now, recentHours);
+  const end = Math.floor(now.getTime() / 1000);
+  const sliceSeconds = sliceMinutes * 60;
+  const windows: Array<{ sinceTime: number; untilTime: number }> = [];
+
+  for (let sinceTime = start; sinceTime < end; sinceTime += sliceSeconds) {
+    windows.push({
+      sinceTime,
+      untilTime: Math.min(end, sinceTime + sliceSeconds),
+    });
+  }
+
+  return windows;
+}
+
+function withTimeWindow(
+  query: string,
+  window: { sinceTime: number; untilTime: number },
+): string {
+  return `${query} since_time:${window.sinceTime} until_time:${window.untilTime}`;
+}
+
 function appendQueryFilters(
   query: string,
   config: Record<string, unknown>,
@@ -334,6 +403,7 @@ function appendQueryFilters(
     requireLinks?: boolean;
     excludeReplies?: boolean;
     retweetOperator?: '-filter:retweets' | '-is:retweet';
+    omitSinceTime?: boolean;
   } = {},
 ): string {
   const parts = [query.trim()].filter(Boolean);
@@ -376,7 +446,7 @@ function appendQueryFilters(
     parts.push(`lang:${language}`);
   }
 
-  if (!hasTimeFilter(query)) {
+  if (!options.omitSinceTime && !hasTimeFilter(query)) {
     parts.push(`since_time:${recentSinceTime(now, recentHours)}`);
   }
 
@@ -399,6 +469,7 @@ function recentSearchQueries(input: SourceCollectInput, recentHours: number): st
         requireVerified: booleanConfig(input.source.configJson.requireVerified, false),
         requireLinks: booleanConfig(input.source.configJson.requireLinks, false),
         excludeReplies: booleanConfig(input.source.configJson.excludeReplies, false),
+        omitSinceTime: useTimeSlicedSearch(input.source.configJson),
       },
     ),
   );
@@ -425,6 +496,7 @@ function watchlistQueries(input: SourceCollectInput, recentHours: number): strin
       {
         requireLinks: booleanConfig(input.source.configJson.requireLinks, false),
         excludeReplies: booleanConfig(input.source.configJson.excludeReplies, false),
+        omitSinceTime: useTimeSlicedSearch(input.source.configJson),
       },
     ),
   ];
@@ -448,6 +520,7 @@ function trustedAccountQueries(input: SourceCollectInput, recentHours: number): 
         requireLinks: booleanConfig(input.source.configJson.requireLinks, true),
         excludeReplies: booleanConfig(input.source.configJson.excludeReplies, true),
         retweetOperator: '-is:retweet',
+        omitSinceTime: useTimeSlicedSearch(input.source.configJson),
       },
     ),
   ];
@@ -470,6 +543,7 @@ function discoverySearchQueries(input: SourceCollectInput, recentHours: number):
         requireLinks: booleanConfig(input.source.configJson.requireLinks, true),
         excludeReplies: booleanConfig(input.source.configJson.excludeReplies, true),
         retweetOperator: '-is:retweet',
+        omitSinceTime: useTimeSlicedSearch(input.source.configJson),
       },
     ),
   );
@@ -1274,6 +1348,10 @@ async function collectQuery(
   query: string,
   requestJson: (params: Record<string, string>) => Promise<unknown>,
 ): Promise<RawCandidate[]> {
+  if (useTimeSlicedSearch(input.source.configJson) && !hasTimeFilter(query)) {
+    return collectTimeSlicedQuery(input, query, requestJson);
+  }
+
   const items: RawCandidate[] = [];
   let cursor = '';
   const maxResults = maxResultsConfig(input.source.configJson.maxResults);
@@ -1315,6 +1393,93 @@ async function collectQuery(
     }
 
     cursor = nextCursor;
+  }
+
+  return items;
+}
+
+async function collectTimeSlicedQuery(
+  input: SourceCollectInput,
+  query: string,
+  requestJson: (params: Record<string, string>) => Promise<unknown>,
+): Promise<RawCandidate[]> {
+  const items: RawCandidate[] = [];
+  const maxResults = maxResultsConfig(input.source.configJson.maxResults);
+  const windows = timeSliceWindows(
+    input.now,
+    positiveInteger(input.source.configJson.windowHours, input.recentHours),
+    timeSliceMinutes(input.source.configJson),
+  );
+
+  for (const window of windows) {
+    const windowItems = await collectTimeWindow(input, query, window, requestJson, maxResults);
+    for (const item of windowItems) {
+      items.push(item);
+      if (items.length >= maxResults) {
+        return items;
+      }
+    }
+  }
+
+  return items;
+}
+
+async function collectTimeWindow(
+  input: SourceCollectInput,
+  query: string,
+  window: { sinceTime: number; untilTime: number },
+  requestJson: (params: Record<string, string>) => Promise<unknown>,
+  maxResults: number,
+): Promise<RawCandidate[]> {
+  const windowedQuery = withTimeWindow(query, window);
+  const response = asSearchResponse(
+    await requestJson(baseParams(windowedQuery, input, '')),
+  );
+  const apiError = apiErrorMessage(response);
+  if (apiError) {
+    throw new Error(
+      `TwitterAPI.io returned error for query "${windowedQuery}": ${apiError}`,
+    );
+  }
+
+  const tweets = Array.isArray(response.tweets)
+    ? (response.tweets as TwitterApiTweet[])
+    : [];
+  const shouldSplit =
+    tweets.length >= timeSlicePageLimit(input.source.configJson) &&
+    window.untilTime - window.sinceTime > minTimeSliceSeconds(input.source.configJson);
+
+  if (shouldSplit) {
+    const midpoint = Math.floor((window.sinceTime + window.untilTime) / 2);
+    const items: RawCandidate[] = [];
+    const subWindows = [
+      { sinceTime: window.sinceTime, untilTime: midpoint },
+      { sinceTime: midpoint, untilTime: window.untilTime },
+    ];
+
+    for (const subWindow of subWindows) {
+      const subItems = await collectTimeWindow(input, query, subWindow, requestJson, maxResults);
+      for (const item of subItems) {
+        items.push(item);
+        if (items.length >= maxResults) {
+          return items;
+        }
+      }
+    }
+
+    return items;
+  }
+
+  const items: RawCandidate[] = [];
+  for (const tweet of tweets) {
+    const candidate = candidateFromTweet(input, tweet);
+    if (candidate) {
+      items.push(candidate);
+    }
+
+    if (items.length >= maxResults) {
+      break;
+    }
   }
 
   return items;

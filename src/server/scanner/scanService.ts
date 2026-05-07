@@ -1,5 +1,5 @@
 import { canonicalizeUrl, groupCandidates } from '../analysis/dedupe.js';
-import { scoreGroupHeat } from '../analysis/heatScore.js';
+import { scoreGroupHeat, scoreGroupSignals } from '../analysis/heatScore.js';
 import type {
   AnalysisInput,
   AnalysisResult,
@@ -998,6 +998,7 @@ export function createScanService({
             continue;
           }
 
+          const signalScores = scoreGroupSignals(groupItems, now);
           eventInputs.push({
             groupKey: group.groupKey,
             input: {
@@ -1024,6 +1025,8 @@ export function createScanService({
                 groupKey: group.groupKey,
                 analysisMode,
                 ...(fallbackReason ? { fallbackReason } : {}),
+                signalScores,
+                evidenceGrade: signalScores.evidenceGrade,
                 preAnalysisHeatScore: group.preAnalysisHeatScore || scoreGroupHeat(groupItems, now),
                 freshnessStatusCounts:
                   Object.keys(group.freshnessStatusCounts).length > 0

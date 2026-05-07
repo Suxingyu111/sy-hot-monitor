@@ -68,6 +68,22 @@ function titleFingerprint(title: string): string {
     .join(' ');
 }
 
+function claimKey(candidate: RawCandidate): string | undefined {
+  const rawClaimKey = candidate.rawJson.claimKey;
+  if (typeof rawClaimKey !== 'string') {
+    return undefined;
+  }
+
+  const normalized = rawClaimKey
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fa5:_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+
+  return normalized ? `${candidate.topicId ?? 'global'}:claim:${normalized}` : undefined;
+}
+
 export function candidateDedupeKey(candidate: RawCandidate): string {
   const topicPrefix = candidate.topicId ?? 'global';
 
@@ -95,6 +111,7 @@ export function groupCandidates(candidates: RawCandidate[]): CandidateGroup[] {
     const title = titleFingerprint(candidate.title);
     const titleKey = title ? `${topicPrefix}:title:${title}` : undefined;
     const key =
+      claimKey(candidate) ??
       (titleKey ? titleIndex.get(titleKey) : undefined) ?? candidateDedupeKey(candidate);
     const existing = groups.get(key);
 

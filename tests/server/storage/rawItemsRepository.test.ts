@@ -112,4 +112,36 @@ describe('raw items repository dedupe metadata', () => {
       db.close();
     }
   });
+
+  it('keeps source-only official x posts visible even when no keyword is attached', () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItems = createRawItemsRepository(db);
+
+      rawItems.saveMany([
+        candidate({
+          platform: 'x',
+          url: 'https://x.com/OpenAI/status/3',
+          externalId: '3',
+          title: '@OpenAI: Introducing a faster realtime model',
+          content: 'Introducing a faster realtime model for developers',
+          rawJson: {
+            contentFilter: {
+              matched: true,
+              mode: 'source_only',
+              matchedTerms: [],
+            },
+          },
+        }),
+      ]);
+
+      expect(rawItems.list().map((item) => item.url)).toEqual([
+        'https://x.com/OpenAI/status/3',
+      ]);
+    } finally {
+      db.close();
+    }
+  });
 });
