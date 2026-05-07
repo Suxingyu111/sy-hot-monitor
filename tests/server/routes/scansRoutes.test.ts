@@ -34,7 +34,7 @@ describe('scan routes', () => {
     }
   });
 
-  it('runs due-source scans by default and only force scans all sources when requested', async () => {
+  it('force scans all sources by default for manual scans and supports explicit due scans', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);
 
@@ -48,19 +48,25 @@ describe('scan routes', () => {
 
       const emptyBodyResponse = await request(app).post('/api/scans').send({});
       expect(emptyBodyResponse.status).toBe(202);
-      expect(runScan).toHaveBeenNthCalledWith(1, {});
+      expect(runScan).toHaveBeenNthCalledWith(1, { forceAllSources: true });
 
       const blankSourceResponse = await request(app)
         .post('/api/scans')
         .send({ sourceId: '   ' });
       expect(blankSourceResponse.status).toBe(202);
-      expect(runScan).toHaveBeenNthCalledWith(2, {});
+      expect(runScan).toHaveBeenNthCalledWith(2, { forceAllSources: true });
+
+      const dueOnlyResponse = await request(app)
+        .post('/api/scans')
+        .send({ forceAllSources: false });
+      expect(dueOnlyResponse.status).toBe(202);
+      expect(runScan).toHaveBeenNthCalledWith(3, {});
 
       const forcedResponse = await request(app)
         .post('/api/scans')
         .send({ forceAllSources: true });
       expect(forcedResponse.status).toBe(202);
-      expect(runScan).toHaveBeenNthCalledWith(3, { forceAllSources: true });
+      expect(runScan).toHaveBeenNthCalledWith(4, { forceAllSources: true });
     } finally {
       db.close();
     }

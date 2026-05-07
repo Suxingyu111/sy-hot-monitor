@@ -47,7 +47,7 @@ MAIL_TO=
 - `duckduckgo_lite`、`sogou_weixin`、`bilibili`、`weibo_hot`：默认关闭，作为低权重补漏来源。它们不需要 API key，但平台可能限频或风控；系统会把验证码、voucher 或接口异常记录到来源健康状态，不影响其他来源扫描。
 - `bilibili`：使用公开 WBI 搜索接口，运行时会自动获取 `buvid3` cookie 和 WBI key 并生成签名。若平台返回 `v_voucher`，表示当前请求被风控，需要稍后重试或手动降低频率。
 
-每个来源都有自己的平台、扫描频率、配置、游标、最近扫描时间、最近成功时间、错误次数和错误消息。扫描任务会按 `sources` 表中的 enabled/due 状态调度；禁用或删除来源后，系统不会再隐式回退到旧的单一搜索采集。前端设置页和状态栏会展示来源平台、扫描频率、最近成功时间与错误状态，文章卡片会显示来源平台标签。X/Twitter 候选会按可靠性阈值降噪：低于 `minStoreReliabilityScore` 的内容不入库，低于 `minAnalysisReliabilityScore` 的内容只进入文章缓存；如果内容可信度中等但互动动量极高，且达到 `minMomentumAnalysisScore` 与 `minPriorityAnalysisScore`，则会作为高传播观察信号送 OpenRouter 分析。
+每个来源都有自己的平台、扫描频率、配置、游标、最近扫描时间、最近成功时间、错误次数和错误消息。定时扫描会按 `sources` 表中的 enabled/due 状态调度；前端“立即扫描/快速扫描”和 `ai-hot-monitor scan` 会强制扫描所有启用来源，避免同一关键词短时间内二次手动扫描被来源间隔跳过。禁用或删除来源后，系统不会再隐式回退到旧的单一搜索采集。前端设置页和状态栏会展示来源平台、扫描频率、最近成功时间与错误状态，文章卡片会显示来源平台标签。X/Twitter 候选会按可靠性阈值降噪：低于 `minStoreReliabilityScore` 的内容不入库，低于 `minAnalysisReliabilityScore` 的内容只进入文章缓存；如果内容可信度中等但互动动量极高，且达到 `minMomentumAnalysisScore` 与 `minPriorityAnalysisScore`，则会作为高传播观察信号送 OpenRouter 分析。
 
 X/Twitter 推荐使用可信账号模式。该模式不是全网关键词搜索，而是先用 `from:` 把查询限定在配置的账号池内，再叠加关键字/别名、链接、非转发、非回复、语言和时间窗口过滤。账号池支持 `official`、`staff`、`media`、`research`、`trusted` 等权重层级：官方账号和官方域名链接拥有最高可靠性，员工、研究机构、媒体和高可信个人发布的内容会被纳入权衡；分数达到分析阈值才会送 OpenRouter，X 单来源内容默认不会直接升级为即时通知，除非是高可靠官方证据。
 
