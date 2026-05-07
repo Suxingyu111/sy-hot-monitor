@@ -3,6 +3,8 @@ import {
   ChevronDown,
   KeyRound,
   Plus,
+  Power,
+  PowerOff,
   RadioTower,
   SlidersHorizontal,
   TriangleAlert,
@@ -24,7 +26,9 @@ interface SettingsPanelProps {
   sources: SourceConfig[];
   onCreateKeyword: (value: string) => void | Promise<void>;
   onToggleKeyword: (id: string, enabled: boolean) => void | Promise<void>;
+  onToggleAllKeywords?: (enabled: boolean, ids: string[]) => void | Promise<void>;
   onToggleSource?: (id: string, enabled: boolean) => void | Promise<void>;
+  onToggleAllSources?: (enabled: boolean, ids: string[]) => void | Promise<void>;
   sourceFilters?: SourceQueryOptions;
   onApplySourceFilters?: (filters: SourceQueryOptions) => void | Promise<void>;
 }
@@ -131,12 +135,19 @@ export function SettingsPanel({
   sources,
   onCreateKeyword,
   onToggleKeyword,
+  onToggleAllKeywords,
   onToggleSource = () => undefined,
+  onToggleAllSources,
   sourceFilters = {},
   onApplySourceFilters = () => undefined,
 }: SettingsPanelProps) {
   const [keyword, setKeyword] = useState('');
   const [creatingKeyword, setCreatingKeyword] = useState(false);
+  const [updatingKeywordIds, setUpdatingKeywordIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [bulkUpdatingKeywords, setBulkUpdatingKeywords] = useState(false);
+  const [bulkUpdatingSources, setBulkUpdatingSources] = useState(false);
   const [updatingSourceIds, setUpdatingSourceIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -170,7 +181,44 @@ export function SettingsPanel({
   }
 
   async function handleToggleKeyword(id: string, enabled: boolean) {
-    await onToggleKeyword(id, enabled);
+    setUpdatingKeywordIds((current) => new Set(current).add(id));
+    try {
+      await onToggleKeyword(id, enabled);
+    } finally {
+      setUpdatingKeywordIds((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    }
+  }
+
+  async function handleToggleAllKeywords(enabled: boolean) {
+    const ids = keywords
+      .filter((item) => item.enabled !== enabled)
+      .map((item) => item.id);
+    if (ids.length === 0) return;
+
+    setBulkUpdatingKeywords(true);
+    setUpdatingKeywordIds((current) => {
+      const next = new Set(current);
+      ids.forEach((id) => next.add(id));
+      return next;
+    });
+    try {
+      if (onToggleAllKeywords) {
+        await onToggleAllKeywords(enabled, ids);
+      } else {
+        await Promise.all(ids.map((id) => onToggleKeyword(id, enabled)));
+      }
+    } finally {
+      setBulkUpdatingKeywords(false);
+      setUpdatingKeywordIds((current) => {
+        const next = new Set(current);
+        ids.forEach((id) => next.delete(id));
+        return next;
+      });
+    }
   }
 
   async function handleToggleSource(id: string, enabled: boolean) {
@@ -204,6 +252,34 @@ export function SettingsPanel({
       setUpdatingSourceIds((current) => {
         const next = new Set(current);
         sourcesToUpdate.forEach((source) => next.delete(source.id));
+        return next;
+      });
+    }
+  }
+
+  async function handleToggleAllSources(enabled: boolean) {
+    const ids = sources
+      .filter((source) => source.enabled !== enabled)
+      .map((source) => source.id);
+    if (ids.length === 0) return;
+
+    setBulkUpdatingSources(true);
+    setUpdatingSourceIds((current) => {
+      const next = new Set(current);
+      ids.forEach((id) => next.add(id));
+      return next;
+    });
+    try {
+      if (onToggleAllSources) {
+        await onToggleAllSources(enabled, ids);
+      } else {
+        await Promise.all(ids.map((id) => onToggleSource(id, enabled)));
+      }
+    } finally {
+      setBulkUpdatingSources(false);
+      setUpdatingSourceIds((current) => {
+        const next = new Set(current);
+        ids.forEach((id) => next.delete(id));
         return next;
       });
     }
@@ -253,6 +329,10 @@ export function SettingsPanel({
   const activeKeywordCount = keywords.filter((item) => item.enabled).length;
   const enabledSourceCount = sources.filter((source) => source.enabled).length;
   const errorSourceCount = sources.filter((source) => source.errorCount > 0).length;
+  const canEnableKeywords = keywords.some((item) => !item.enabled);
+  const canDisableKeywords = keywords.some((item) => item.enabled);
+  const canEnableSources = sources.some((source) => !source.enabled);
+  const canDisableSources = sources.some((source) => source.enabled);
   const sourceGroups = useMemo(() => groupSourcesByDisplay(sources), [sources]);
   const sourceGroupOptions = useMemo<SignalSelectOption[]>(
     () => [
@@ -316,7 +396,31 @@ export function SettingsPanel({
               <span className="switchboard-header__kicker">KEYWORD SIGNALS</span>
               <strong>关键词监听</strong>
             </div>
-            <span className="switchboard-count">{activeKeywordCount} / {keywords.length} 开启</span>
+            <div className="switchboard-actions">
+              <span className="switchboard-count">{activeKeywordCount} / {keywords.length} 开启</span>
+              <div className="bulk-action-group" aria-label="关键词批量操作">
+                <button
+                  aria-label="全部开启关键词"
+                  className="bulk-action-button bulk-action-button--on"
+                  disabled={!canEnableKeywords || bulkUpdatingKeywords}
+                  onClick={() => void handleToggleAllKeywords(true)}
+                  type="button"
+                >
+                  <Power aria-hidden="true" size={14} />
+                  全部开启
+                </button>
+                <button
+                  aria-label="全部关闭关键词"
+                  className="bulk-action-button"
+                  disabled={!canDisableKeywords || bulkUpdatingKeywords}
+                  onClick={() => void handleToggleAllKeywords(false)}
+                  type="button"
+                >
+                  <PowerOff aria-hidden="true" size={14} />
+                  全部关闭
+                </button>
+              </div>
+            </div>
           </div>
           {keywords.length > 0 ? (
             <ul className="keyword-list">
@@ -340,6 +444,7 @@ export function SettingsPanel({
                       aria-checked={item.enabled}
                       aria-label={`${item.enabled ? '关闭' : '开启'} ${item.value} 搜索`}
                       className={`keyword-switch${item.enabled ? ' keyword-switch--on' : ''}`}
+                      disabled={updatingKeywordIds.has(item.id)}
                       onClick={() => void handleToggleKeyword(item.id, !item.enabled)}
                       role="switch"
                       type="button"
@@ -366,6 +471,28 @@ export function SettingsPanel({
               <span className={errorSourceCount > 0 ? 'source-section-stats__warning' : undefined}>
                 异常 {errorSourceCount}
               </span>
+            </div>
+            <div className="bulk-action-group" aria-label="平台批量操作">
+              <button
+                aria-label="全部开启平台"
+                className="bulk-action-button bulk-action-button--on"
+                disabled={!canEnableSources || bulkUpdatingSources}
+                onClick={() => void handleToggleAllSources(true)}
+                type="button"
+              >
+                <Power aria-hidden="true" size={14} />
+                全部开启
+              </button>
+              <button
+                aria-label="全部关闭平台"
+                className="bulk-action-button"
+                disabled={!canDisableSources || bulkUpdatingSources}
+                onClick={() => void handleToggleAllSources(false)}
+                type="button"
+              >
+                <PowerOff aria-hidden="true" size={14} />
+                全部关闭
+              </button>
             </div>
           </div>
           <form className="filter-toolbar filter-toolbar--inline" onSubmit={handleSourceFilterSubmit}>

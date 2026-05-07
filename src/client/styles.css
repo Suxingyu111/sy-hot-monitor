@@ -2037,6 +2037,58 @@ p {
   gap: 4px;
 }
 
+.switchboard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  gap: 8px;
+}
+
+.bulk-action-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.bulk-action-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.08);
+  color: var(--color-muted-strong);
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  gap: 5px;
+  white-space: nowrap;
+  transition: border-color 180ms ease, background 180ms ease, color 180ms ease;
+}
+
+.bulk-action-button--on {
+  border-color: rgba(62, 229, 143, 0.3);
+  background: rgba(62, 229, 143, 0.09);
+  color: var(--color-verified);
+}
+
+.bulk-action-button:not(:disabled):hover {
+  border-color: rgba(93, 228, 255, 0.42);
+  background: rgba(93, 228, 255, 0.1);
+  color: var(--color-on-primary);
+}
+
+.bulk-action-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
 .switchboard-header__kicker,
 .switchboard-count,
 .source-section-stats {

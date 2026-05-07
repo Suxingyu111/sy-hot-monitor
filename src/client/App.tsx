@@ -408,10 +408,34 @@ export function App() {
     }
   }
 
+  async function handleToggleAllKeywords(enabled: boolean, ids: string[]) {
+    if (ids.length === 0) return;
+    setError(null);
+    try {
+      await Promise.all(ids.map((id) => updateKeywordEnabled(id, enabled)));
+      await loadKeywords();
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : '关键词更新失败');
+    }
+  }
+
   async function handleToggleSource(id: string, enabled: boolean) {
     setError(null);
     try {
       await updateSourceRequest(id, { enabled });
+      await (hasSourceFilters(sourceFilters)
+        ? Promise.all([loadSources(false), loadSourceRows(sourceFilters)])
+        : loadSources(true));
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : '来源更新失败');
+    }
+  }
+
+  async function handleToggleAllSources(enabled: boolean, ids: string[]) {
+    if (ids.length === 0) return;
+    setError(null);
+    try {
+      await Promise.all(ids.map((id) => updateSourceRequest(id, { enabled })));
       await (hasSourceFilters(sourceFilters)
         ? Promise.all([loadSources(false), loadSourceRows(sourceFilters)])
         : loadSources(true));
@@ -508,6 +532,8 @@ export function App() {
         <SettingsPanel
           keywords={keywords}
           onCreateKeyword={handleCreateKeyword}
+          onToggleAllKeywords={handleToggleAllKeywords}
+          onToggleAllSources={handleToggleAllSources}
           onToggleKeyword={handleToggleKeyword}
           onToggleSource={handleToggleSource}
           sourceFilters={sourceFilters}

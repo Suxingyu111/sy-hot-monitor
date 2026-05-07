@@ -143,6 +143,38 @@ describe('SettingsPanel', () => {
     expect(onToggleKeyword).toHaveBeenCalledWith('keyword_2', true);
   });
 
+  it('toggles all keyword searches with one click', async () => {
+    const onToggleAllKeywords = vi.fn();
+
+    render(
+      <SettingsPanel
+        keywords={[
+          keyword,
+          {
+            ...keyword,
+            id: 'keyword_2',
+            value: 'OpenAI Codex',
+            enabled: false,
+          },
+        ]}
+        onCreateKeyword={() => undefined}
+        onToggleAllKeywords={onToggleAllKeywords}
+        onToggleKeyword={() => undefined}
+        sources={[]}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '全部开启关键词' }));
+    });
+    expect(onToggleAllKeywords).toHaveBeenCalledWith(true, ['keyword_2']);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '全部关闭关键词' }));
+    });
+    expect(onToggleAllKeywords).toHaveBeenCalledWith(false, ['keyword_1']);
+  });
+
   it('prevents duplicate keyword submissions while creation is pending', async () => {
     const keywordRequest = deferred<void>();
     const onCreateKeyword = vi.fn(() => keywordRequest.promise);
@@ -327,5 +359,39 @@ describe('SettingsPanel', () => {
     fireEvent.click(sourceSwitch);
 
     expect(onToggleSource).toHaveBeenCalledWith('source_2', true);
+  });
+
+  it('toggles all platform sources with one click', async () => {
+    const onToggleAllSources = vi.fn();
+
+    render(
+      <SettingsPanel
+        keywords={[keyword]}
+        onCreateKeyword={() => undefined}
+        onToggleAllSources={onToggleAllSources}
+        onToggleKeyword={() => undefined}
+        onToggleSource={() => undefined}
+        sources={[
+          source,
+          {
+            ...source,
+            id: 'source_2',
+            name: 'Custom SearXNG Search',
+            platform: 'searxng',
+            enabled: false,
+          },
+        ]}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '全部开启平台' }));
+    });
+    expect(onToggleAllSources).toHaveBeenCalledWith(true, ['source_2']);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '全部关闭平台' }));
+    });
+    expect(onToggleAllSources).toHaveBeenCalledWith(false, ['source_1']);
   });
 });
