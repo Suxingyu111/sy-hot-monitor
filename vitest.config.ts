@@ -5,6 +5,7 @@ export default defineConfig({
     environment: 'node',
     globals: true,
     restoreMocks: true,
+    setupFiles: ['tests/setup.ts'],
     include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
   },
 });

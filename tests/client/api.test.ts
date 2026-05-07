@@ -3,6 +3,7 @@ import {
   createSource,
   createKeyword,
   createTopic,
+  fetchArticleDetail,
   fetchArticles,
   fetchEvents,
   fetchKeywords,
@@ -85,6 +86,14 @@ const enrichedArticle = {
     missingReasons: [],
   },
   actionState: { read: false, saved: true, ignored: false },
+};
+
+const articleDetail = {
+  ...enrichedArticle,
+  enrichment: {
+    ...enrichedArticle.enrichment,
+    fullText: 'Complete full text for the article detail.',
+  },
 };
 
 const event = {
@@ -423,6 +432,46 @@ describe('client api', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/articles?q=Claude&platform=hacker_news&freshnessStatus=fresh&minScore=0.5&sort=score&direction=desc',
     );
+  });
+
+  it('returns article detail with full text from a valid response', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue(articleDetail),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchArticleDetail('raw_1')).resolves.toEqual(articleDetail);
+    expect(fetchMock).toHaveBeenCalledWith('/api/articles/raw_1');
+  });
+
+  it('wraps article detail HTTP failures with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+      }),
+    );
+
+    await expect(fetchArticleDetail('raw_1')).rejects.toThrow('文章详情加载失败');
+  });
+
+  it('rejects malformed article detail full text with a Chinese error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          ...articleDetail,
+          enrichment: {
+            ...articleDetail.enrichment,
+            fullText: 42,
+          },
+        }),
+      }),
+    );
+
+    await expect(fetchArticleDetail('raw_1')).rejects.toThrow('文章详情加载失败');
   });
 
   it('wraps article HTTP failures with a Chinese error', async () => {

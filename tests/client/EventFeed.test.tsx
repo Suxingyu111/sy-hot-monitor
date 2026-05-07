@@ -195,7 +195,8 @@ describe('EventFeed', () => {
 
     expect(screen.getByText('OpenAI 发布新模型')).toBeInTheDocument();
     expect(screen.getByText('可信度：high')).toBeInTheDocument();
-    expect(screen.getByText('官方来源')).toBeInTheDocument();
+    expect(screen.getByText('OpenAI News')).toBeInTheDocument();
+    expect(screen.queryByText('官方来源')).not.toBeInTheDocument();
   });
 
   it('shows evidence platform badges and applies platform group filters', () => {
@@ -295,7 +296,7 @@ describe('EventFeed', () => {
     expect(screen.getByText('Suspicious Source').closest('a')).not.toBeInTheDocument();
   });
 
-  it('uses enriched canonical URLs for evidence links', () => {
+  it('uses enriched canonical URLs for source article original links', () => {
     const canonicalEvent: HotEvent = {
       ...event,
       evidence: [
@@ -314,13 +315,13 @@ describe('EventFeed', () => {
 
     render(<EventFeed events={[canonicalEvent]} loading={false} />);
 
-    expect(screen.getByRole('link', { name: /OpenAI News/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /打开原文/ })).toHaveAttribute(
       'href',
       'https://publisher.example.com/evidence-story',
     );
   });
 
-  it('renders evidence chain strength and toggles all evidence reasons', () => {
+  it('renders compact source article rows and no global reason expander', () => {
     const enrichedEvent: HotEvent = {
       ...event,
       evidence: [
@@ -332,8 +333,10 @@ describe('EventFeed', () => {
           authorityLevel: 'official',
           publishedAt: '2026-05-03T07:30:00.000Z',
           collectedAt: '2026-05-03T08:00:00.000Z',
+          score: 0.88,
           engagementSummary: { metrics: { likes: 10 } },
           enrichment: {
+            excerpt: 'Official source summary under the article title.',
             fullTextPreview: 'Official source full text preview.',
             status: 'success',
             missingReasons: [],
@@ -355,15 +358,63 @@ describe('EventFeed', () => {
 
     render(<EventFeed events={[enrichedEvent]} loading={false} />);
 
-    expect(screen.getByText('证据：2')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '展开全部理由' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '折叠全部理由' })).not.toBeInTheDocument();
+    expect(screen.getByText('来源：2')).toBeInTheDocument();
     expect(screen.getByText('平台：2')).toBeInTheDocument();
     expect(screen.getByText('官方/可信：1')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '展开全部理由' }));
-
-    expect(screen.getByText('Official source full text preview.')).toBeInTheDocument();
+    expect(screen.getByText('Official source summary under the article title.')).toBeInTheDocument();
+    expect(screen.getByText('传播分 0.88')).toBeInTheDocument();
     expect(screen.getByText('赞 10')).toBeInTheDocument();
-    expect(screen.getByText('社区热议')).toBeInTheDocument();
+    expect(screen.queryByText('官方来源')).not.toBeInTheDocument();
+    expect(screen.queryByText('社区热议')).not.toBeInTheDocument();
+  });
+
+  it('loads a single source article detail and shows full text plus reason', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({
+        ...article,
+        id: 'raw_1',
+        enrichment: {
+          status: 'success',
+          fullText: 'Complete article body from the detail endpoint.',
+          fullTextPreview: 'Preview body',
+          metadataJson: {},
+          missingReasons: [],
+        },
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const detailEvent: HotEvent = {
+      ...event,
+      evidence: [
+        {
+          ...event.evidence[0],
+          rawItemId: 'raw_1',
+          reason: 'AI reason for this source',
+          enrichment: {
+            excerpt: 'A compact source summary.',
+            status: 'success',
+            missingReasons: [],
+          },
+        },
+      ],
+    };
+
+    render(<EventFeed events={[detailEvent]} loading={false} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '展开详情' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/articles/raw_1'));
+    expect(await screen.findByText('Complete article body from the detail endpoint.')).toBeInTheDocument();
+    expect(screen.getByText('AI reason for this source')).toBeInTheDocument();
+  });
+
+  it('omits empty source summaries', () => {
+    render(<EventFeed events={[event]} loading={false} />);
+
+    expect(screen.queryByTestId('source-article-summary')).not.toBeInTheDocument();
   });
 
   it('filters event evidence to official or trusted sources', () => {
@@ -410,15 +461,15 @@ describe('EventFeed', () => {
 
     const { rerender } = render(<EventFeed events={[mixedEvent]} loading={false} />);
 
-    fireEvent.click(screen.getByRole('button', { name: '只看官方/可信证据' }));
+    fireEvent.click(screen.getByRole('button', { name: '只看官方/可信来源' }));
 
-    expect(screen.getByRole('button', { name: '显示全部证据' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '显示全部来源' })).toBeInTheDocument();
     expect(screen.getByText('Official RSS source')).toBeInTheDocument();
     expect(screen.queryByText('Community HN source')).not.toBeInTheDocument();
 
     rerender(<EventFeed events={[communityOnlyEvent]} loading={false} />);
 
-    expect(screen.getByText('暂无官方/可信证据')).toBeInTheDocument();
+    expect(screen.getByText('暂无官方/可信来源')).toBeInTheDocument();
   });
 
   it('calls event action callback for read, saved and ignored actions', () => {

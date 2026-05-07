@@ -107,6 +107,10 @@ export interface ContentEnrichmentSummary {
   missingReasons: string[];
 }
 
+export interface ContentEnrichmentDetail extends ContentEnrichmentSummary {
+  fullText?: string;
+}
+
 export interface EngagementSummary {
   metrics: Record<string, number | string | boolean>;
   label?: string;
@@ -126,6 +130,7 @@ export interface EventEvidence {
   collectedAt?: string;
   publishedAtPrecision?: PublishedAtPrecision;
   freshnessStatus?: FreshnessStatus;
+  score?: number;
   enrichment?: ContentEnrichmentSummary;
   actionState?: UserActionState;
   keywordValue?: string;
@@ -199,4 +204,8 @@ export interface SearchArticle {
   collectedAt: string;
   score: number;
   keywordValue?: string;
+}
+
+export interface SearchArticleDetail extends SearchArticle {
+  enrichment?: ContentEnrichmentDetail;
 }

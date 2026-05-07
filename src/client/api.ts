@@ -4,6 +4,7 @@ import type {
   HotEvent,
   Keyword,
   SearchArticle,
+  SearchArticleDetail,
   SourceConfig,
   SourcePlatformGroup,
   Topic,
@@ -312,6 +313,14 @@ function isContentEnrichmentSummary(data: unknown): data is ContentEnrichmentSum
   );
 }
 
+function isContentEnrichmentDetail(
+  data: unknown,
+): data is SearchArticleDetail['enrichment'] {
+  return isContentEnrichmentSummary(data) && (
+    !isRecord(data) || isOptionalString(data.fullText)
+  );
+}
+
 function isScanRun(data: unknown): data is ScanRun {
   if (!isRecord(data)) return false;
 
@@ -466,6 +475,17 @@ function isArticlesResponse(data: unknown): data is { items: SearchArticle[] } {
   return isRecord(data) && Array.isArray(data.items) && data.items.every(isSearchArticle);
 }
 
+function isSearchArticleDetail(data: unknown): data is SearchArticleDetail {
+  return (
+    isSearchArticle(data) &&
+    (
+      !isRecord(data) ||
+      data.enrichment === undefined ||
+      isContentEnrichmentDetail(data.enrichment)
+    )
+  );
+}
+
 function isEventEvidence(data: unknown): data is HotEvent['evidence'][number] {
   if (!isRecord(data)) return false;
 
@@ -495,6 +515,7 @@ function isEventEvidence(data: unknown): data is HotEvent['evidence'][number] {
       data.freshnessStatus === undefined ||
       isFreshnessStatus(data.freshnessStatus)
     ) &&
+    isOptionalNumber(data.score) &&
     (
       data.enrichment === undefined ||
       isContentEnrichmentSummary(data.enrichment)
@@ -773,6 +794,18 @@ export async function fetchArticles(
     return data.items;
   } catch {
     throw new Error('文章加载失败');
+  }
+}
+
+export async function fetchArticleDetail(id: string): Promise<SearchArticleDetail> {
+  try {
+    const response = await fetch(`/api/articles/${encodeURIComponent(id)}`);
+    if (!response.ok) throw new Error('文章详情加载失败');
+    const data = (await response.json()) as unknown;
+    if (!isSearchArticleDetail(data)) throw new Error('文章详情加载失败');
+    return data;
+  } catch {
+    throw new Error('文章详情加载失败');
   }
 }
 

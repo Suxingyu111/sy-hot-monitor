@@ -67,6 +67,7 @@ interface EventEvidenceRow {
   collected_at: string | null;
   published_at_precision: PublishedAtPrecision | null;
   freshness_status: FreshnessStatus | null;
+  score: number | null;
   keyword_value: string | null;
   url: string;
   title: string;
@@ -152,6 +153,7 @@ function mapEvidence(row: EventEvidenceRow): EventEvidence {
     collectedAt: row.collected_at ?? undefined,
     publishedAtPrecision: row.published_at_precision ?? undefined,
     freshnessStatus: row.freshness_status ?? undefined,
+    score: row.score ?? undefined,
     keywordValue: row.keyword_value ?? undefined,
     url: row.url,
     title: row.title,
@@ -332,6 +334,7 @@ export function createEventsRepository(db: AppDatabase) {
           raw_items.collected_at,
           raw_items.published_at_precision,
           raw_items.freshness_status,
+          raw_items.score,
           json_extract(raw_items.raw_json, '$.keywordValue') AS keyword_value
         FROM event_evidence
         LEFT JOIN raw_items ON raw_items.id = event_evidence.raw_item_id

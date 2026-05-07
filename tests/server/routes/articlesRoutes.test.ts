@@ -163,6 +163,81 @@ describe('articles API', () => {
       });
       expect(response.body.items[0].engagementSummary.metrics).not.toHaveProperty('nested');
       expect(response.body.items[0].engagementSummary.metrics).not.toHaveProperty('empty');
+      expect(response.body.items[0].enrichment).not.toHaveProperty('fullText');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('returns a single article detail with full text on demand', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const rawItem = createRawItemsRepository(db).saveMany([
+        candidate({
+          title: 'Detail article',
+          content: 'Compact collector content',
+          engagementJson: { views: 1200, likes: 44 },
+        }),
+      ])[0];
+      createRawItemEnrichmentsRepository(db).upsert({
+        rawItemId: rawItem.id as string,
+        fullText: 'Full article body. '.repeat(40),
+        excerpt: 'Article excerpt from enrichment',
+        author: 'Detail Author',
+        siteName: 'Detail Site',
+        status: 'success',
+        metadataJson: { section: 'research' },
+        fetchedAt: '2026-05-03T08:00:05.000Z',
+      });
+      createUserActionsRepository(db).setAction({
+        targetType: 'raw_item',
+        targetId: rawItem.id as string,
+        action: 'read',
+        enabled: true,
+      });
+
+      const response = await request(createApp({ db })).get(`/api/articles/${rawItem.id}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        id: rawItem.id,
+        title: 'Detail article',
+        summary: 'Compact collector content',
+        enrichment: {
+          excerpt: 'Article excerpt from enrichment',
+          fullText: expect.stringContaining('Full article body. Full article body.'),
+          fullTextPreview: expect.stringContaining('Full article body.'),
+          author: 'Detail Author',
+          siteName: 'Detail Site',
+          status: 'success',
+          metadataJson: { section: 'research' },
+        },
+        actionState: { read: true, saved: false, ignored: false },
+        engagementSummary: {
+          metrics: { views: 1200, likes: 44 },
+        },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('returns 404 for missing article detail', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      const response = await request(createApp({ db })).get('/api/articles/raw_missing');
+
+      expect(response.status).toBe(404);
+      expect(response.body).toEqual({
+        error: {
+          code: 'ARTICLE_NOT_FOUND',
+          message: '文章不存在',
+        },
+      });
     } finally {
       db.close();
     }

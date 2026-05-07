@@ -1,4 +1,8 @@
-import type { ContentEnrichmentSummary, EnrichmentStatus } from '../../shared/types.js';
+import type {
+  ContentEnrichmentDetail,
+  ContentEnrichmentSummary,
+  EnrichmentStatus,
+} from '../../shared/types.js';
 import { createId, nowIso, type AppDatabase } from './database.js';
 
 export interface UpsertRawItemEnrichmentInput {
@@ -97,6 +101,13 @@ function toSummary(row: RawItemEnrichmentRow): ContentEnrichmentSummary {
     fetchedAt: row.fetched_at ?? undefined,
     contentFingerprint: row.content_fingerprint ?? undefined,
     missingReasons: missingReasons(row),
+  };
+}
+
+function toDetail(row: RawItemEnrichmentRow): ContentEnrichmentDetail {
+  return {
+    ...toSummary(row),
+    fullText: row.full_text?.trim() ? row.full_text : undefined,
   };
 }
 
@@ -239,6 +250,36 @@ export function createRawItemEnrichmentsRepository(db: AppDatabase) {
         .all(params) as RawItemEnrichmentRow[];
 
       return new Map(rows.map((row) => [row.raw_item_id, toSummary(row)]));
+    },
+
+    findDetailByRawItemId(id: string): ContentEnrichmentDetail | undefined {
+      const row = db
+        .prepare(
+          `SELECT
+            raw_item_id,
+            canonical_url,
+            resolved_url,
+            extracted_title,
+            excerpt,
+            full_text,
+            author,
+            site_name,
+            language,
+            image_url,
+            published_at,
+            published_at_source,
+            metadata_json,
+            status,
+            error_message,
+            fetched_at,
+            content_fingerprint
+          FROM raw_item_enrichments
+          WHERE raw_item_id = @id
+          LIMIT 1`,
+        )
+        .get({ id }) as RawItemEnrichmentRow | undefined;
+
+      return row ? toDetail(row) : undefined;
     },
   };
 }

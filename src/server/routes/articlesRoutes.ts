@@ -50,6 +50,19 @@ export function createArticlesRoutes(db: AppDatabase) {
   const router = Router();
   const rawItems = createRawItemsRepository(db);
 
+  router.get('/:id', (req, res) => {
+    const article = rawItems.getDetailById(req.params.id);
+
+    if (!article) {
+      res
+        .status(404)
+        .json({ error: { code: 'ARTICLE_NOT_FOUND', message: '文章不存在' } });
+      return;
+    }
+
+    res.json(article);
+  });
+
   router.get('/', (req, res) => {
     res.json({
       items: rawItems.list({

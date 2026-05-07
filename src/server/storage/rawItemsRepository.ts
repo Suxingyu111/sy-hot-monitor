@@ -3,6 +3,7 @@ import type {
   FreshnessStatus,
   RawCandidate,
   SearchArticle,
+  SearchArticleDetail,
   SourceAuthorityLevel,
   SourcePlatform,
   SourcePlatformGroup,
@@ -505,6 +506,34 @@ export function createRawItemsRepository(db: AppDatabase) {
     WHERE dedupe_key = @dedupeKey
     LIMIT 1`,
   );
+  const getRawItemDetailById = db.prepare(
+    `SELECT
+      raw_items.id,
+      raw_items.source_id,
+      sources.name AS source_name,
+      raw_items.topic_id,
+      raw_items.source_type,
+      raw_items.platform,
+      raw_items.authority_level,
+      raw_items.external_id,
+      raw_items.engagement_json,
+      raw_items.dedupe_key,
+      raw_items.content_fingerprint,
+      raw_items.published_at_precision,
+      raw_items.freshness_status,
+      raw_items.url,
+      raw_items.title,
+      raw_items.content AS content_excerpt,
+      json_extract(raw_items.raw_json, '$.content') AS raw_summary,
+      raw_items.published_at,
+      raw_items.collected_at,
+      raw_items.score,
+      json_extract(raw_items.raw_json, '$.keywordValue') AS keyword_value
+    FROM raw_items
+    LEFT JOIN sources ON sources.id = raw_items.source_id
+    WHERE raw_items.id = @id
+    LIMIT 1`,
+  );
 
   return {
     saveMany(candidates: RawCandidate[]): RawCandidate[] {
@@ -626,6 +655,24 @@ export function createRawItemsRepository(db: AppDatabase) {
         enrichment: enrichmentById.get(article.id),
         actionState: actionStateOrDefault(actionById.get(article.id)),
       }));
+    },
+
+    getDetailById(id: string): SearchArticleDetail | undefined {
+      const row = getRawItemDetailById.get({ id }) as RawItemRow | undefined;
+
+      if (!row) {
+        return undefined;
+      }
+
+      const article = toSearchArticle(row);
+      const actionById = userActions.statesForTargets('raw_item', [id]);
+
+      return {
+        ...article,
+        engagementSummary: engagementSummary(article.engagementJson ?? {}),
+        enrichment: enrichments.findDetailByRawItemId(id),
+        actionState: actionStateOrDefault(actionById.get(id)),
+      };
     },
 
     findCandidatesByIds(ids: string[]): RawCandidate[] {

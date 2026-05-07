@@ -2,7 +2,12 @@ import {
   ArchiveX,
   Bookmark,
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
+  Clock3,
+  ExternalLink,
   Flame,
+  Gauge,
   Link2,
   RadioTower,
   ScanLine,
@@ -12,11 +17,12 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import type { EventQueryOptions } from '../api';
+import { fetchArticleDetail, type EventQueryOptions } from '../api';
 import type {
   EventEvidence,
   HotEvent,
   Keyword,
+  SearchArticleDetail,
   SourcePlatformGroup,
   UserActionKind,
 } from '../../shared/types';
@@ -54,7 +60,7 @@ const eventSortOptions: SignalSelectOption[] = [
   { value: 'confidence', label: '可信优先', tone: 'green', hint: '减少误报干扰' },
   { value: 'risk', label: '低风险优先', tone: 'amber', hint: '避开假冒高风险' },
   { value: 'notification', label: '通知优先', tone: 'violet', hint: '适合马上分享' },
-  { value: 'evidence', label: '证据最多', tone: 'cyan', hint: '证据链更完整' },
+  { value: 'evidence', label: '来源最多', tone: 'cyan', hint: '来源链更完整' },
 ];
 
 const confidenceOptions: SignalSelectOption[] = [
@@ -152,6 +158,21 @@ function evidenceDestinationUrl(evidence: EventEvidence): string {
   return evidence.enrichment?.canonicalUrl ?? evidence.enrichment?.resolvedUrl ?? evidence.url;
 }
 
+function sourceArticleSummary(evidence: EventEvidence): string | undefined {
+  const excerpt = evidence.enrichment?.excerpt?.trim();
+  if (excerpt) return excerpt;
+
+  const preview = evidence.enrichment?.fullTextPreview?.trim();
+  return preview || undefined;
+}
+
+function sourceDisplayName(
+  evidence: EventEvidence,
+  platformDefinition: SourcePlatformGroupDefinition,
+): string {
+  return evidence.sourceName ?? evidence.enrichment?.siteName ?? platformDefinition.label;
+}
+
 export function EventFeed({
   events,
   filters = defaultEventFilters,
@@ -165,8 +186,11 @@ export function EventFeed({
   const [sourceGroup, setSourceGroup] = useState(filters.sourceGroup?.toString() ?? '');
   const [keywordValue, setKeywordValue] = useState(filters.keywordValue ?? '');
   const [sort, setSort] = useState<EventSort>(filters.sort ?? 'newest');
-  const [allReasonsExpanded, setAllReasonsExpanded] = useState(false);
   const [trustedOnly, setTrustedOnly] = useState(false);
+  const [expandedEvidenceIds, setExpandedEvidenceIds] = useState<Set<string>>(() => new Set());
+  const [articleDetails, setArticleDetails] = useState<Record<string, SearchArticleDetail>>({});
+  const [detailLoadingIds, setDetailLoadingIds] = useState<Set<string>>(() => new Set());
+  const [detailErrors, setDetailErrors] = useState<Record<string, string | undefined>>({});
 
   useEffect(() => {
     setQuery(filters.q ?? '');
@@ -215,6 +239,39 @@ export function EventFeed({
       });
     } catch {
       // App-level handlers surface errors themselves; this keeps standalone usage quiet.
+    }
+  }
+
+  async function handleToggleEvidenceDetail(evidence: EventEvidence) {
+    const willExpand = !expandedEvidenceIds.has(evidence.id);
+    setExpandedEvidenceIds((current) => {
+      const next = new Set(current);
+      if (next.has(evidence.id)) {
+        next.delete(evidence.id);
+      } else {
+        next.add(evidence.id);
+      }
+      return next;
+    });
+
+    if (!willExpand || !evidence.rawItemId || articleDetails[evidence.rawItemId]) {
+      return;
+    }
+
+    setDetailLoadingIds((current) => new Set(current).add(evidence.id));
+    setDetailErrors((current) => ({ ...current, [evidence.id]: undefined }));
+
+    try {
+      const detail = await fetchArticleDetail(evidence.rawItemId);
+      setArticleDetails((current) => ({ ...current, [evidence.rawItemId as string]: detail }));
+    } catch {
+      setDetailErrors((current) => ({ ...current, [evidence.id]: '正文加载失败' }));
+    } finally {
+      setDetailLoadingIds((current) => {
+        const next = new Set(current);
+        next.delete(evidence.id);
+        return next;
+      });
     }
   }
 
@@ -312,22 +369,16 @@ export function EventFeed({
   return (
     <section className="feed-panel event-feed" aria-label="热点信息流">
       {filterControls}
-      <div className="reason-toolbar" aria-label="证据展示选项">
-        <button type="button" onClick={() => setAllReasonsExpanded((value) => !value)}>
-          {allReasonsExpanded ? '折叠全部理由' : '展开全部理由'}
-        </button>
+      <div className="reason-toolbar" aria-label="来源展示选项">
         <button type="button" onClick={() => setTrustedOnly((value) => !value)}>
-          {trustedOnly ? '显示全部证据' : '只看官方/可信证据'}
+          {trustedOnly ? '显示全部来源' : '只看官方/可信来源'}
         </button>
       </div>
       {events.map((event) => {
         const visibleEvidence = trustedOnly
           ? event.evidence.filter(isTrustedEvidence)
           : event.evidence;
-        const displayedEvidence = visibleEvidence.slice(
-          0,
-          allReasonsExpanded ? visibleEvidence.length : 3,
-        );
+        const displayedEvidence = visibleEvidence;
         const actionState = event.actionState;
 
         return (
@@ -423,7 +474,7 @@ export function EventFeed({
                 </span>
                 <span className="signal-pill signal-pill--evidence">
                   <Link2 aria-hidden="true" size={16} />
-                  证据：{event.evidence.length}
+                  来源：{event.evidence.length}
                 </span>
                 <span className="signal-pill signal-pill--evidence">
                   <Link2 aria-hidden="true" size={16} />
@@ -436,73 +487,150 @@ export function EventFeed({
               </div>
 
               {event.evidence.length > 0 ? (
-                <div className="evidence-rail" aria-label="来源证据">
+                <div className="source-article-list" aria-label="来源文章">
                   {displayedEvidence.length > 0 ? displayedEvidence.map((evidence) => {
                     const destinationUrl = evidenceDestinationUrl(evidence);
                     const isSafeUrl = isSafeSourceUrl(destinationUrl);
+                    const expanded = expandedEvidenceIds.has(evidence.id);
+                    const loadingDetail = detailLoadingIds.has(evidence.id);
+                    const detailError = detailErrors[evidence.id];
+                    const articleDetail = evidence.rawItemId
+                      ? articleDetails[evidence.rawItemId]
+                      : undefined;
                     const platformGroup = sourceDisplayGroupFor({
                       name: evidence.sourceName ?? evidence.title,
                       platform: evidence.sourcePlatform,
                       url: evidence.url,
                     });
                     const platformDefinition = sourcePlatformGroupDefinition(platformGroup);
+                    const sourceName = sourceDisplayName(evidence, platformDefinition);
                     const engagement = engagementLabel(evidence.engagementSummary);
                     const missingReason = enrichmentMissingLabel(evidence.enrichment);
-                    const sourceContent = (
-                      <>
-                        <Link2 aria-hidden="true" size={15} />
-                        <span className="source-link__text">
-                          <span>{evidence.title}</span>
-                          <span
-                            aria-label={`平台：${platformDefinition.label}`}
-                            className={`source-platform-badge source-platform-badge--${platformDefinition.tone}`}
-                            title={platformDefinition.label}
-                          >
-                            <SourcePlatformLogo group={platformGroup} size="sm" />
-                          </span>
-                          {evidence.reason ? (
-                            <span className="source-link__reason">{evidence.reason}</span>
-                          ) : null}
-                          {allReasonsExpanded && evidence.enrichment?.fullTextPreview ? (
-                            <span className="source-link__reason source-link__reason--preview">
-                              {evidence.enrichment.fullTextPreview}
-                            </span>
-                          ) : null}
-                          {allReasonsExpanded && engagement ? (
-                            <span className="source-link__reason source-link__reason--meta">
-                              {engagement}
-                            </span>
-                          ) : null}
-                          {allReasonsExpanded && missingReason ? (
-                            <span className="source-link__reason source-link__reason--meta">
-                              {missingReason}
-                            </span>
-                          ) : null}
-                        </span>
-                      </>
-                    );
+                    const summary = sourceArticleSummary(evidence);
+                    const fullText =
+                      articleDetail?.enrichment?.fullText ??
+                      evidence.enrichment?.fullTextPreview;
+                    const detailMissingReason =
+                      enrichmentMissingLabel(articleDetail?.enrichment) ?? missingReason;
 
-                    return isSafeUrl ? (
-                      <a
-                        className="source-link"
-                        href={destinationUrl}
-                        key={evidence.id}
-                        rel="noopener noreferrer"
-                        target="_blank"
-                      >
-                        {sourceContent}
-                      </a>
-                    ) : (
-                      <span
-                        aria-disabled="true"
-                        className="source-link source-link--disabled"
-                        key={evidence.id}
-                      >
-                        {sourceContent}
-                      </span>
+                    return (
+                      <article className="source-article-row" key={evidence.id}>
+                        <div className="source-article-row__main">
+                          <div className="source-article-row__source">
+                            <span
+                              aria-label={`平台：${platformDefinition.label}`}
+                              className={`source-platform-badge source-platform-badge--${platformDefinition.tone}`}
+                              title={platformDefinition.label}
+                            >
+                              <SourcePlatformLogo group={platformGroup} size="sm" />
+                            </span>
+                            <span>{sourceName}</span>
+                            {evidence.keywordValue ? (
+                              <span className="article-card__keyword">
+                                <Tag aria-hidden="true" size={13} />
+                                {evidence.keywordValue}
+                              </span>
+                            ) : null}
+                          </div>
+                          <h3 className="source-article-row__title">{evidence.title}</h3>
+                          {summary ? (
+                            <p className="source-article-row__summary" data-testid="source-article-summary">
+                              {summary}
+                            </p>
+                          ) : null}
+                          <div className="source-article-row__meta" aria-label="扫描信息">
+                            {evidence.publishedAt ? (
+                              <span>
+                                <Clock3 aria-hidden="true" size={13} />
+                                发布 {evidence.publishedAt}
+                              </span>
+                            ) : null}
+                            {evidence.collectedAt ? (
+                              <span>
+                                <Clock3 aria-hidden="true" size={13} />
+                                抓取 {evidence.collectedAt}
+                              </span>
+                            ) : null}
+                            {typeof evidence.score === 'number' ? (
+                              <span>
+                                <Gauge aria-hidden="true" size={13} />
+                                传播分 {evidence.score.toFixed(2)}
+                              </span>
+                            ) : null}
+                            {engagement ? (
+                              <span>
+                                <Gauge aria-hidden="true" size={13} />
+                                {engagement}
+                              </span>
+                            ) : null}
+                            {evidence.enrichment?.author ? (
+                              <span>作者 {evidence.enrichment.author}</span>
+                            ) : null}
+                            {evidence.enrichment?.siteName ? (
+                              <span>站点 {evidence.enrichment.siteName}</span>
+                            ) : null}
+                            {missingReason ? (
+                              <span>{missingReason}</span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="source-article-row__actions">
+                          <button
+                            aria-expanded={expanded}
+                            className="article-card__open"
+                            onClick={() => void handleToggleEvidenceDetail(evidence)}
+                            type="button"
+                          >
+                            {expanded ? (
+                              <ChevronUp aria-hidden="true" size={14} />
+                            ) : (
+                              <ChevronDown aria-hidden="true" size={14} />
+                            )}
+                            {expanded ? '收起详情' : '展开详情'}
+                          </button>
+                          {isSafeUrl ? (
+                            <a
+                              className="article-card__open"
+                              href={destinationUrl}
+                              rel="noopener noreferrer"
+                              target="_blank"
+                            >
+                              打开原文
+                              <ExternalLink aria-hidden="true" size={14} />
+                            </a>
+                          ) : null}
+                        </div>
+                        {expanded ? (
+                          <div className="source-article-detail">
+                            {loadingDetail ? (
+                              <p className="source-article-detail__status">正在加载正文</p>
+                            ) : null}
+                            {detailError ? (
+                              <p className="source-article-detail__missing">{detailError}</p>
+                            ) : null}
+                            {!loadingDetail && !detailError ? (
+                              <>
+                                {evidence.reason ? (
+                                  <p className="source-article-detail__reason">
+                                    <strong>AI 理由</strong>
+                                    <span>{evidence.reason}</span>
+                                  </p>
+                                ) : null}
+                                {fullText ? (
+                                  <p className="source-article-detail__fulltext">{fullText}</p>
+                                ) : (
+                                  <p className="source-article-detail__missing">
+                                    {detailMissingReason ?? '暂无正文全文'}
+                                  </p>
+                                )}
+                              </>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </article>
                     );
                   }) : (
-                    <span className="evidence-rail__empty">暂无官方/可信证据</span>
+                    <span className="evidence-rail__empty">暂无官方/可信来源</span>
                   )}
                 </div>
               ) : null}
