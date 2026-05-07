@@ -110,4 +110,25 @@ describe('dedupe', () => {
     expect(groups[0].key).toBe('topic_1:claim:openai:released:realtime-model');
     expect(groups[0].items).toHaveLength(2);
   });
+
+  it('infers claim groups from common subject action and object language', () => {
+    const groups = groupCandidates([
+      {
+        ...baseCandidate,
+        url: 'https://x.com/OpenAI/status/9100',
+        title: '@OpenAI: OpenAI launches realtime model for developers',
+        platform: 'x',
+      },
+      {
+        ...baseCandidate,
+        url: 'https://news.example.com/latency-improvements',
+        title: 'OpenAI release brings realtime model latency improvements',
+        platform: 'search_rss',
+      },
+    ]);
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].key).toBe('topic_1:url:https://x.com/OpenAI/status/9100');
+    expect(groups[0].items).toHaveLength(2);
+  });
 });

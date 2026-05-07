@@ -1644,6 +1644,73 @@ describe('scan service', () => {
     }
   });
 
+  it('caps immediate notifications to digest when evidence grade is below trusted evidence', async () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    try {
+      createSourcesRepository(db).create({
+        name: 'Community Signal',
+        type: 'community',
+        platform: 'weibo_hot',
+        url: 'https://weibo.com/ajax/statuses/hot_band',
+        authorityLevel: 'community',
+        scanIntervalMinutes: 15,
+        enabled: true,
+      });
+      createKeywordsRepository(db).create({
+        value: 'OpenAI',
+        matchMode: 'semantic',
+        enabled: true,
+      });
+
+      const collectorRegistry = {
+        collect: vi.fn().mockResolvedValue({
+          items: [
+            {
+              sourceType: 'community',
+              platform: 'weibo_hot',
+              authorityLevel: 'community',
+              url: 'https://weibo.com/detail/low-evidence',
+              title: 'OpenAI 爆料 免费 内测资格',
+              content: 'OpenAI 爆料 免费 内测资格',
+              publishedAt: freshPublishedAt(),
+              collectedAt: '2026-05-04T00:00:00.000Z',
+              score: 80,
+              engagementJson: { rawHot: 200000 },
+              rawJson: { keywordValue: 'OpenAI' },
+            },
+          ],
+          nextCursor: {},
+        }),
+      };
+      const analyzer = {
+        analyze: vi.fn().mockResolvedValue({
+          isRelevant: true,
+          eventType: 'community_watch',
+          confidence: 'high',
+          heatScore: 95,
+          spoofRisk: 'low',
+          shouldNotify: true,
+          notificationLevel: 'immediate',
+          summary: '社区平台出现高热但证据等级较低的传闻。',
+          evidence: ['community post'],
+        }),
+      };
+      const notifier = { notifyImmediateEvents: vi.fn().mockResolvedValue(0) };
+
+      const service = createScanService({ db, collectorRegistry, analyzer, notifier });
+      const result = await service.runOnce();
+      const event = createEventsRepository(db).list({ limit: 10 })[0];
+
+      expect(result.status).toBe('success');
+      expect(event?.analysisJson.evidenceGrade).toBe('D');
+      expect(event?.notificationLevel).toBe('digest');
+    } finally {
+      db.close();
+    }
+  });
+
   it('drops very low reliability x-only candidates before storage and analysis', async () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

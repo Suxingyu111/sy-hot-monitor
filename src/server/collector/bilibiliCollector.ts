@@ -10,6 +10,8 @@ import {
   hasKeywordSignal,
   isRecord,
   numberValue,
+  queryTemplates,
+  renderQuery,
   stringValue,
   stripHtml,
 } from './webCollectorUtils.js';
@@ -334,110 +336,116 @@ export function createBilibiliCollector(deps: BilibiliCollectorDeps = {}): Sourc
       const searchType = stringValue(config.searchType) ?? 'video';
       const duration = String(positiveInteger(config.duration, 0));
       const tids = String(positiveInteger(config.tids, 0));
+      const queries = queryTemplates(config).map((template) =>
+        renderQuery(template, keyword, recentHours),
+      );
       const seen = new Set<string>();
       const items: RawCandidate[] = [];
 
-      for (let page = 1; page <= pages && items.length < maxResults; page += 1) {
-        const params = {
-          search_type: searchType,
-          keyword,
-          order,
-          duration,
-          tids,
-          page: String(page),
-        };
-        let signed = await signParams(params);
-        let response = asResponse(await requestJson(urlWithParams(signed)));
-        let results: BilibiliVideoResult[];
+      for (const query of queries) {
+        for (let page = 1; page <= pages && items.length < maxResults; page += 1) {
+          const params = {
+            search_type: searchType,
+            keyword: query,
+            order,
+            duration,
+            tids,
+            page: String(page),
+          };
+          let signed = await signParams(params);
+          let response = asResponse(await requestJson(urlWithParams(signed)));
+          let results: BilibiliVideoResult[];
 
-        try {
-          results = resultsFromResponse(response);
-        } catch (error) {
-          if (!isVoucherError(error)) {
-            throw error;
-          }
-
-          if (resetSession) {
-            await resetSession();
-            signed = await signParams(params);
-            response = asResponse(await requestJson(urlWithParams(signed)));
-
-            try {
-              results = resultsFromResponse(response);
-            } catch (retryError) {
-              if (!isVoucherError(retryError)) {
-                throw retryError;
-              }
-
-              try {
-                results = resultsFromFallbackResponse(
-                  asResponse(await requestJson(fallbackUrl(keyword, page))),
-                );
-              } catch {
-                throw retryError;
-              }
-            }
-          } else {
-            try {
-              results = resultsFromFallbackResponse(
-                asResponse(await requestJson(fallbackUrl(keyword, page))),
-              );
-            } catch {
+          try {
+            results = resultsFromResponse(response);
+          } catch (error) {
+            if (!isVoucherError(error)) {
               throw error;
             }
-          }
-        }
 
-        for (const result of results) {
-          if (items.length >= maxResults) {
-            break;
+            if (resetSession) {
+              await resetSession();
+              signed = await signParams(params);
+              response = asResponse(await requestJson(urlWithParams(signed)));
+
+              try {
+                results = resultsFromResponse(response);
+              } catch (retryError) {
+                if (!isVoucherError(retryError)) {
+                  throw retryError;
+                }
+
+                try {
+                  results = resultsFromFallbackResponse(
+                    asResponse(await requestJson(fallbackUrl(query, page))),
+                  );
+                } catch {
+                  throw retryError;
+                }
+              }
+            } else {
+              try {
+                results = resultsFromFallbackResponse(
+                  asResponse(await requestJson(fallbackUrl(query, page))),
+                );
+              } catch {
+                throw error;
+              }
+            }
           }
 
-          const title = stripHtml(stringValue(result.title) ?? '');
-          const url = normalizeBilibiliUrl(result);
-          const id = externalId(result);
-          if (!title || !url || !id) {
-            continue;
-          }
+          for (const result of results) {
+            if (items.length >= maxResults) {
+              break;
+            }
 
-          const content = stripHtml(stringValue(result.description) ?? '');
-          const tags = stringValue(result.tag);
-          if (!hasKeywordSignal([title, content, url], keyword)) {
-            continue;
-          }
+            const title = stripHtml(stringValue(result.title) ?? '');
+            const url = normalizeBilibiliUrl(result);
+            const id = externalId(result);
+            if (!title || !url || !id) {
+              continue;
+            }
 
-          const normalizedPublishedAt = publishedAt(result);
-          if (!isFreshPublishedAt(normalizedPublishedAt, input.now, recentHours)) {
-            continue;
-          }
+            const content = stripHtml(stringValue(result.description) ?? '');
+            const tags = stringValue(result.tag);
+            if (!hasKeywordSignal([title, content, url], keyword)) {
+              continue;
+            }
 
-          const key = dedupeKey(url);
-          if (seen.has(key)) {
-            continue;
-          }
-          seen.add(key);
+            const normalizedPublishedAt = publishedAt(result);
+            if (!isFreshPublishedAt(normalizedPublishedAt, input.now, recentHours)) {
+              continue;
+            }
 
-          const engagementJson = engagement(result);
-          items.push({
-            sourceId: input.source.id,
-            sourceType: input.source.type,
-            platform: 'bilibili',
-            authorityLevel: input.source.authorityLevel,
-            externalId: id,
-            engagementJson,
-            url,
-            title,
-            content,
-            publishedAt: normalizedPublishedAt,
-            collectedAt: input.now.toISOString(),
-            score: scoreFromEngagement(engagementJson),
-            rawJson: {
-              ...(isRecord(result) ? result : {}),
-              provider: 'bilibili',
-              keywordId: input.keyword?.id,
-              keywordValue: keyword,
-            },
-          });
+            const key = dedupeKey(url);
+            if (seen.has(key)) {
+              continue;
+            }
+            seen.add(key);
+
+            const engagementJson = engagement(result);
+            items.push({
+              sourceId: input.source.id,
+              sourceType: input.source.type,
+              platform: 'bilibili',
+              authorityLevel: input.source.authorityLevel,
+              externalId: id,
+              engagementJson,
+              url,
+              title,
+              content,
+              publishedAt: normalizedPublishedAt,
+              collectedAt: input.now.toISOString(),
+              score: scoreFromEngagement(engagementJson),
+              rawJson: {
+                ...(isRecord(result) ? result : {}),
+                provider: 'bilibili',
+                query,
+                keywordId: input.keyword?.id,
+                keywordValue: keyword,
+              },
+            });
+          }
         }
       }
 

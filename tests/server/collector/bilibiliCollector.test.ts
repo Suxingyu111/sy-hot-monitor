@@ -93,6 +93,61 @@ describe('Bilibili collector', () => {
     });
   });
 
+  it('renders configured Bilibili query templates while scoring the original keyword match', async () => {
+    const signParams = vi.fn(async (params: Record<string, string>) => ({
+      ...params,
+      wts: '1777900000',
+      w_rid: 'signed',
+    }));
+    const requestJson = vi.fn().mockResolvedValue({
+      code: 0,
+      message: '0',
+      data: {
+        result: [
+          {
+            type: 'video',
+            bvid: 'BV1template',
+            aid: 456,
+            title: 'OpenAI <em class="keyword">Codex</em> 发布',
+            description: 'OpenAI Codex 发布摘要',
+            arcurl: 'http://www.bilibili.com/video/BV1template',
+            author: 'AI 科技',
+            play: 2000,
+            video_review: 10,
+            favorites: 20,
+            review: 3,
+            pubdate: 1777896000,
+          },
+        ],
+      },
+    });
+    const collector = createBilibiliCollector({ requestJson, signParams });
+
+    const result = await collector.collect({
+      source: source({
+        configJson: {
+          maxResults: 1,
+          queryTemplates: ['"{keyword}" 发布'],
+        },
+      }),
+      keyword: {
+        id: 'keyword_codex',
+        value: 'OpenAI Codex',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T01:00:00.000Z'),
+      recentHours: 24,
+    });
+
+    expect(signParams).toHaveBeenCalledWith(expect.objectContaining({
+      keyword: '"OpenAI Codex" 发布',
+    }));
+    expect(result.items[0]?.rawJson.query).toBe('"OpenAI Codex" 发布');
+  });
+
   it('reports Bilibili voucher responses as a recoverable source error', async () => {
     const collector = createBilibiliCollector({
       signParams: async (params) => params,

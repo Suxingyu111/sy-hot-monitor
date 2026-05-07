@@ -10,6 +10,8 @@ import {
   dedupeKey,
   errorMessage,
   hasKeywordSignal,
+  queryTemplates,
+  renderQuery,
 } from './webCollectorUtils.js';
 import {
   configuredRealtimeWindowHours,
@@ -78,70 +80,76 @@ export function createSogouWeixinCollector(deps: SogouWeixinDeps = {}): SourceCo
       const recentHours = configuredRealtimeWindowHours(config, input.recentHours);
       const pages = configuredPages(config);
       const maxResults = configuredMaxResults(config);
+      const queries = queryTemplates(config).map((template) =>
+        renderQuery(template, keyword, recentHours),
+      );
       const seen = new Set<string>();
       const items: RawCandidate[] = [];
 
-      for (let page = 1; page <= pages && items.length < maxResults; page += 1) {
-        const html = await fetchText(searchUrl(keyword, page));
-        assertNotBlocked(html);
+      for (const query of queries) {
+        for (let page = 1; page <= pages && items.length < maxResults; page += 1) {
+          const html = await fetchText(searchUrl(query, page));
+          assertNotBlocked(html);
 
-        const $ = load(html);
-        $('ul.news-list li, .news-list li').each((_, element) => {
-          if (items.length >= maxResults) {
-            return false;
-          }
+          const $ = load(html);
+          $('ul.news-list li, .news-list li').each((_, element) => {
+            if (items.length >= maxResults) {
+              return false;
+            }
 
-          const link = $(element).find('h3 a').first();
-          const title = cleanText(link.text());
-          const href = link.attr('href');
-          const url = href ? absoluteUrl(href, 'https://weixin.sogou.com/') : undefined;
-          if (!title || !url) {
-            return;
-          }
+            const link = $(element).find('h3 a').first();
+            const title = cleanText(link.text());
+            const href = link.attr('href');
+            const url = href ? absoluteUrl(href, 'https://weixin.sogou.com/') : undefined;
+            if (!title || !url) {
+              return;
+            }
 
-          const content = cleanText($(element).find('.txt-info').first().text());
-          if (!hasKeywordSignal([title, content, url], keyword)) {
-            return;
-          }
+            const content = cleanText($(element).find('.txt-info').first().text());
+            if (!hasKeywordSignal([title, content, url], keyword)) {
+              return;
+            }
 
-          const key = dedupeKey(url);
-          if (seen.has(key)) {
-            return;
-          }
-          seen.add(key);
+            const key = dedupeKey(url);
+            if (seen.has(key)) {
+              return;
+            }
+            seen.add(key);
 
-          const account = cleanText(
-            $(element).find('.account, a[uigs^="account_name"]').first().text(),
-          );
-          const dateText = cleanText($(element).find('.s2, .s-p').last().text());
-          const normalizedPublishedAt = publishedAtFromText(dateText);
-          if (!isFreshPublishedAt(normalizedPublishedAt, input.now, recentHours)) {
-            return;
-          }
-          const score = positiveInteger($(element).attr('data-rank'), 0);
+            const account = cleanText(
+              $(element).find('.account, a[uigs^="account_name"]').first().text(),
+            );
+            const dateText = cleanText($(element).find('.s2, .s-p').last().text());
+            const normalizedPublishedAt = publishedAtFromText(dateText);
+            if (!isFreshPublishedAt(normalizedPublishedAt, input.now, recentHours)) {
+              return;
+            }
+            const score = positiveInteger($(element).attr('data-rank'), 0);
 
-          items.push({
-            sourceId: input.source.id,
-            sourceType: input.source.type,
-            platform: 'sogou_weixin',
-            authorityLevel: input.source.authorityLevel,
-            externalId: url,
-            url,
-            title,
-            content,
-            publishedAt: normalizedPublishedAt,
-            collectedAt: input.now.toISOString(),
-            score,
-            rawJson: {
-              provider: 'sogou_weixin',
-              account,
-              dateText,
-              page,
-              keywordId: input.keyword?.id,
-              keywordValue: keyword,
-            },
+            items.push({
+              sourceId: input.source.id,
+              sourceType: input.source.type,
+              platform: 'sogou_weixin',
+              authorityLevel: input.source.authorityLevel,
+              externalId: url,
+              url,
+              title,
+              content,
+              publishedAt: normalizedPublishedAt,
+              collectedAt: input.now.toISOString(),
+              score,
+              rawJson: {
+                provider: 'sogou_weixin',
+                account,
+                dateText,
+                query,
+                page,
+                keywordId: input.keyword?.id,
+                keywordValue: keyword,
+              },
+            });
           });
-        });
+        }
       }
 
       return {

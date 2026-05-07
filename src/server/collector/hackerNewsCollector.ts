@@ -15,7 +15,13 @@ import {
 
 const HACKER_NEWS_API_BASE_URL = 'https://hacker-news.firebaseio.com/v0';
 const HACKER_NEWS_DISCUSSION_BASE_URL = 'https://news.ycombinator.com/item?id=';
-const SUPPORTED_LISTS = new Set(['newstories', 'topstories', 'beststories']);
+const SUPPORTED_LISTS = new Set([
+  'newstories',
+  'topstories',
+  'beststories',
+  'askstories',
+  'showstories',
+]);
 const DEFAULT_LISTS = ['newstories'];
 const DEFAULT_MAX_ITEMS = 30;
 const MAX_ITEMS = 100;
@@ -298,6 +304,11 @@ function listIds(response: unknown): number[] {
     : [];
 }
 
+function updateIds(response: unknown): number[] {
+  const record = asRecord(response);
+  return record ? listIds(record.items) : [];
+}
+
 export function createHackerNewsCollector(
   deps: HackerNewsCollectorDeps = {},
 ): SourceCollector {
@@ -317,7 +328,28 @@ export function createHackerNewsCollector(
       const selectedIds: string[] = [];
       const selectedIdSet = new Set<string>();
 
+      if (input.source.configJson.includeUpdates === true) {
+        const response = await requestJson('/updates.json');
+        for (const id of updateIds(response)) {
+          const externalId = String(id);
+          if (selectedIdSet.has(externalId) || existingSeenSet.has(externalId)) {
+            continue;
+          }
+
+          selectedIdSet.add(externalId);
+          selectedIds.push(externalId);
+
+          if (selectedIds.length >= maxItems) {
+            break;
+          }
+        }
+      }
+
       for (const list of configuredLists(input)) {
+        if (selectedIds.length >= maxItems) {
+          break;
+        }
+
         const response = await requestJson(`/${list}.json`);
 
         for (const id of listIds(response)) {

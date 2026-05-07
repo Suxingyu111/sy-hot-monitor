@@ -43,6 +43,32 @@ const rssSources: CreateSourceInput[] = [
     },
     enabled: true,
   },
+  {
+    name: 'Microsoft AI Blog RSS',
+    type: 'official',
+    platform: 'rss',
+    url: 'https://blogs.microsoft.com/ai/feed/',
+    authorityLevel: 'official',
+    scanIntervalMinutes: 60,
+    configJson: {
+      windowHours: realtimeWindowHours,
+      feedUrl: 'https://blogs.microsoft.com/ai/feed/',
+    },
+    enabled: true,
+  },
+  {
+    name: 'GitHub AI & ML Blog RSS',
+    type: 'official',
+    platform: 'rss',
+    url: 'https://github.blog/ai-and-ml/feed/',
+    authorityLevel: 'official',
+    scanIntervalMinutes: 60,
+    configJson: {
+      windowHours: realtimeWindowHours,
+      feedUrl: 'https://github.blog/ai-and-ml/feed/',
+    },
+    enabled: true,
+  },
 ];
 
 const xOfficialAccounts = [
@@ -341,8 +367,9 @@ const defaultSources: CreateSourceInput[] = [
     scanIntervalMinutes: 60,
     configJson: {
       windowHours: realtimeWindowHours,
-      lists: ['newstories', 'topstories'],
-      maxItems: 30,
+      includeUpdates: true,
+      lists: ['newstories', 'topstories', 'beststories', 'showstories', 'askstories'],
+      maxItems: 50,
     },
     enabled: true,
   },
@@ -363,7 +390,12 @@ const defaultSources: CreateSourceInput[] = [
         '"{keyword}" AI announcement',
         '"{keyword}" release',
         '"{keyword}" launch',
+        '"{keyword}" ("model release" OR "new model" OR API OR agent)',
         '"{keyword}" benchmark',
+        '"{keyword}" (paper OR arXiv OR research)',
+        '"{keyword}" (funding OR acquisition OR partnership)',
+        '"{keyword}" (open source OR GitHub)',
+        '"{keyword}" (security OR safety OR vulnerability)',
       ],
     },
     enabled: true,
@@ -384,7 +416,40 @@ const defaultSources: CreateSourceInput[] = [
         '"{keyword}" AI when:1d',
         '"{keyword}" announcement when:1d',
         '"{keyword}" release when:1d',
+        '"{keyword}" ("model release" OR "new model" OR API OR agent) when:1d',
         '"{keyword}" benchmark when:1d',
+        '"{keyword}" (paper OR arXiv OR research) when:1d',
+        '"{keyword}" (funding OR acquisition OR partnership) when:1d',
+        '"{keyword}" (open source OR GitHub) when:1d',
+        '"{keyword}" (security OR safety OR vulnerability) when:1d',
+      ],
+    },
+    enabled: true,
+  },
+  {
+    name: 'Official AI Vendor News Search',
+    type: 'search',
+    platform: 'search_rss',
+    url: 'https://news.google.com/rss/search',
+    authorityLevel: 'trusted',
+    scanIntervalMinutes: 60,
+    configJson: {
+      provider: 'official_domain_news',
+      windowHours: realtimeWindowHours,
+      maxResults: 20,
+      urlTemplate: 'https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en',
+      queryTemplates: [
+        'site:openai.com "{keyword}"',
+        'site:developers.openai.com "{keyword}"',
+        'site:anthropic.com/news "{keyword}"',
+        'site:deepmind.google "{keyword}"',
+        'site:huggingface.co/blog "{keyword}"',
+        'site:mistral.ai/news "{keyword}"',
+        'site:deepseek.com "{keyword}"',
+        'site:ai.meta.com "{keyword}"',
+        'site:x.ai "{keyword}"',
+        'site:github.blog "{keyword}" (AI OR "machine learning" OR Copilot)',
+        'site:blogs.microsoft.com/ai "{keyword}"',
       ],
     },
     enabled: true,
@@ -403,8 +468,9 @@ const defaultSources: CreateSourceInput[] = [
       urlTemplate:
         'https://export.arxiv.org/api/query?search_query={query}&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending',
       queryTemplates: [
-        'all:"{keyword}"',
-        'ti:"{keyword}"',
+        '(cat:cs.AI OR cat:cs.CL OR cat:cs.LG OR cat:cs.CV OR cat:stat.ML) AND all:"{keyword}"',
+        '(cat:cs.AI OR cat:cs.CL OR cat:cs.LG OR cat:cs.CV OR cat:stat.ML) AND ti:"{keyword}"',
+        '(cat:cs.AI OR cat:cs.CL OR cat:cs.LG OR cat:cs.CV OR cat:stat.ML) AND abs:"{keyword}"',
       ],
     },
     enabled: true,
@@ -423,6 +489,9 @@ const defaultSources: CreateSourceInput[] = [
         '"{keyword}" AI',
         '"{keyword}" release',
         '"{keyword}" announcement',
+        '"{keyword}" model',
+        '"{keyword}" benchmark',
+        '"{keyword}" paper',
       ],
     },
     enabled: false,
@@ -438,6 +507,12 @@ const defaultSources: CreateSourceInput[] = [
       pages: 1,
       maxResults: 10,
       windowHours: realtimeWindowHours,
+      queryTemplates: [
+        '"{keyword}" 发布',
+        '"{keyword}" 大模型',
+        '"{keyword}" 智能体',
+        '"{keyword}" 融资',
+      ],
     },
     enabled: false,
   },
@@ -456,6 +531,12 @@ const defaultSources: CreateSourceInput[] = [
       windowHours: realtimeWindowHours,
       duration: 0,
       tids: 0,
+      queryTemplates: [
+        '"{keyword}" 发布',
+        '"{keyword}" 大模型',
+        '"{keyword}" 智能体',
+        '"{keyword}" 评测',
+      ],
     },
     enabled: false,
   },
@@ -475,6 +556,9 @@ const defaultSources: CreateSourceInput[] = [
         '"{keyword}"',
         '"{keyword}" AI',
         '"{keyword}" 大模型',
+        '"{keyword}" 发布',
+        '"{keyword}" 智能体',
+        '"{keyword}" 融资',
       ],
     },
     enabled: false,
@@ -482,34 +566,56 @@ const defaultSources: CreateSourceInput[] = [
 ];
 
 function shouldUpgradeExistingDefaultSource(
-  existing: { name: string; platform: string; configJson: Record<string, unknown> },
+  existing: {
+    name: string;
+    type: string;
+    platform: string;
+    url: string;
+    authorityLevel: string;
+    scanIntervalMinutes: number;
+    configJson: Record<string, unknown>;
+  },
   source: CreateSourceInput,
 ): boolean {
-  if (
-    existing.platform !== 'x' ||
-    source.platform !== 'x' ||
-    !xSources.some((defaultSource) => defaultSource.name === existing.name)
-  ) {
+  if (source.name !== existing.name || source.platform !== existing.platform) {
     return false;
   }
 
+  const isKnownDefaultSource = defaultSources.some(
+    (defaultSource) => defaultSource.name === existing.name,
+  );
+  if (!isKnownDefaultSource) {
+    return false;
+  }
+
+  if (
+    existing.platform !== 'x' ||
+    source.platform !== 'x'
+  ) {
+    return (
+      existing.type !== source.type ||
+      existing.url !== source.url ||
+      existing.authorityLevel !== source.authorityLevel ||
+      existing.scanIntervalMinutes !== source.scanIntervalMinutes ||
+      JSON.stringify(existing.configJson) !== JSON.stringify(source.configJson ?? {})
+    );
+  }
+
   return (
-    source.name === existing.name &&
-    (
-      hasRetiredGitHubDomain(existing.configJson) ||
-      existing.configJson.windowHours !== realtimeWindowHours ||
-      existing.configJson.maxResults !== source.configJson?.maxResults ||
-      existing.configJson.pages !== source.configJson?.pages ||
-      existing.configJson.timeSlicedSearch !== source.configJson?.timeSlicedSearch ||
-      existing.configJson.timeSliceMinutes !== source.configJson?.timeSliceMinutes ||
-      existing.configJson.requireLinks !== source.configJson?.requireLinks ||
-      existing.configJson.excludeReplies !== source.configJson?.excludeReplies ||
-      existing.configJson.queryType !== source.configJson?.queryType ||
-      existing.configJson.sourceOnly !== source.configJson?.sourceOnly ||
-      existing.configJson.xQualityGate === undefined ||
-      existing.configJson.contentKeywords !== undefined ||
-      existing.configJson.keywordAliases !== undefined
-    )
+    hasRetiredGitHubDomain(existing.configJson) ||
+    existing.configJson.windowHours !== realtimeWindowHours ||
+    existing.configJson.maxResults !== source.configJson?.maxResults ||
+    existing.configJson.pages !== source.configJson?.pages ||
+    existing.configJson.timeSlicedSearch !== source.configJson?.timeSlicedSearch ||
+    existing.configJson.timeSliceMinutes !== source.configJson?.timeSliceMinutes ||
+    existing.configJson.requireLinks !== source.configJson?.requireLinks ||
+    existing.configJson.excludeReplies !== source.configJson?.excludeReplies ||
+    existing.configJson.queryType !== source.configJson?.queryType ||
+    existing.configJson.sourceOnly !== source.configJson?.sourceOnly ||
+    existing.configJson.xQualityGate === undefined ||
+    existing.configJson.contentKeywords !== undefined ||
+    existing.configJson.keywordAliases !== undefined ||
+    JSON.stringify(existing.configJson) !== JSON.stringify(source.configJson ?? {})
   );
 }
 

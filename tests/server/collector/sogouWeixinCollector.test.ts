@@ -71,6 +71,47 @@ describe('Sogou Weixin collector', () => {
     });
   });
 
+  it('renders configured Weixin query templates while still requiring the base keyword in results', async () => {
+    const fetchText = vi.fn().mockResolvedValue(`
+      <html>
+        <body>
+          <ul class="news-list">
+            <li>
+              <h3><a href="/link?url=launch">OpenAI Codex 发布</a></h3>
+              <p class="txt-info">OpenAI Codex 发布摘要</p>
+              <span class="s2">2026-05-04</span>
+            </li>
+          </ul>
+        </body>
+      </html>`);
+    const collector = createSogouWeixinCollector({ fetchText });
+
+    const result = await collector.collect({
+      source: source({
+        configJson: {
+          maxResults: 1,
+          pages: 1,
+          queryTemplates: ['"{keyword}" 发布'],
+        },
+      }),
+      keyword: {
+        id: 'keyword_codex',
+        value: 'OpenAI Codex',
+        matchMode: 'semantic',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      now: new Date('2026-05-04T01:00:00.000Z'),
+      recentHours: 24,
+    });
+
+    expect(fetchText).toHaveBeenCalledWith(
+      'https://weixin.sogou.com/weixin?type=2&query=%22OpenAI%20Codex%22%20%E5%8F%91%E5%B8%83&page=1',
+    );
+    expect(result.items[0]?.rawJson.query).toBe('"OpenAI Codex" 发布');
+  });
+
   it('surfaces captcha and frequency blocks as source errors', async () => {
     const fetchText = vi.fn().mockResolvedValue('<html>请输入验证码</html>');
     const collector = createSogouWeixinCollector({ fetchText });

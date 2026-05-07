@@ -681,11 +681,19 @@ function shouldAnalyzeCandidate(candidate: RawCandidate): boolean {
 function notificationLevelForGroup(
   notificationLevel: NotificationLevel,
   items: RawCandidate[],
+  evidenceGrade?: string,
 ): NotificationLevel {
   const xOnlySignal = items.length > 0 && items.every((item) => item.platform === 'x');
   const hasOfficialXSignal =
     items.some((item) => item.authorityLevel === 'official') ||
     hasHighReliabilityOfficialXSignal(items);
+
+  if (
+    notificationLevel === 'immediate' &&
+    (evidenceGrade === 'C' || evidenceGrade === 'D')
+  ) {
+    return 'digest';
+  }
 
   if (xOnlySignal && notificationLevel === 'immediate' && !hasOfficialXSignal) {
     return 'digest';
@@ -1012,6 +1020,7 @@ export function createScanService({
               notificationLevel: notificationLevelForGroup(
                 analysis.notificationLevel,
                 groupItems,
+                signalScores.evidenceGrade,
               ),
               status: 'active',
               evidence: groupItems.map((item, index) => ({

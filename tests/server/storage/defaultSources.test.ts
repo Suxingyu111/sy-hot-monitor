@@ -20,6 +20,8 @@ describe('default sources seeding', () => {
         'OpenAI Blog RSS',
         'Google DeepMind Blog RSS',
         'Hugging Face Blog RSS',
+        'Microsoft AI Blog RSS',
+        'GitHub AI & ML Blog RSS',
         'Hacker News AI',
         'X/Twitter Early Signals',
         'X/Twitter Official Accounts',
@@ -28,6 +30,7 @@ describe('default sources seeding', () => {
         'X/Twitter Domain Evidence',
         'Bing News RSS Search',
         'Google News RSS Search',
+        'Official AI Vendor News Search',
         'arXiv AI Search',
         'DuckDuckGo Lite Backfill',
         'Sogou Weixin Articles',
@@ -38,12 +41,15 @@ describe('default sources seeding', () => {
         'rss',
         'rss',
         'rss',
+        'rss',
+        'rss',
         'hacker_news',
         'x',
         'x',
         'x',
         'x',
         'x',
+        'search_rss',
         'search_rss',
         'search_rss',
         'search_rss',
@@ -64,6 +70,12 @@ describe('default sources seeding', () => {
       const huggingFaceSource = sources.find((source) => source.name === 'Hugging Face Blog RSS');
       expect(huggingFaceSource?.url).toBe('https://huggingface.co/blog/feed.xml');
       expect(huggingFaceSource?.configJson.feedUrl).toBe('https://huggingface.co/blog/feed.xml');
+
+      const microsoftSource = sources.find((source) => source.name === 'Microsoft AI Blog RSS');
+      expect(microsoftSource?.configJson.feedUrl).toBe('https://blogs.microsoft.com/ai/feed/');
+
+      const githubSource = sources.find((source) => source.name === 'GitHub AI & ML Blog RSS');
+      expect(githubSource?.configJson.feedUrl).toBe('https://github.blog/ai-and-ml/feed/');
 
       expect(sources.every((source) => source.scanIntervalMinutes >= 60)).toBe(true);
 
@@ -275,12 +287,31 @@ describe('default sources seeding', () => {
         provider: 'bing_news',
         urlTemplate: 'https://www.bing.com/news/search?q={query}&format=rss',
       });
+      expect(bingSource?.configJson.queryTemplates).toEqual(expect.arrayContaining([
+        '"{keyword}" ("model release" OR "new model" OR API OR agent)',
+        '"{keyword}" (funding OR acquisition OR partnership)',
+        '"{keyword}" (security OR safety OR vulnerability)',
+      ]));
 
       const googleSource = sources.find((source) => source.name === 'Google News RSS Search');
       expect(googleSource?.configJson).toMatchObject({
         provider: 'google_news',
         urlTemplate: 'https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en',
       });
+
+      const officialDomainSearch = sources.find(
+        (source) => source.name === 'Official AI Vendor News Search',
+      );
+      expect(officialDomainSearch).toMatchObject({
+        platform: 'search_rss',
+        authorityLevel: 'trusted',
+        enabled: true,
+      });
+      expect(officialDomainSearch?.configJson.queryTemplates).toEqual(expect.arrayContaining([
+        'site:anthropic.com/news "{keyword}"',
+        'site:mistral.ai/news "{keyword}"',
+        'site:github.blog "{keyword}" (AI OR "machine learning" OR Copilot)',
+      ]));
 
       const arxivSource = sources.find((source) => source.name === 'arXiv AI Search');
       expect(arxivSource?.scanIntervalMinutes).toBe(60);
@@ -290,6 +321,10 @@ describe('default sources seeding', () => {
         urlTemplate:
           'https://export.arxiv.org/api/query?search_query={query}&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending',
       });
+      expect(arxivSource?.configJson.queryTemplates).toEqual(expect.arrayContaining([
+        '(cat:cs.AI OR cat:cs.CL OR cat:cs.LG OR cat:cs.CV OR cat:stat.ML) AND all:"{keyword}"',
+        '(cat:cs.AI OR cat:cs.CL OR cat:cs.LG OR cat:cs.CV OR cat:stat.ML) AND abs:"{keyword}"',
+      ]));
 
       const duckDuckGoSource = sources.find((source) => source.name === 'DuckDuckGo Lite Backfill');
       expect(duckDuckGoSource).toMatchObject({
@@ -311,6 +346,10 @@ describe('default sources seeding', () => {
         scanIntervalMinutes: 60,
         enabled: false,
       });
+      expect(bilibiliSource?.configJson.queryTemplates).toEqual(expect.arrayContaining([
+        '"{keyword}" 发布',
+        '"{keyword}" 大模型',
+      ]));
 
       const weiboSource = sources.find((source) => source.name === 'Weibo Hot Search');
       expect(weiboSource).toMatchObject({
@@ -322,10 +361,14 @@ describe('default sources seeding', () => {
         windowHours: 24,
         sourceOnly: false,
       });
+      expect(weiboSource?.configJson.queryTemplates).toEqual(expect.arrayContaining([
+        '"{keyword}" 发布',
+        '"{keyword}" 大模型',
+      ]));
 
       seedDefaultSources(db);
 
-      expect(createSourcesRepository(db).list()).toHaveLength(16);
+      expect(createSourcesRepository(db).list()).toHaveLength(19);
     } finally {
       db.close();
     }
@@ -368,7 +411,7 @@ describe('default sources seeding', () => {
       expect(seededSources.some((source) => source.name === 'Custom Private Feed')).toBe(true);
       expect(seededSources.some((source) => source.name === 'Bing News RSS Search')).toBe(true);
       expect(seededSources.some((source) => source.name === 'Weibo Hot Search')).toBe(true);
-      expect(seededSources).toHaveLength(17);
+      expect(seededSources).toHaveLength(20);
     } finally {
       db.close();
     }

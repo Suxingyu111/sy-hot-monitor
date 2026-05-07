@@ -23,6 +23,53 @@ function hackerNewsSource(overrides: Partial<SourceConfig> = {}): SourceConfig {
 }
 
 describe('hacker news collector', () => {
+  it('uses Hacker News updates as a high-priority incremental source when configured', async () => {
+    const requestJson = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [301, 302], profiles: ['alice'] })
+      .mockResolvedValueOnce([302, 303])
+      .mockResolvedValueOnce({
+        id: 301,
+        type: 'story',
+        title: 'OpenAI realtime model discussion',
+        url: 'https://openai.com/realtime',
+        time: 1777852800,
+        score: 80,
+        descendants: 20,
+      })
+      .mockResolvedValueOnce({
+        id: 302,
+        type: 'story',
+        title: 'OpenAI launches agent mode',
+        url: 'https://example.com/openai-agent',
+        time: 1777852800,
+        score: 120,
+        descendants: 50,
+      })
+      .mockResolvedValueOnce({
+        id: 303,
+        type: 'story',
+        title: 'Unrelated database thread',
+        url: 'https://example.com/db',
+        time: 1777852800,
+      });
+
+    const collector = createHackerNewsCollector({ requestJson });
+    const result = await collector.collect({
+      source: hackerNewsSource({
+        configJson: { includeUpdates: true, lists: ['newstories'], maxItems: 3 },
+      }),
+      keyword: { id: 'keyword_1', value: 'OpenAI', matchMode: 'semantic', enabled: true, createdAt: '', updatedAt: '' },
+      now: new Date('2026-05-04T00:05:00.000Z'),
+      recentHours: 2,
+    });
+
+    expect(requestJson).toHaveBeenNthCalledWith(1, '/updates.json');
+    expect(requestJson).toHaveBeenNthCalledWith(2, '/newstories.json');
+    expect(result.items.map((item) => item.externalId)).toEqual(['301', '302']);
+    expect(result.nextCursor).toEqual({ seen: ['301', '302'] });
+  });
+
   it('collects matching stories from configured story lists', async () => {
     const requestJson = vi
       .fn()
@@ -90,7 +137,7 @@ describe('hacker news collector', () => {
     const collector = createHackerNewsCollector({ requestJson });
     const result = await collector.collect({
       source: hackerNewsSource({
-        configJson: { lists: ['askstories', ''], maxItems: 150 },
+        configJson: { lists: ['jobstories', ''], maxItems: 150 },
       }),
       now: new Date('2026-05-04T00:05:00.000Z'),
       recentHours: 2,
