@@ -62,7 +62,11 @@ describe('hacker news collector', () => {
       sourceType: 'community',
       externalId: '101',
       engagementJson: { score: 123, comments: 45, by: 'alice' },
-      url: 'https://news.ycombinator.com/item?id=101',
+      url: 'https://openai.com/news/agent',
+      rawJson: {
+        url: 'https://openai.com/news/agent',
+        discussionUrl: 'https://news.ycombinator.com/item?id=101',
+      },
     });
     expect(result.nextCursor).toEqual({ seen: ['101'] });
   });

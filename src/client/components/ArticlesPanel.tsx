@@ -88,6 +88,19 @@ function isSafeArticleUrl(url: string) {
   }
 }
 
+function articleDestinationUrl(article: SearchArticle): string {
+  return article.enrichment?.canonicalUrl ?? article.enrichment?.resolvedUrl ?? article.url;
+}
+
+function articleDecisionSummary(article: SearchArticle): string {
+  const summary = article.summary.trim();
+  if (summary && summary !== '暂无摘要') {
+    return summary;
+  }
+
+  return article.enrichment?.fullTextPreview ?? article.summary;
+}
+
 export function ArticlesPanel({
   articles,
   filters = defaultArticleFilters,
@@ -228,7 +241,8 @@ export function ArticlesPanel({
       ) : (
         <div className="article-list">
           {articles.map((article) => {
-            const isSafeUrl = isSafeArticleUrl(article.url);
+            const destinationUrl = articleDestinationUrl(article);
+            const isSafeUrl = isSafeArticleUrl(destinationUrl);
             const expanded = expandedArticleIds.has(article.id);
             const engagementText = engagementLabel(article.engagementSummary);
             const missingText = enrichmentMissingLabel(article.enrichment);
@@ -270,7 +284,7 @@ export function ArticlesPanel({
                     </div>
                     <h3>
                       {isSafeUrl ? (
-                        <a href={article.url} rel="noopener noreferrer" target="_blank">
+                        <a href={destinationUrl} rel="noopener noreferrer" target="_blank">
                           {article.title}
                         </a>
                       ) : (
@@ -321,7 +335,7 @@ export function ArticlesPanel({
                   </div>
                 </div>
 
-                <p>{article.summary}</p>
+                <p>{articleDecisionSummary(article)}</p>
 
                 <div className="article-card__meta">
                   {article.publishedAt ? (
@@ -360,7 +374,7 @@ export function ArticlesPanel({
                   {isSafeUrl ? (
                     <a
                       className="article-card__open"
-                      href={article.url}
+                      href={destinationUrl}
                       rel="noopener noreferrer"
                       target="_blank"
                     >

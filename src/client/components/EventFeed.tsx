@@ -14,6 +14,7 @@ import {
 import { useEffect, useState, type FormEvent } from 'react';
 import type { EventQueryOptions } from '../api';
 import type {
+  EventEvidence,
   HotEvent,
   Keyword,
   SourcePlatformGroup,
@@ -145,6 +146,10 @@ function isSafeSourceUrl(url: string) {
   } catch {
     return false;
   }
+}
+
+function evidenceDestinationUrl(evidence: EventEvidence): string {
+  return evidence.enrichment?.canonicalUrl ?? evidence.enrichment?.resolvedUrl ?? evidence.url;
 }
 
 export function EventFeed({
@@ -433,7 +438,8 @@ export function EventFeed({
               {event.evidence.length > 0 ? (
                 <div className="evidence-rail" aria-label="来源证据">
                   {displayedEvidence.length > 0 ? displayedEvidence.map((evidence) => {
-                    const isSafeUrl = isSafeSourceUrl(evidence.url);
+                    const destinationUrl = evidenceDestinationUrl(evidence);
+                    const isSafeUrl = isSafeSourceUrl(destinationUrl);
                     const platformGroup = sourceDisplayGroupFor({
                       name: evidence.sourceName ?? evidence.title,
                       platform: evidence.sourcePlatform,
@@ -479,7 +485,7 @@ export function EventFeed({
                     return isSafeUrl ? (
                       <a
                         className="source-link"
-                        href={evidence.url}
+                        href={destinationUrl}
                         key={evidence.id}
                         rel="noopener noreferrer"
                         target="_blank"

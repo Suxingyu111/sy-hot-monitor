@@ -100,6 +100,14 @@ function isBlockedIpv4(address: string): boolean {
   );
 }
 
+function isBenchmarkIpv4(address: string): boolean {
+  const parts = ipv4Parts(address);
+  if (!parts) return false;
+
+  const [first, second] = parts;
+  return first === 198 && (second === 18 || second === 19);
+}
+
 function isBlockedIpv6(address: string): boolean {
   const normalized = address.toLowerCase();
   const mappedIpv4 = normalized.startsWith('::ffff:')
@@ -130,6 +138,10 @@ function isBlockedNetworkAddress(address: string): boolean {
   return true;
 }
 
+function isAllowedResolvedProxyAddress(address: string): boolean {
+  return isIP(address) === 4 && isBenchmarkIpv4(address);
+}
+
 async function assertSafeFetchUrl(
   url: string,
   resolveHostname: NonNullable<HttpContentEnricherOptions['resolveHostname']>,
@@ -158,9 +170,201 @@ async function assertSafeFetchUrl(
   }
 
   const addresses = await resolveHostname(hostname);
-  if (addresses.length === 0 || addresses.some(isBlockedNetworkAddress)) {
+  if (
+    addresses.length === 0 ||
+    addresses.some(
+      (address) => isBlockedNetworkAddress(address) && !isAllowedResolvedProxyAddress(address),
+    )
+  ) {
     throw new ContentBlockedError('Blocked private network URL');
   }
+}
+
+function googleNewsArticleId(url: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname !== 'news.google.com') return undefined;
+
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    const markerIndex = parts.findIndex((part) => part === 'articles');
+    const articleId = markerIndex >= 0 ? parts[markerIndex + 1] : undefined;
+    return articleId?.trim() ? articleId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function googleNewsDecoderParams(html: string): {
+  signature: string;
+  timestamp: string;
+} | undefined {
+  const $ = load(html);
+  const element = $('[data-n-a-sg][data-n-a-ts]').first();
+  const signature = element.attr('data-n-a-sg')?.trim();
+  const timestamp = element.attr('data-n-a-ts')?.trim();
+
+  return signature && timestamp ? { signature, timestamp } : undefined;
+}
+
+function googleNewsBatchPayload(
+  articleId: string,
+  params: { signature: string; timestamp: string },
+): string {
+  const request = [
+    'garturlreq',
+    [
+      ['X', 'X', ['X', 'X'], null, null, 1, 1, 'US:en', null, 1, null, null, null, null, null, 0, 1],
+      'X',
+      'X',
+      1,
+      [1, 1, 1],
+      1,
+      1,
+      null,
+      0,
+      0,
+      null,
+      0,
+    ],
+    articleId,
+    Number(params.timestamp),
+    params.signature,
+  ];
+
+  return `f.req=${encodeURIComponent(JSON.stringify([
+    [
+      [
+        'Fbv4je',
+        JSON.stringify(request),
+      ],
+    ],
+  ]))}`;
+}
+
+function urlsFromValue(value: unknown, urls: string[]): void {
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      urlsFromValue(parsed, urls);
+    } catch {
+      const matches = value.match(/https?:\/\/[^"\\\]\s]+/g);
+      if (matches) urls.push(...matches);
+    }
+    return;
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      urlsFromValue(item, urls);
+    }
+    return;
+  }
+
+  if (value && typeof value === 'object') {
+    for (const item of Object.values(value as Record<string, unknown>)) {
+      urlsFromValue(item, urls);
+    }
+  }
+}
+
+function googleBatchResponseBody(text: string): string {
+  const payloadStart = text.indexOf('\n\n');
+  return payloadStart >= 0 ? text.slice(payloadStart + 2).trim() : text.trim();
+}
+
+function decodedUrlFromGoogleBatchResponse(text: string): string | undefined {
+  const body = googleBatchResponseBody(text);
+  if (!body) return undefined;
+
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    const urls: string[] = [];
+    urlsFromValue(parsed, urls);
+    return urls.find((url) => {
+      try {
+        return new URL(url).hostname !== 'news.google.com';
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+async function decodeGoogleNewsUrl(
+  fetchImpl: typeof fetch,
+  url: string,
+  signal: AbortSignal,
+  resolveHostname: NonNullable<HttpContentEnricherOptions['resolveHostname']>,
+): Promise<string | undefined> {
+  const articleId = googleNewsArticleId(url);
+  if (!articleId) return undefined;
+
+  const paramsHtml = await fetchGoogleNewsDecoderHtml(
+    fetchImpl,
+    `https://news.google.com/articles/${articleId}`,
+    signal,
+    resolveHostname,
+  );
+  if (!paramsHtml) return undefined;
+
+  const params = googleNewsDecoderParams(paramsHtml);
+  if (!params) return undefined;
+
+  const batchUrl = 'https://news.google.com/_/DotsSplashUi/data/batchexecute';
+  await assertSafeFetchUrl(batchUrl, resolveHostname);
+  const batchResponse = await fetchImpl(batchUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+      'User-Agent': 'sy-hot-monitor/0.1 enrichment bot',
+    },
+    body: googleNewsBatchPayload(articleId, params),
+    redirect: 'manual',
+    signal,
+  });
+  if (!batchResponse.ok) return undefined;
+
+  const decodedUrl = decodedUrlFromGoogleBatchResponse(
+    await readResponseText(batchResponse, defaultMaxBytes),
+  );
+  if (!decodedUrl) return undefined;
+
+  await assertSafeFetchUrl(decodedUrl, resolveHostname);
+  return decodedUrl;
+}
+
+async function fetchGoogleNewsDecoderHtml(
+  fetchImpl: typeof fetch,
+  url: string,
+  signal: AbortSignal,
+  resolveHostname: NonNullable<HttpContentEnricherOptions['resolveHostname']>,
+): Promise<string | undefined> {
+  let currentUrl = url;
+
+  for (let redirectCount = 0; redirectCount <= defaultMaxRedirects; redirectCount += 1) {
+    await assertSafeFetchUrl(currentUrl, resolveHostname);
+    const response = await fetchImpl(currentUrl, {
+      headers: {
+        Accept: 'text/html,application/xhtml+xml',
+        'User-Agent': 'sy-hot-monitor/0.1 enrichment bot',
+      },
+      redirect: 'manual',
+      signal,
+    });
+
+    if (isRedirectResponse(response)) {
+      const location = response.headers.get('location');
+      if (!location) return undefined;
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+
+    return response.ok ? readResponseText(response, defaultMaxBytes) : undefined;
+  }
+
+  return undefined;
 }
 
 function absoluteSafeUrl(value: string | undefined, baseUrl: string): string | undefined {
@@ -498,9 +702,14 @@ async function fetchHtmlWithTimeout(
   maxBytes: number,
   maxRedirects: number,
   resolveHostname: NonNullable<HttpContentEnricherOptions['resolveHostname']>,
-): Promise<{ response: Response; html?: string }> {
+): Promise<{ response: Response; html?: string; finalUrl: string }> {
   return withTimeout(async (signal) => {
-    let currentUrl = url;
+    let currentUrl = await decodeGoogleNewsUrl(
+      fetchImpl,
+      url,
+      signal,
+      resolveHostname,
+    ) ?? url;
 
     for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount += 1) {
       await assertSafeFetchUrl(currentUrl, resolveHostname);
@@ -520,18 +729,18 @@ async function fetchHtmlWithTimeout(
       if (isRedirectResponse(response)) {
         const location = response.headers.get('location');
         if (!location) {
-          return { response };
+          return { response, finalUrl: currentUrl };
         }
         currentUrl = new URL(location, currentUrl).toString();
         continue;
       }
 
       if (!response.ok) {
-        return { response };
+        return { response, finalUrl: currentUrl };
       }
 
       assertHtmlResponse(response);
-      return { response, html: await readResponseText(response, maxBytes) };
+      return { response, html: await readResponseText(response, maxBytes), finalUrl: currentUrl };
     }
 
     throw new ContentBlockedError('Too many redirects while fetching article');
@@ -617,6 +826,35 @@ function failureEnrichment(
   };
 }
 
+function fallbackEnrichmentFromCandidate(
+  candidate: RawCandidate,
+  attemptedEnrichment: Omit<UpsertRawItemEnrichmentInput, 'rawItemId'>,
+): Omit<UpsertRawItemEnrichmentInput, 'rawItemId'> {
+  const collectorContent = cleanReadableText(candidate.content);
+  const titleContent = cleanReadableText(candidate.title);
+  const fullText = collectorContent || titleContent;
+  if (!fullText) {
+    return attemptedEnrichment;
+  }
+
+  return {
+    ...attemptedEnrichment,
+    excerpt: excerptFromFullText(fullText),
+    fullText,
+    status: 'success',
+    errorMessage: attemptedEnrichment.errorMessage,
+    contentFingerprint: contentFingerprint(
+      attemptedEnrichment.extractedTitle ?? candidate.title,
+      fullText,
+    ),
+    metadataJson: {
+      ...attemptedEnrichment.metadataJson,
+      fallback: collectorContent ? 'collector_content' : 'collector_title',
+      fallbackReason: attemptedEnrichment.status,
+    },
+  };
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -675,7 +913,7 @@ export function createHttpContentEnricher(
       }
 
       try {
-        const { response, html } = await fetchHtmlWithTimeout(
+        const { response, html, finalUrl } = await fetchHtmlWithTimeout(
           fetchImpl,
           candidate.url,
           timeoutMs,
@@ -689,18 +927,28 @@ export function createHttpContentEnricher(
             response.status === 401 || response.status === 403
               ? 'blocked'
               : 'fetch_failed';
-          const enrichment = failureEnrichment(status, `HTTP ${response.status}`);
+          const failedEnrichment = {
+            ...failureEnrichment(status, `HTTP ${response.status}`),
+            resolvedUrl: response.url || finalUrl || candidate.url,
+          };
+          const enrichment = fallbackEnrichmentFromCandidate(candidate, failedEnrichment);
           return { candidate: candidateWithEnrichment(candidate, enrichment), enrichment };
         }
 
         const enrichment = extractArticleEnrichment(
           html ?? '',
-          response.url || candidate.url,
+          response.url || finalUrl || candidate.url,
           maxCharacters,
         );
-        return { candidate: candidateWithEnrichment(candidate, enrichment), enrichment };
+        const usableEnrichment = enrichment.status === 'extract_failed'
+          ? fallbackEnrichmentFromCandidate(candidate, enrichment)
+          : enrichment;
+        return {
+          candidate: candidateWithEnrichment(candidate, usableEnrichment),
+          enrichment: usableEnrichment,
+        };
       } catch (error) {
-        const enrichment = isAbortError(error)
+        const failedEnrichment = isAbortError(error)
           ? failureEnrichment('fetch_timeout')
           : isContentBlockedError(error)
             ? failureEnrichment('blocked', error.message)
@@ -708,6 +956,9 @@ export function createHttpContentEnricher(
               'fetch_failed',
               error instanceof Error ? error.message : String(error),
             );
+        const enrichment = isContentBlockedError(error)
+          ? failedEnrichment
+          : fallbackEnrichmentFromCandidate(candidate, failedEnrichment);
         return { candidate: candidateWithEnrichment(candidate, enrichment), enrichment };
       }
     },

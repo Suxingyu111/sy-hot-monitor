@@ -295,6 +295,31 @@ describe('EventFeed', () => {
     expect(screen.getByText('Suspicious Source').closest('a')).not.toBeInTheDocument();
   });
 
+  it('uses enriched canonical URLs for evidence links', () => {
+    const canonicalEvent: HotEvent = {
+      ...event,
+      evidence: [
+        {
+          ...event.evidence[0],
+          url: 'https://news.google.com/rss/articles/wrapped?oc=5',
+          enrichment: {
+            canonicalUrl: 'https://publisher.example.com/evidence-story',
+            resolvedUrl: 'https://publisher.example.com/resolved-evidence',
+            status: 'success',
+            missingReasons: [],
+          },
+        },
+      ],
+    };
+
+    render(<EventFeed events={[canonicalEvent]} loading={false} />);
+
+    expect(screen.getByRole('link', { name: /OpenAI News/ })).toHaveAttribute(
+      'href',
+      'https://publisher.example.com/evidence-story',
+    );
+  });
+
   it('renders evidence chain strength and toggles all evidence reasons', () => {
     const enrichedEvent: HotEvent = {
       ...event,
@@ -513,6 +538,59 @@ describe('ArticlesPanel', () => {
     expect(screen.getByText('meta.published_time')).toBeInTheDocument();
     expect(screen.getByText('Full text preview for this article.')).toBeInTheDocument();
     expect(screen.getByText('已有足够数据，本次跳过补采')).toBeInTheDocument();
+  });
+
+  it('uses enriched canonical URLs for article title and original links', () => {
+    render(
+      <ArticlesPanel
+        articles={[
+          {
+            ...article,
+            url: 'https://news.google.com/rss/articles/wrapped?oc=5',
+            enrichment: {
+              canonicalUrl: 'https://publisher.example.com/canonical-story',
+              resolvedUrl: 'https://publisher.example.com/resolved-story',
+              status: 'success',
+              missingReasons: [],
+            },
+          },
+        ]}
+        onSearch={vi.fn()}
+        query=""
+      />,
+    );
+
+    expect(screen.getByRole('link', { name: article.title })).toHaveAttribute(
+      'href',
+      'https://publisher.example.com/canonical-story',
+    );
+    expect(screen.getByRole('link', { name: /打开原文/ })).toHaveAttribute(
+      'href',
+      'https://publisher.example.com/canonical-story',
+    );
+  });
+
+  it('uses enrichment preview as the article card summary when raw summary is empty', () => {
+    render(
+      <ArticlesPanel
+        articles={[
+          {
+            ...article,
+            summary: '暂无摘要',
+            enrichment: {
+              fullTextPreview: 'Fetched body preview for a title-only item.',
+              status: 'success',
+              missingReasons: [],
+            },
+          },
+        ]}
+        onSearch={vi.fn()}
+        query=""
+      />,
+    );
+
+    expect(screen.getByText('Fetched body preview for a title-only item.')).toBeInTheDocument();
+    expect(screen.queryByText('暂无摘要')).not.toBeInTheDocument();
   });
 
   it('calls article action callback for read, saved and ignored actions', () => {

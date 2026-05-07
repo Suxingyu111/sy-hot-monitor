@@ -127,6 +127,71 @@ describe('database migration', () => {
     }
   });
 
+  it('backfills existing Hacker News rows to use outbound article URLs', () => {
+    const db = createDatabase(':memory:');
+    migrateDatabase(db);
+
+    db.prepare(
+      `INSERT INTO raw_items (
+        id,
+        source_type,
+        platform,
+        authority_level,
+        dedupe_key,
+        content_fingerprint,
+        url,
+        title,
+        content,
+        collected_at,
+        score,
+        raw_json
+      ) VALUES (
+        @id,
+        'social',
+        'hacker_news',
+        'community',
+        @dedupeKey,
+        @contentFingerprint,
+        @url,
+        @title,
+        '',
+        '2026-05-06T00:00:00.000Z',
+        0.5,
+        @rawJson
+      )`,
+    ).run({
+      id: 'raw_hn',
+      dedupeKey: 'https://news.ycombinator.com/item?id=123',
+      contentFingerprint: 'fp_hn',
+      url: 'https://news.ycombinator.com/item?id=123',
+      title: 'HN article',
+      rawJson: JSON.stringify({
+        id: 123,
+        type: 'story',
+        url: 'https://example.com/story?utm_source=hn',
+      }),
+    });
+
+    migrateDatabase(db);
+
+    const row = db.prepare(
+      'SELECT url, dedupe_key, raw_json FROM raw_items WHERE id = @id',
+    ).get({ id: 'raw_hn' }) as {
+      url: string;
+      dedupe_key: string;
+      raw_json: string;
+    };
+
+    expect(row.url).toBe('https://example.com/story?utm_source=hn');
+    expect(row.dedupe_key).toBe('https://example.com/story');
+    expect(JSON.parse(row.raw_json)).toMatchObject({
+      url: 'https://example.com/story?utm_source=hn',
+      discussionUrl: 'https://news.ycombinator.com/item?id=123',
+    });
+
+    db.close();
+  });
+
   it('removes retired Tavily and GitHub source data during migration', () => {
     const db = createDatabase(':memory:');
     migrateDatabase(db);

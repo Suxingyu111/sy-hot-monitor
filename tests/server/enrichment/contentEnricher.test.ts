@@ -257,6 +257,124 @@ describe('content enricher', () => {
     expect(result.enrichment.publishedAtSource).toBe('meta.published_time');
   });
 
+  it('decodes Google News RSS wrapper URLs before fetching readable article text', async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const requestUrl = String(url);
+      if (requestUrl === 'https://news.google.com/articles/encoded-story-id') {
+        return new Response(
+          '<c-wiz><div jscontroller data-n-a-ts="1778110474" data-n-a-sg="signature"></div></c-wiz>',
+          { headers: { 'content-type': 'text/html' } },
+        );
+      }
+
+      if (requestUrl === 'https://news.google.com/_/DotsSplashUi/data/batchexecute') {
+        expect(init?.method).toBe('POST');
+        return new Response(
+          `)]}'\n\n${JSON.stringify([
+            [
+              'wrb.fr',
+              'Fbv4je',
+              JSON.stringify(['garturlres', 'https://publisher.example.com/decoded-story']),
+            ],
+          ])}`,
+          { headers: { 'content-type': 'text/plain' } },
+        );
+      }
+
+      if (requestUrl === 'https://publisher.example.com/decoded-story') {
+        return new Response(
+          '<!doctype html><article><h1>Decoded Story</h1><p>Decoded article body.</p></article>',
+          { headers: { 'content-type': 'text/html' } },
+        );
+      }
+
+      throw new Error(`unexpected URL ${requestUrl}`);
+    });
+    const enricher = createTestEnricher({ fetchImpl });
+
+    const result = await enricher.enrich(candidate({
+      url: 'https://news.google.com/rss/articles/encoded-story-id?oc=5',
+    }));
+
+    expect(result.enrichment).toMatchObject({
+      status: 'success',
+      resolvedUrl: 'https://publisher.example.com/decoded-story',
+      fullText: 'Decoded Story\n\nDecoded article body.',
+    });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'https://publisher.example.com/decoded-story',
+      expect.objectContaining({ redirect: 'manual' }),
+    );
+  });
+
+  it('uses collector content when fetched HTML has no readable body', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response('<!doctype html><html><head><title>Wrapper</title></head><body></body></html>', {
+        headers: { 'content-type': 'text/html' },
+      }),
+    );
+    const enricher = createTestEnricher({ fetchImpl });
+
+    await expect(
+      enricher.enrich(candidate({ content: '<a href="https://example.com/story">Article title</a> Publisher' })),
+    ).resolves.toMatchObject({
+      enrichment: {
+        status: 'success',
+        fullText: 'Article title Publisher',
+      },
+    });
+  });
+
+  it('uses the title when neither the fetched page nor collector content has readable body text', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response('<!doctype html><html><head><title>App shell</title></head><body></body></html>', {
+        headers: { 'content-type': 'text/html' },
+      }),
+    );
+    const enricher = createTestEnricher({ fetchImpl });
+
+    await expect(
+      enricher.enrich(candidate({
+        platform: 'hacker_news',
+        title: 'HN title only fallback',
+        content: '',
+      })),
+    ).resolves.toMatchObject({
+      enrichment: {
+        status: 'success',
+        fullText: 'HN title only fallback',
+        metadataJson: {
+          fallback: 'collector_title',
+          fallbackReason: 'extract_failed',
+        },
+      },
+    });
+  });
+
+  it('uses collector content when a publisher page is blocked', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response('', {
+        status: 403,
+        headers: { 'content-type': 'text/html' },
+      }),
+    );
+    const enricher = createTestEnricher({ fetchImpl });
+
+    await expect(
+      enricher.enrich(candidate({
+        url: 'https://publisher.example.com/restricted-story',
+        content: 'Collector fallback body from the RSS item.',
+      })),
+    ).resolves.toMatchObject({
+      enrichment: {
+        status: 'success',
+        errorMessage: 'HTTP 403',
+        resolvedUrl: 'https://publisher.example.com/restricted-story',
+        fullText: 'Collector fallback body from the RSS item.',
+      },
+    });
+  });
+
   it('returns fetch_timeout when reading the response body does not finish before timeout', async () => {
     const fetchImpl = vi.fn(async () => ({
       ok: true,
@@ -267,7 +385,7 @@ describe('content enricher', () => {
     } as Response));
     const enricher = createTestEnricher({ fetchImpl, timeoutMs: 1 });
 
-    const resultPromise = enricher.enrich(candidate());
+    const resultPromise = enricher.enrich(candidate({ title: '', content: '' }));
     const status = await Promise.race([
       resultPromise.then((result) => result.enrichment.status),
       new Promise((resolve) => {
@@ -290,7 +408,7 @@ describe('content enricher', () => {
     );
     const enricher = createTestEnricher({ fetchImpl, timeoutMs: 10 });
 
-    const resultPromise = enricher.enrich(candidate());
+    const resultPromise = enricher.enrich(candidate({ title: '', content: '' }));
     await vi.advanceTimersByTimeAsync(10);
 
     await expect(resultPromise).resolves.toMatchObject({
@@ -305,7 +423,7 @@ describe('content enricher', () => {
       const fetchImpl = vi.fn(async () => new Response('', { status }));
       const enricher = createTestEnricher({ fetchImpl });
 
-      await expect(enricher.enrich(candidate())).resolves.toMatchObject({
+      await expect(enricher.enrich(candidate({ title: '', content: '' }))).resolves.toMatchObject({
         enrichment: {
           status: 'blocked',
           errorMessage: `HTTP ${status}`,
@@ -318,7 +436,7 @@ describe('content enricher', () => {
     const fetchImpl = vi.fn(async () => new Response('', { status: 500 }));
     const enricher = createTestEnricher({ fetchImpl });
 
-    await expect(enricher.enrich(candidate())).resolves.toMatchObject({
+    await expect(enricher.enrich(candidate({ title: '', content: '' }))).resolves.toMatchObject({
       enrichment: {
         status: 'fetch_failed',
         errorMessage: 'HTTP 500',
@@ -361,6 +479,44 @@ describe('content enricher', () => {
     });
     expect(resolveHostname).toHaveBeenCalledWith('publisher.example.com');
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('blocks direct benchmark network IPs', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const enricher = createTestEnricher({ fetchImpl });
+
+    await expect(
+      enricher.enrich(candidate({ url: 'http://198.18.0.77/story' })),
+    ).resolves.toMatchObject({
+      enrichment: {
+        status: 'blocked',
+      },
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('allows DNS proxy benchmark addresses for public hostnames', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(
+        `<!doctype html><article><p>Readable article body from a proxied public host.</p></article>`,
+        {
+          headers: { 'content-type': 'text/html' },
+        },
+      ),
+    );
+    const resolveHostname = vi.fn(async () => ['198.18.0.77']);
+    const enricher = createHttpContentEnricher({ fetchImpl, resolveHostname });
+
+    await expect(
+      enricher.enrich(candidate({ url: 'https://publisher.example.com/story' })),
+    ).resolves.toMatchObject({
+      enrichment: {
+        status: 'success',
+        fullText: 'Readable article body from a proxied public host.',
+      },
+    });
+    expect(resolveHostname).toHaveBeenCalledWith('publisher.example.com');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it('blocks redirects to private network targets before following them', async () => {

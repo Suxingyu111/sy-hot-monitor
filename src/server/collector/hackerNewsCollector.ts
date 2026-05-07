@@ -184,7 +184,7 @@ function candidateFromStory(
     authorityLevel: input.source.authorityLevel,
     externalId: story.externalId,
     engagementJson: engagementJson(story),
-    url: story.discussionUrl,
+    url: story.outboundUrl ?? story.discussionUrl,
     title: story.title,
     content: story.text,
     publishedAt: story.publishedAt,
@@ -193,6 +193,7 @@ function candidateFromStory(
     rawJson: {
       ...story.rawJson,
       url: story.outboundUrl,
+      discussionUrl: story.discussionUrl,
       keywordId: input.keyword?.id,
       keywordValue: input.keyword?.value,
     },

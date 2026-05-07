@@ -34,6 +34,12 @@ interface RawItemMigrationRow {
   freshness_status?: string | null;
 }
 
+interface HackerNewsUrlMigrationRow {
+  id: string;
+  url: string;
+  raw_json: string;
+}
+
 export function createDatabase(databasePath: string): AppDatabase {
   if (databasePath !== ':memory:') {
     fs.mkdirSync(path.dirname(databasePath), { recursive: true });
@@ -140,6 +146,7 @@ function migrateSourceAndRawItemMetadata(db: AppDatabase): void {
     `CREATE UNIQUE INDEX IF NOT EXISTS raw_items_dedupe_key_unique
     ON raw_items(dedupe_key)`,
   );
+  backfillHackerNewsOutboundUrls(db);
   db.prepare(
     `UPDATE sources
     SET scan_interval_minutes = @minimum
@@ -233,6 +240,108 @@ function contentFingerprint(title: string, content: string): string {
   return createHash('sha256')
     .update(`${title.trim().toLowerCase()}\n${content.trim().toLowerCase()}`)
     .digest('hex');
+}
+
+function parseJsonRecord(value: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function isHackerNewsDiscussionUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname === 'news.ycombinator.com' && parsed.pathname === '/item';
+  } catch {
+    return false;
+  }
+}
+
+function rawJsonOutboundUrl(rawJson: Record<string, unknown>): string | undefined {
+  const value = rawJson.url;
+  if (typeof value !== 'string' || !value.trim()) {
+    return undefined;
+  }
+
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return undefined;
+    }
+    if (parsed.hostname === 'news.ycombinator.com') {
+      return undefined;
+    }
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function backfillHackerNewsOutboundUrls(db: AppDatabase): void {
+  const rows = db.prepare(
+    `SELECT id, url, raw_json
+    FROM raw_items
+    WHERE platform = 'hacker_news'`,
+  ).all() as HackerNewsUrlMigrationRow[];
+
+  const hasDedupeConflict = db.prepare(
+    `SELECT id
+    FROM raw_items
+    WHERE dedupe_key = @dedupeKey
+      AND id <> @id
+    LIMIT 1`,
+  );
+  const update = db.prepare(
+    `UPDATE raw_items
+    SET
+      url = @url,
+      dedupe_key = @dedupeKey,
+      raw_json = @rawJson
+    WHERE id = @id`,
+  );
+
+  for (const row of rows) {
+    if (!isHackerNewsDiscussionUrl(row.url)) {
+      continue;
+    }
+
+    const rawJson = parseJsonRecord(row.raw_json);
+    const outboundUrl = rawJsonOutboundUrl(rawJson);
+    if (!outboundUrl) {
+      continue;
+    }
+
+    let dedupeKey = rawItemDedupeKey({
+      id: row.id,
+      platform: 'hacker_news',
+      external_id: null,
+      url: outboundUrl,
+      title: '',
+      content: '',
+      published_at: null,
+      collected_at: nowIso(),
+    });
+    if (hasDedupeConflict.get({ dedupeKey, id: row.id })) {
+      dedupeKey = `${dedupeKey}#${row.id}`;
+    }
+
+    update.run({
+      id: row.id,
+      url: outboundUrl,
+      dedupeKey,
+      rawJson: JSON.stringify({
+        ...rawJson,
+        discussionUrl: typeof rawJson.discussionUrl === 'string'
+          ? rawJson.discussionUrl
+          : row.url,
+      }),
+    });
+  }
 }
 
 function backfillRawItemDedupeMetadata(db: AppDatabase): void {
