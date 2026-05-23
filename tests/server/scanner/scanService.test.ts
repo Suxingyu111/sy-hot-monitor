@@ -1153,6 +1153,7 @@ describe('scan service', () => {
     try {
       const firstSource = createDueSearchSource(db);
       const secondSource = createDueSearchSource(db);
+      const freshTimestamp = freshPublishedAt();
       createKeywordsRepository(db).create({
         value: 'OpenAI',
         matchMode: 'semantic',
@@ -1169,8 +1170,8 @@ describe('scan service', () => {
             url: `https://example.com/global-source-a-${index}`,
             title: `Source A collector title ${index}`,
             content: `Source A collector summary ${index}`,
-            publishedAt: '2026-05-06T09:50:00.000Z',
-            collectedAt: '2026-05-06T10:00:00.000Z',
+            publishedAt: freshTimestamp,
+            collectedAt: freshTimestamp,
             score: 0.8,
             rawJson: {},
           })),
@@ -1184,8 +1185,8 @@ describe('scan service', () => {
             url: `https://example.com/global-source-b-${index}`,
             title: `Source B collector title ${index}`,
             content: `Source B collector summary ${index}`,
-            publishedAt: '2026-05-06T09:50:00.000Z',
-            collectedAt: '2026-05-06T10:00:00.000Z',
+            publishedAt: freshTimestamp,
+            collectedAt: freshTimestamp,
             score: 0.8,
             rawJson: {},
           })),

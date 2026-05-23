@@ -2,19 +2,41 @@
   "name": "sy-hot-monitor",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Suxingyu111/sy-hot-monitor.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Suxingyu111/sy-hot-monitor/issues"
+  },
+  "homepage": "https://github.com/Suxingyu111/sy-hot-monitor#readme",
+  "engines": {
+    "node": ">=20"
+  },
   "bin": {
     "ai-hot-monitor": "./dist/cli/ai-hot-monitor.js"
   },
+  "files": [
+    "dist/",
+    "agent-skills/",
+    ".env.example",
+    "LICENSE",
+    "README.md"
+  ],
   "scripts": {
     "dev": "npm-run-all --parallel dev:server dev:client",
     "dev:client": "vite --host 127.0.0.1 --port 5173",
     "dev:server": "tsx watch src/server/index.ts",
-    "build": "tsc -p tsconfig.server.json && node scripts/copy-server-assets.mjs && vite build",
+    "clean": "node scripts/clean-dist.mjs",
+    "build": "npm run clean && tsc -p tsconfig.server.json && node scripts/copy-server-assets.mjs && vite build",
     "start": "node dist/server/index.js",
     "test": "vitest",
     "test:run": "vitest run",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.test.json --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "audit:prod": "npm audit --omit=dev --audit-level=moderate",
+    "open-source:check": "node scripts/open-source-check.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^12.6.2",
@@ -22,9 +44,9 @@
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.2.0",
-    "fast-xml-parser": "^5.7.2",
+    "fast-xml-parser": "^5.8.0",
     "lucide-react": "^0.547.0",
-    "nodemailer": "^7.0.10",
+    "nodemailer": "^8.0.7",
     "openai": "^6.9.1",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"
@@ -36,7 +58,7 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.5",
     "@types/node": "^24.10.1",
-    "@types/nodemailer": "^7.0.4",
+    "@types/nodemailer": "^8.0.0",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@types/supertest": "^6.0.3",

@@ -2,7 +2,7 @@
 
 日期：2026-05-03  
 状态：已通过审阅，进入实施计划阶段  
-项目路径：`/Users/suxingyu/ai-code/sy-hot-monitor`
+项目路径：`<repo-root>`
 
 ## 1. 背景与目标
 

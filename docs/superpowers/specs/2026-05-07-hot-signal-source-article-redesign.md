@@ -2,7 +2,7 @@
 
 日期：2026-05-07  
 状态：待用户审阅  
-项目路径：`/Users/suxingyu/ai-code/sy-hot-monitor`
+项目路径：`<repo-root>`
 
 ## 1. 背景
 

@@ -657,6 +657,32 @@ curl -X PATCH http://127.0.0.1:3001/api/item-actions/event/evt_xxx/saved \
 
 如果要部署到远程服务器，建议至少加反向代理鉴权、HTTPS、IP 允许列表和访问日志。
 
+## 开源与安全
+
+本仓库按 GitHub 源码开源优先设计，当前 `package.json` 保留 `"private": true`，用于避免误发布 npm 包。如果未来需要发布 npm 包，必须先复核 `npm pack --dry-run --json` 输出，并确认包内容只包含运行所需文件。
+
+开源前和提交前请遵守以下规则：
+
+- 不提交 `.env`、API Key、SMTP 密码、cookie、私有 token、真实数据库、浏览器状态或本地工具状态。
+- 不提交 `data/`、`.gstack/`、`.superpowers/`、`node_modules/`、`dist/`、`.DS_Store`。
+- 不在文档、测试快照或日志里写入本机绝对路径、真实收件人、真实账号或真实密钥。
+- 示例配置只放在 `.env.example`，密钥字段保持为空。
+- 发现安全问题时按 `SECURITY.md` 通过私密渠道报告，不要在公开 Issue 中披露可利用细节。
+
+仓库包含以下开源治理与自动化安全配置：
+
+- `LICENSE`：MIT 许可证。
+- `SECURITY.md`：漏洞报告、响应时限和负责任披露说明。
+- `CONTRIBUTING.md`：贡献流程、敏感信息规则和提交前检查。
+- `CHANGELOG.md`：版本变化记录。
+- `.github/dependabot.yml`：npm 和 GitHub Actions 依赖更新。
+- `.github/workflows/ci.yml`：类型检查、测试、构建、生产依赖审计和开源内容检查。
+- `.github/workflows/codeql.yml`：JavaScript/TypeScript CodeQL 扫描。
+- `.github/workflows/gitleaks.yml`：Git 历史和提交内容密钥扫描。
+- `.github/workflows/scorecard.yml`：OpenSSF Scorecard 开源安全评分。
+
+当前远端仓库已启用 secret scanning、push protection、Dependabot alerts、Dependabot security updates、private vulnerability reporting 和 `main` 分支保护；CodeQL、Gitleaks 和 Scorecard 会通过 GitHub Actions 提供持续扫描。若 fork 或迁移仓库，请在新仓库中重新确认这些设置。
+
 ## Agent Skill
 
 仓库包含两个 skill：
@@ -698,6 +724,8 @@ node agent-skills/ai-hot-monitor-native/scripts/scan.mjs \
 npm run test:run
 npm run typecheck
 npm run build
+npm run audit:prod
+npm run open-source:check
 git diff --check
 git status --short
 ```
@@ -776,5 +804,7 @@ git status --short
 - 修改代码后优先补充对应测试。
 - 对采集器和补采逻辑要保持单来源失败隔离。
 - 不要把 API Key、SMTP 密码、cookie、私有 token 写入代码、文档、测试快照或日志。
+- 后端接口、接口字段、权限规则或错误响应变更后，需要同步更新接口文档或 README 中对应接口说明。
+- 每完成一个独立功能，需要同步更新 `docs/status/` 中的状态文档。
 - 新增来源平台时，需要同步更新共享类型、来源展示、路由校验、前端 API 校验、collector registry、默认来源或创建文档，以及对应测试。
 - 新增数据库字段时，需要更新 `schema.sql`、迁移函数、repository 映射、共享类型、API 校验和测试。
