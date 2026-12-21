@@ -1409,6 +1409,60 @@ describe('X collector', () => {
     await expect(collector.collect(collectInput())).rejects.not.toThrow('twitterapi-secret');
   });
 
+  it('stops the source on confirmed shutdown without exposing the response body', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      Response.json({ code: 'service_discontinued', message: 'twitterapi-test-key' }, { status: 410 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const collector = createXCollector({ apiKey: 'twitterapi-test-key' });
+
+    await expect(
+      collector.collect(
+        collectInput({
+          configJson: { mode: 'recent_search', queryTemplates: ['{keyword} launch', '{keyword} release'] },
+        }),
+      ),
+    ).rejects.toMatchObject({
+      message: 'TwitterAPI.io 已停服（HTTP 410 service_discontinued），本来源已停止后续查询',
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('keeps trying the next query when only one endpoint returns Gone', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ code: 'endpoint_removed' }, { status: 410 }))
+      .mockResolvedValueOnce(Response.json({ tweets: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await createXCollector({ apiKey: 'twitterapi-test-key' }).collect(
+      collectInput({
+        configJson: { mode: 'recent_search', queryTemplates: ['{keyword} launch', '{keyword} release'] },
+      }),
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.items).toEqual([]);
+  });
+
+  it('preserves earlier successes and counts only the requests made before stopping', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ tweets: [] }))
+      .mockResolvedValueOnce(Response.json({ code: 'service_discontinued' }, { status: 410 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await createXCollector({ apiKey: 'twitterapi-test-key' }).collect(
+      collectInput({
+        configJson: {
+          mode: 'recent_search',
+          queryTemplates: ['{keyword} launch', '{keyword} release', '{keyword} demo'],
+        },
+      }),
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.nextCursor).toMatchObject({ xApiRequestBudget: { used: 2, exhausted: false } });
+  });
+
   it('throws API-level twitterapi.io errors clearly', async () => {
     const collector = createXCollector({
       requestJson: vi.fn().mockResolvedValue({

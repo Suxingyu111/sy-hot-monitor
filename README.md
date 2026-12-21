@@ -307,7 +307,7 @@ SearXNG 支持手动添加自建实例，但不再默认创建。旧版本中的
 
 ## X/Twitter 采集
 
-X/Twitter 采集当前基于 TwitterAPI.io，不是官方 X API v2。启用前需要配置：
+X/Twitter 采集依赖已停服的 TwitterAPI.io。请先[停用相关来源](#xtwitter-来源一直失败)。以下配置仅供核对旧部署使用。
 
 ```env
 TWITTERAPI_IO_API_KEY=你的 twitterapi.io key
@@ -768,7 +768,9 @@ git status --short
 
 ### X/Twitter 来源一直失败
 
-确认 `TWITTERAPI_IO_API_KEY` 是否配置正确。没有 key 时只有 X 来源会失败，其他来源仍会扫描。X 来源还受每来源 `maxApiRequestsPerScan`、查询模板、质量门槛和 TwitterAPI.io 状态影响。
+[TwitterAPI.io 已于 2026-12-19 永久停服](https://twitterapi.io/)。当高级搜索返回 HTTP 410 和 `service_discontinued` 时，本次扫描会停止该来源的后续查询，保留先前成功的查询结果。换旧服务的 key 无法恢复采集，可在工作台停用受影响的 X 来源，其他平台仍能扫描。
+
+对于其他错误，可确认 `TWITTERAPI_IO_API_KEY` 是否配置正确。没有 key 时只有 X 来源会失败，其他来源仍会扫描。X 来源还受每来源 `maxApiRequestsPerScan`、查询模板、质量门槛和 TwitterAPI.io 状态影响。
 
 ### 搜狗微信或 Bilibili 报验证码、频率限制或 voucher
 
