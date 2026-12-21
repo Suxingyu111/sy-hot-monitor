@@ -69,6 +69,12 @@ interface TwitterApiSearchResponse {
   error?: unknown;
 }
 
+class XServiceDiscontinuedError extends Error {
+  constructor() {
+    super('TwitterAPI.io 已停服（HTTP 410 service_discontinued），本来源已停止后续查询');
+  }
+}
+
 class XApiRequestBudgetExhaustedError extends Error {
   constructor(limit: number) {
     super(`X/Twitter API 请求预算已用完，本来源本次扫描最多允许 ${limit} 次请求`);
@@ -1386,6 +1392,12 @@ async function defaultRequestJson(
     }
 
     if (!response.ok) {
+      if (response.status === 410) {
+        const body: unknown = await response.json().catch(() => null);
+        if (isRecord(body) && body.code === 'service_discontinued') {
+          throw new XServiceDiscontinuedError();
+        }
+      }
       lastError = new Error(
         `TwitterAPI.io request failed for ${ADVANCED_SEARCH_PATH}: ${response.status} ${redactToken(response.statusText, apiKey)}`.trim(),
       );
@@ -1603,6 +1615,10 @@ export function createXCollector(deps: XCollectorDeps = {}): SourceCollector {
           items.push(...await collectQuery(input, query, requestBudget.requestJson));
           successfulQueries += 1;
         } catch (error) {
+          if (error instanceof XServiceDiscontinuedError) {
+            if (successfulQueries === 0) throw error;
+            break;
+          }
           if (error instanceof XApiRequestBudgetExhaustedError) {
             budgetExhausted = true;
             break;
